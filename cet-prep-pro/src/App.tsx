@@ -4,7 +4,7 @@ import SignIn from './components/SignIn'
 import ThemeToggle from './components/ThemeToggle'
 import Sidebar, { type Page as SidebarPage } from './components/Sidebar'
 import { clearAdminCredentials } from './adminAuth'
-import { ApiResponseError, authAPI, SessionExpiredError, session, type AuthUser } from './lib/api'
+import { ApiResponseError, authAPI, maintenanceAPI, SessionExpiredError, session, type AuthUser, type MaintenanceStatus } from './lib/api'
 
 const LandingPage = lazy(() => import('./components/LandingPage'))
 const MobileQRModal = lazy(() => import('./components/MobileQRModal'))
@@ -14,6 +14,7 @@ const Results = lazy(() => import('./components/Results'))
 const Analysis = lazy(() => import('./components/Analysis'))
 const Settings = lazy(() => import('./components/Settings'))
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'))
+const MaintenanceScreen = lazy(() => import('./components/MaintenanceScreen'))
 
 export type Page = SidebarPage
 
@@ -28,7 +29,10 @@ const getLoginDestination = (user: AuthUser): { page: Page; path: string } => {
   return { page: 'dashboard', path: '/dashboard' }
 }
 
+const isSuperAdminLoginPath = () => window.location.pathname === '/admin-login'
+
 const pathToPage = (pathname: string): Page => {
+  if (pathname === '/admin-login') return 'signin'
   if (pathname.startsWith('/admin')) return 'admin'
   if (pathname === '/') return 'landing'
   if (pathname === '/dashboard') return 'dashboard'
@@ -130,7 +134,8 @@ export default function App() {
   )
   const [sessionExpired, setSessionExpired] = useState(false)
   const [sessionCheckError, setSessionCheckError] = useState<string | null>(null)
-  const [maintenanceMessage, setMaintenanceMessage] = useState<string | null>(null)
+  const [maintenanceStatus, setMaintenanceStatus] = useState<MaintenanceStatus | null>(null)
+  const [maintenanceStatusError, setMaintenanceStatusError] = useState<string | null>(null)
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null)
   const [sessionInactivityTimeoutSeconds, setSessionInactivityTimeoutSeconds] = useState<number | null>(null)
   const [sessionExpiredMessage, setSessionExpiredMessage] = useState('Your session expired because you were inactive. Please sign in again.')
@@ -146,6 +151,37 @@ export default function App() {
     if (!showStartupAnimation) return
     sessionStorage.setItem(STARTUP_ANIMATION_SESSION_KEY, 'true')
   }, [showStartupAnimation])
+
+  useEffect(() => {
+    let active = true
+    let checking = false
+    const refreshMaintenanceStatus = async () => {
+      if (checking) return
+      checking = true
+      try {
+        const status = await maintenanceAPI.getStatus()
+        if (!active) return
+        setMaintenanceStatus(status)
+        setMaintenanceStatusError(null)
+      } catch (error) {
+        if (!active) return
+        setMaintenanceStatusError(error instanceof Error ? error.message : 'Unable to check maintenance status.')
+      } finally {
+        checking = false
+      }
+    }
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void refreshMaintenanceStatus()
+    }
+    void refreshMaintenanceStatus()
+    const timer = window.setInterval(() => void refreshMaintenanceStatus(), 5000)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+    }
+  }, [])
 
   const restoreSession = async (requestedPage: Page, showLoader = true) => {
     const generation = ++sessionRestoreGenerationRef.current
@@ -293,6 +329,12 @@ export default function App() {
 
   useEffect(() => {
     const handlePopState = () => {
+      if (isSuperAdminLoginPath()) {
+        sessionRestoreGenerationRef.current += 1
+        setAuthLoading(false)
+        setPage('signin')
+        return
+      }
       const requestedPage = pathToPage(window.location.pathname)
       if (requestedPage === 'landing') {
         sessionRestoreGenerationRef.current += 1
@@ -304,6 +346,12 @@ export default function App() {
     }
     const handlePageShow = (event: PageTransitionEvent) => {
       if (!event.persisted) return
+      if (isSuperAdminLoginPath()) {
+        sessionRestoreGenerationRef.current += 1
+        setAuthLoading(false)
+        setPage('signin')
+        return
+      }
       const requestedPage = pathToPage(window.location.pathname)
       if (requestedPage === 'landing') {
         sessionRestoreGenerationRef.current += 1
@@ -314,7 +362,7 @@ export default function App() {
       void restoreSession(requestedPage, false)
     }
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === session.KEY && pathToPage(window.location.pathname) !== 'landing') {
+      if (event.key === session.KEY && !isSuperAdminLoginPath() && pathToPage(window.location.pathname) !== 'landing') {
         void restoreSession(pathToPage(window.location.pathname), false)
       }
     }
@@ -327,7 +375,7 @@ export default function App() {
     const handleSessionExpired = (event: Event) => {
       sessionRestoreGenerationRef.current += 1
       const detail = (event as CustomEvent<{ hadSession?: boolean; message?: string }>).detail
-      const preservePublicLanding = pathToPage(window.location.pathname) === 'landing'
+      const preserveCurrentRoute = pathToPage(window.location.pathname) === 'landing' || isSuperAdminLoginPath()
       setSessionExpired(Boolean(detail?.hadSession))
       setSessionExpiredMessage(detail?.message || 'Your session expired because you were inactive. Please sign in again.')
       setSessionExpiresAt(null)
@@ -335,18 +383,23 @@ export default function App() {
       setShowSessionWarning(false)
       clearAdminCredentials()
       setAuthLoading(false)
-      if (!preservePublicLanding) {
+      if (!preserveCurrentRoute) {
         window.history.replaceState({ page: 'signin' }, '', pageToPath('signin'))
         setPage('signin')
       }
     }
     const handleMaintenanceActive = (event: Event) => {
       const detail = (event as CustomEvent<{ message?: string }>).detail
-      setMaintenanceMessage(detail?.message || 'The system is under maintenance. Please check back later.')
+      setMaintenanceStatus({
+        enabled: true,
+        message: detail?.message || 'The system is under maintenance. Please check back later.',
+        superAdmin: false,
+      })
+      setMaintenanceStatusError(null)
     }
 
     const initialPage = pathToPage(window.location.pathname)
-    if (initialPage === 'landing') setAuthLoading(false)
+    if (initialPage === 'landing' || isSuperAdminLoginPath()) setAuthLoading(false)
     else void restoreSession(initialPage)
     window.addEventListener('popstate', handlePopState)
     window.addEventListener('pageshow', handlePageShow)
@@ -432,6 +485,13 @@ export default function App() {
   const handleSignInSuccess = (user: AuthUser) => {
     sessionRestoreGenerationRef.current += 1
     session.save(user)
+    if (user.role === 'admin' && user.adminRole === 'Super Admin') {
+      setMaintenanceStatus(current => ({
+        enabled: current?.enabled ?? false,
+        message: current?.message ?? '',
+        superAdmin: true,
+      }))
+    }
     setSessionExpired(false)
     setSessionCheckError(null)
     setSessionExpiresAt(user.expiresAt || null)
@@ -447,6 +507,7 @@ export default function App() {
   const signInView = (
     <>
     <SignIn
+      superAdminOnly={isSuperAdminLoginPath()}
       sessionExpired={sessionExpired}
       sessionExpiredMessage={sessionExpiredMessage}
       onSuccess={handleSignInSuccess}
@@ -459,15 +520,25 @@ export default function App() {
     </>
   )
 
-  if (maintenanceMessage !== null) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--color-surface)' }}>
-        <div style={{ maxWidth: 520, textAlign: 'center', padding: 36, background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 16 }}>
-          <h1>System Maintenance</h1>
-          <p>{maintenanceMessage}</p>
-          <button type="button" onClick={() => window.location.reload()}>Check again</button>
+  if (!isSuperAdminLoginPath() && maintenanceStatus === null) {
+    if (maintenanceStatusError) {
+      return (
+        <div role="alert" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--color-surface)' }}>
+          <div style={{ maxWidth: 520, textAlign: 'center' }}>
+            <h1>Portal availability could not be checked</h1>
+            <p>{maintenanceStatusError}</p>
+            <button type="button" onClick={() => window.location.reload()}>Retry</button>
+          </div>
         </div>
-      </div>
+      )
+    }
+    return <PageLoader target={page} />
+  }
+  if (!isSuperAdminLoginPath() && maintenanceStatus?.enabled && !maintenanceStatus.superAdmin && page !== 'landing') {
+    return (
+      <Suspense fallback={<PageLoader target={page} />}>
+        <MaintenanceScreen message={maintenanceStatus.message} />
+      </Suspense>
     )
   }
   if (showStartupAnimation) {

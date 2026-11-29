@@ -5,7 +5,9 @@ const cookieParser = require('cookie-parser')
 const dns = require('dns')
 const { applySecurityHeaders, configureCors } = require('./middleware/securityHeaders')
 const { generateCsrfToken } = require('./middleware/csrf')
-const { maintenanceMode } = require('./middleware/maintenanceMode')
+const { maintenanceMode, getMaintenanceSetting } = require('./middleware/maintenanceMode')
+const { optionalAuth } = require('./middleware/auth')
+const { isSuperAdminUser } = require('./utils/adminRoles')
 
 // Startup Environment Validation
 const requiredEnv = [
@@ -88,6 +90,23 @@ const mockTestAssignmentRoutes = require('./routes/mockTestAssignmentRoutes')
 app.use('/api/admin/mock-tests', mockTestAssignmentRoutes.adminRouter)
 app.use('/api/student/mock-tests', mockTestAssignmentRoutes.studentRouter)
 app.use('/api/ai', require('./routes/aiRoutes'))
+app.get('/api/maintenance/status', optionalAuth, async (req, res) => {
+  try {
+    const setting = await getMaintenanceSetting()
+    res.setHeader('Cache-Control', 'no-store')
+    return res.json({
+      success: true,
+      data: {
+        enabled: setting.enabled,
+        message: setting.message,
+        superAdmin: isSuperAdminUser(req.user),
+      },
+    })
+  } catch (error) {
+    console.error('Maintenance status read error:', error)
+    return res.status(503).json({ success: false, message: 'Unable to check maintenance status.' })
+  }
+})
 // Standard Health Checks
 app.get('/health', (req, res) => {
   res.json({

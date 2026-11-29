@@ -8,10 +8,10 @@ let cachedSetting = { enabled: false, message: '', checkedAt: 0 }
 const isExemptPath = (path) => (
   path.startsWith('/super-admin/')
   || path === '/super-admin'
-  || path === '/auth/login'
   || path === '/auth/refresh'
   || path === '/auth/logout'
   || path === '/auth/csrf'
+  || path === '/maintenance/status'
   || path === '/health'
 )
 
@@ -39,6 +39,11 @@ const invalidateMaintenanceSetting = () => {
 
 const maintenanceMode = async (req, res, next) => {
   if (isExemptPath(req.path)) return next()
+  if (req.path === '/auth/login' && req.body?.portal === 'super-admin') return next()
+  if (
+    ['/auth/mfa/verify', '/auth/admin-mfa/verify'].includes(req.path)
+    && req.body?.portal === 'super-admin'
+  ) return next()
 
   let setting
   try {
@@ -49,6 +54,13 @@ const maintenanceMode = async (req, res, next) => {
   if (!setting.enabled) return next()
 
   return optionalAuth(req, res, () => {
+    if (req.path === '/auth/login' && req.body?.portal !== 'super-admin') {
+      return res.status(503).json({
+        success: false,
+        code: 'MAINTENANCE_MODE',
+        message: setting.message || 'The system is under maintenance. Please check back later.',
+      })
+    }
     if (isSuperAdminUser(req.user)) return next()
 
     return res.status(503).json({
@@ -59,4 +71,4 @@ const maintenanceMode = async (req, res, next) => {
   })
 }
 
-module.exports = { maintenanceMode, invalidateMaintenanceSetting }
+module.exports = { maintenanceMode, getMaintenanceSetting, invalidateMaintenanceSetting }

@@ -364,8 +364,9 @@ export async function resetPassword(payload: { token: string; newPassword: strin
 }
 
 export const authAPI = {
-  login: async (email: string, password: string, rememberMe = false): Promise<AuthUser | AdminMfaChallenge> => {
+  login: async (email: string, password: string, rememberMe = false, portal?: 'super-admin'): Promise<AuthUser | AdminMfaChallenge> => {
     const cleanId = email.trim().toLowerCase()
+    const loginPayload = { email: cleanId, password, rememberMe, ...(portal ? { portal } : {}) }
 
     let backendError: Error | null = null
     try {
@@ -381,7 +382,7 @@ export const authAPI = {
         credentials: 'include',
         headers,
         signal: controller.signal,
-        body: JSON.stringify({ email: cleanId, password, rememberMe }),
+        body: JSON.stringify(loginPayload),
       }).finally(() => clearTimeout(timeoutId))
 
       const headerResCsrf = res.headers.get('X-CSRF-Token')
@@ -401,7 +402,7 @@ export const authAPI = {
               method: 'POST',
               credentials: 'include',
               headers,
-              body: JSON.stringify({ email: cleanId, password, rememberMe }),
+              body: JSON.stringify(loginPayload),
             })
             const retryCsrf = retryRes.headers.get('X-CSRF-Token')
             if (retryCsrf) setCsrfToken(retryCsrf)
@@ -431,7 +432,7 @@ export const authAPI = {
 
     throw backendError || new Error('Unable to reach the login server.')
   },
-  verifyAdminMfa: async (challengeToken: string, code: string): Promise<AdminMfaAuthResult> => {
+  verifyAdminMfa: async (challengeToken: string, code: string, portal?: 'super-admin'): Promise<AdminMfaAuthResult> => {
     const csrfToken = await ensureCsrfToken()
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (csrfToken) headers['X-CSRF-Token'] = csrfToken
@@ -439,7 +440,7 @@ export const authAPI = {
       method: 'POST',
       credentials: 'include',
       headers,
-      body: JSON.stringify({ challengeToken, code }),
+      body: JSON.stringify({ challengeToken, code, ...(portal ? { portal } : {}) }),
     })
     return await handle(res).then(response => response.json()) as AdminMfaAuthResult
   },
@@ -1614,6 +1615,30 @@ export interface SafeSystemConfig {
   redisConfigured: boolean
   csrfProtection: boolean
   sessionStorage: string
+}
+
+export interface MaintenanceStatus {
+  enabled: boolean
+  message: string
+  superAdmin: boolean
+}
+
+export const maintenanceAPI = {
+  getStatus: async (): Promise<MaintenanceStatus> => {
+    const res = await fetch(`${BASE}/maintenance/status?_background=1`, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+    const result = await handle(res).then(response => response.json()) as {
+      success: boolean
+      data?: MaintenanceStatus
+    }
+    if (!result.success || typeof result.data?.enabled !== 'boolean'
+      || typeof result.data.superAdmin !== 'boolean' || typeof result.data.message !== 'string') {
+      throw new Error('The maintenance status response was invalid.')
+    }
+    return result.data
+  },
 }
 
 const superAdminCsrfHeaders = async (): Promise<Record<string, string>> => {

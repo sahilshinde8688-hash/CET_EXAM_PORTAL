@@ -11,6 +11,7 @@ const isAdminMfaChallenge = (result: AuthUser | AdminMfaChallenge): result is Ad
   'requiresMfa' in result && result.requiresMfa === true
 
 interface Props {
+  superAdminOnly?: boolean
   onSuccess?: (user: AuthUser) => void
   onHome?: () => void
   sessionExpired?: boolean
@@ -21,6 +22,7 @@ interface Props {
 }
 
 export default function SignIn({
+  superAdminOnly = false,
   onSuccess,
   onHome,
   sessionExpired = false,
@@ -87,8 +89,23 @@ export default function SignIn({
       }
 
       if (mfaChallenge) {
-        const verified = await authAPI.verifyAdminMfa(mfaChallenge.challengeToken, mfaCode.trim())
+        const verified = await authAPI.verifyAdminMfa(
+          mfaChallenge.challengeToken,
+          mfaCode.trim(),
+          superAdminOnly ? 'super-admin' : undefined,
+        )
         const { backupCodes, usedRecoveryCode, ...authenticatedUser } = verified
+        if (superAdminOnly && (authenticatedUser.role !== 'admin' || authenticatedUser.adminRole !== 'Super Admin')) {
+          try {
+            await authAPI.logout()
+          } finally {
+            session.clear()
+          }
+          setMfaChallenge(null)
+          setErrorMsg('Super Admin access is required.')
+          setSubmitState('error')
+          return
+        }
         session.save(authenticatedUser)
         setPassword('')
         setMfaCode('')
@@ -150,13 +167,23 @@ export default function SignIn({
       }
 
       if (activeTab === 'login') {
-        const user = await authAPI.login(email.trim().toLowerCase(), password, remember)
+        const user = await authAPI.login(email.trim().toLowerCase(), password, remember, superAdminOnly ? 'super-admin' : undefined)
         if (isAdminMfaChallenge(user)) {
           setMfaChallenge(user)
           setMfaVerified(false)
           setMfaCode('')
           setPassword('')
           setSubmitState('idle')
+          return
+        }
+        if (superAdminOnly && (user.role !== 'admin' || user.adminRole !== 'Super Admin')) {
+          try {
+            await authAPI.logout()
+          } finally {
+            session.clear()
+          }
+          setErrorMsg('Super Admin access is required.')
+          setSubmitState('error')
           return
         }
         session.save(user)
@@ -241,7 +268,7 @@ export default function SignIn({
             type="button"
             className="signin-nav-brand"
             onClick={() => onHome ? onHome() : switchTab('login')}
-            aria-label="CET Nova home"
+            aria-label={superAdminOnly ? 'CET Nova Super Admin sign in' : 'CET Nova home'}
           >
             <div className="signin-nav-logo-wrap">
               <img className="signin-brand-logo" src="/logo.png" alt="" />
@@ -259,14 +286,14 @@ export default function SignIn({
           {/* Gold Badge */}
           <div className="hero-badge">
             <span className="material-symbols-outlined hero-badge-icon">school</span>
-            <span>YOUR CET JOURNEY STARTS HERE</span>
+            <span>{superAdminOnly ? 'SECURE SUPER ADMIN ACCESS' : 'YOUR CET JOURNEY STARTS HERE'}</span>
           </div>
 
           {/* Heading with golden accent swoosh */}
           <h1 className="hero-heading">
-            Prepare with<br />
+            {superAdminOnly ? 'Super Admin' : 'Prepare with'}<br />
             <span className="hero-purpose-text">
-              purpose.
+              {superAdminOnly ? 'console.' : 'purpose.'}
               <svg className="hero-swoosh" viewBox="0 0 200 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path d="M4 11C45 3 145 3 196 9C145 15 55 14 4 11Z" fill="var(--color-primary)"/>
               </svg>
@@ -274,7 +301,9 @@ export default function SignIn({
           </h1>
 
           <p className="hero-description">
-            Practice focused questions, track your progress, and build confidence for exam day.
+            {superAdminOnly
+              ? 'Manage CET Nova securely with your administrator credentials and authenticator verification.'
+              : 'Practice focused questions, track your progress, and build confidence for exam day.'}
           </p>
 
           {/* Body Content: 3 Feature Rows + Integrated Floating Illustration */}
@@ -347,7 +376,7 @@ export default function SignIn({
           <div className={`signin-auth-card${mfaChallenge ? ' signin-auth-card--mfa' : ''}`}>
 
             {/* Card Centered Brand Logo */}
-            <button type="button" className="auth-card-logo-wrap" onClick={onHome} aria-label="CET Nova home">
+            <button type="button" className="auth-card-logo-wrap" onClick={onHome} aria-label={superAdminOnly ? 'CET Nova Super Admin sign in' : 'CET Nova home'}>
               <img
                 src="/logo.png"
                 alt="CET NOVA SINCE 2026"
@@ -365,7 +394,7 @@ export default function SignIn({
                 : mustResetPassword
                 ? 'Set New Password'
                 : activeTab === 'login'
-                  ? 'Sign In'
+                  ? superAdminOnly ? 'Super Admin Sign In' : 'Sign In'
                   : 'Create Account'}
             </h2>
             <p className="auth-card-subtitle">
@@ -380,7 +409,9 @@ export default function SignIn({
                 : mustResetPassword
                 ? 'Choose a new password to secure your account.'
                 : activeTab === 'login'
-                  ? 'Welcome back! Continue your CET journey.'
+                  ? superAdminOnly
+                    ? 'Enter your Super Admin credentials to continue to the control panel.'
+                    : 'Welcome back! Continue your CET journey.'
                   : 'Join CET Nova and start preparing for your exam.'}
             </p>
 
@@ -923,7 +954,7 @@ export default function SignIn({
             )}
 
             {/* Bottom Card Footer Hint */}
-            <div className="card-footer-switch">
+            {!superAdminOnly && <div className="card-footer-switch">
               {activeTab === 'login' ? (
                 <>
                   <span>New to the CET Nova program?</span>
@@ -947,7 +978,7 @@ export default function SignIn({
                   </button>
                 </>
               ) : null}
-            </div>
+            </div>}
 
           </div>
         </section>
@@ -960,15 +991,19 @@ export default function SignIn({
             <div className="signin-modal-icon-wrap">
               <span className="material-symbols-outlined">help_center</span>
             </div>
-            <h3 className="signin-modal-title">Recover CET Credentials</h3>
+            <h3 className="signin-modal-title">
+              {superAdminOnly ? 'Recover Super Admin Access' : 'Recover CET Credentials'}
+            </h3>
             <p className="signin-modal-desc">
-              Your MHT-CET portal access is tied to your center branch registration.
+              {superAdminOnly
+                ? 'Contact your system administrator to recover access to the Super Admin account.'
+                : 'Your MHT-CET portal access is tied to your center branch registration.'}
             </p>
-            <div className="signin-modal-steps-box">
+            {!superAdminOnly && <div className="signin-modal-steps-box">
               <div><strong>1. Check your email:</strong> Search your inbox for &quot;CET Nova Credentials&quot; with your initial admit letter.</div>
               <div><strong>2. Center Support:</strong> Visit or contact Byculla, Worli, or Prabhadevi desk with your provisional student roll number.</div>
               <div><strong>3. Password Reset:</strong> Once unlocked by center faculty, you will be prompted to set a new password on your next login.</div>
-            </div>
+            </div>}
             <button
               type="button"
               className="signin-modal-close-btn"

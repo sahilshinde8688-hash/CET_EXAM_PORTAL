@@ -19,13 +19,15 @@ const { sensitiveHeaders } = require('../middleware/securityHeaders')
 const { loginLimiter, registerLimiter, refreshLimiter, passwordResetLimiter, adminMfaLimiter } = require('../middleware/rateLimit')
 const { protect, protectWithoutActivity } = require('../middleware/auth')
 const { getSessionExpiresAt, sendSessionExpired } = require('../config/auth')
+const { getMaintenanceSetting } = require('../middleware/maintenanceMode')
 const emailNotifications = require('../services/emailNotificationService')
 const {
   createAdminMfaChallenge,
   hashAdminIdentifier,
   verifyAdminMfaChallenge,
 } = require('../services/adminMfaService')
-const { isStrongAdminPassword } = require('../utils/adminMfa')
+const { hashOpaqueToken, isStrongAdminPassword } = require('../utils/adminMfa')
+const { isSuperAdminUser } = require('../utils/adminRoles')
 
 const getUserPayload = (user) => ({
   _id: user.id || user._id,
@@ -376,6 +378,16 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
       return res.status(401).json({ success: false, message: 'Invalid credentials.' })
     }
 
+    if (req.body?.portal === 'super-admin' && !isSuperAdminUser(user)) {
+      await db.createLoginHistory({
+        userId: user.id,
+        event: 'login_failed',
+        ipAddress: getDeviceInfo(req).ipAddress,
+        userAgent: req.headers['user-agent'],
+      })
+      return res.status(401).json({ success: false, message: 'Invalid credentials.' })
+    }
+
     if (user.role === 'admin' && !['approved', null, undefined].includes(user.status)) {
       return res.status(401).json({ success: false, message: 'Invalid credentials.' })
     }
@@ -451,6 +463,33 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
 
 const verifyMfa = async (req, res) => {
   try {
+    const maintenance = await getMaintenanceSetting()
+    if (maintenance.enabled) {
+      const challengeToken = req.body?.challengeToken
+      if (req.body?.portal !== 'super-admin'
+        || typeof challengeToken !== 'string'
+        || challengeToken.length < 40
+        || challengeToken.length > 128) {
+        res.setHeader('Cache-Control', 'no-store')
+        return res.status(503).json({
+          success: false,
+          code: 'MAINTENANCE_MODE',
+          message: maintenance.message || 'The system is under maintenance. Please try again later.',
+        })
+      }
+
+      const challenge = await db.findAdminMfaChallenge(hashOpaqueToken(challengeToken))
+      const challengeUser = challenge ? await db.findMfaUserById(challenge.user_id) : null
+      if (!isSuperAdminUser(challengeUser)) {
+        res.setHeader('Cache-Control', 'no-store')
+        return res.status(503).json({
+          success: false,
+          code: 'MAINTENANCE_MODE',
+          message: maintenance.message || 'The system is under maintenance. Please try again later.',
+        })
+      }
+    }
+
     const result = await verifyAdminMfaChallenge(req.body?.challengeToken, req.body?.code)
     if (!result) {
       res.setHeader('Cache-Control', 'no-store')
