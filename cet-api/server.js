@@ -2,7 +2,6 @@ require('dotenv').config({ path: require('path').join(__dirname, '.env') })
 const express = require('express')
 const cors = require('cors')
 const cookieParser = require('cookie-parser')
-const dns = require('dns')
 const { applySecurityHeaders, configureCors } = require('./middleware/securityHeaders')
 const { generateCsrfToken } = require('./middleware/csrf')
 const { maintenanceMode, getMaintenanceSetting } = require('./middleware/maintenanceMode')
@@ -13,6 +12,7 @@ const { isSuperAdminUser } = require('./utils/adminRoles')
 const requiredEnv = [
   'JWT_SECRET',
   'SUPABASE_URL',
+  'SUPABASE_SERVICE_ROLE_KEY',
   ...(process.env.NODE_ENV === 'production' ? ['ADMIN_TOTP_ENCRYPTION_KEY'] : []),
 ]
 const missingEnv = requiredEnv.filter((key) => !process.env[key])
@@ -26,12 +26,6 @@ if (missingEnv.length > 0) {
   }
 }
 
-// Fallback DNS servers for restrictive network environments
-try {
-  dns.setServers(['8.8.8.8', '8.8.4.4', '1.1.1.1'])
-} catch (e) {
-  // Ignore DNS set errors in restrictive container environments
-}
 
 const app = express()
 

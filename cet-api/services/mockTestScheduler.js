@@ -19,8 +19,11 @@ const attemptDeadline = (attempt, assignment) => Math.min(
 
 const evaluateExpiredAttempts = async () => {
   const attempts = await db.getExpiredMockTestAttemptsNeedingEvaluation()
+  const workerId = `${process.env.RENDER_INSTANCE_ID || process.pid}:${process.env.HOSTNAME || 'local'}`
   for (const attempt of attempts) {
     try {
+      const claimed = await db.claimExpiredMockTestAttempt(attempt._id, workerId)
+      if (!claimed) continue
       const assignment = await db.getMockTestAssignmentById(attempt.assignmentId)
       if (!assignment) {
         console.error(`[mock-test-scheduler] Missing assignment for expired attempt ${attempt._id}`)
@@ -35,7 +38,7 @@ const evaluateExpiredAttempts = async () => {
 }
 
 const closeDueAttempts = async (assignment, now) => {
-  const attempts = await db.getMockTestAttempts(assignment._id)
+  const attempts = await db.getMockTestAttempts(assignment._id, undefined, { limit: 500 })
   for (const attempt of attempts) {
     if (attempt.status !== 'in_progress') continue
     const deadline = attemptDeadline(attempt, assignment)

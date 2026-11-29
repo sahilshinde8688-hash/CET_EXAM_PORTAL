@@ -1,6 +1,6 @@
 const express = require('express')
 const multer = require('multer')
-const XLSX = require('xlsx')
+const ExcelJS = require('exceljs')
 const path = require('path')
 const db = require('../services/dbService')
 const router = express.Router()
@@ -61,6 +61,10 @@ router.get('/', requireAdminQuery, optionalAuth, apiLimiter, async (req, res) =>
   if (difficulty) filter.difficulty = difficulty
   if (typeof isActive !== 'undefined') filter.isActive = isActive === 'true'
   if (ids) filter.ids = String(ids).split(',').filter(Boolean)
+  const limit = Number(req.query.limit)
+  const page = Number(req.query.page)
+  if (Number.isInteger(limit) && limit > 0) filter.limit = limit
+  if (Number.isInteger(page) && page > 0) filter.page = page
 
   const shouldIncludeAnswers = req.query.admin === 'true'
 
@@ -437,12 +441,20 @@ router.post('/upload', protect, adminOnly, validateCsrfToken, uploadLimiter, upl
   if (!file) return res.status(400).json({ success: false, message: 'Spreadsheet file is required.' })
 
   try {
-    const workbook = XLSX.read(file.buffer, { type: 'buffer' })
-    const sheetName = workbook.SheetNames[0]
-    if (!sheetName) return res.status(400).json({ success: false, message: 'No sheet found in file.' })
-
-    const sheet = workbook.Sheets[sheetName]
-    const rawRows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(file.buffer)
+    const sheet = workbook.worksheets[0]
+    if (!sheet) return res.status(400).json({ success: false, message: 'No sheet found in file.' })
+    const rawRows = []
+    sheet.eachRow({ includeEmpty: true }, (row) => {
+      rawRows.push((row.values || []).slice(1).map(value => {
+        if (value && typeof value === 'object') {
+          if (typeof value.text === 'string') return value.text
+          if (typeof value.result !== 'undefined') return value.result
+        }
+        return value ?? ''
+      }))
+    })
     if (!rawRows.length) return res.status(400).json({ success: false, message: 'No data rows found in file.' })
 
     const normalize = (key) => String(key || '').trim().toLowerCase().replace(/[_\s]+/g, ' ')

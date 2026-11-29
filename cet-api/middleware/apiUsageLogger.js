@@ -51,21 +51,22 @@ const apiUsageLogger = (req, res, next) => {
       }))
     }
 
-    // 1. Asynchronously log to api_usage_logs
-    try {
-      await supabase.from('api_usage_logs').insert({
-        user_id: userId,
-        cluster_id: clusterId,
-        endpoint: endpoint.slice(0, 255),
-        method: req.method,
-        status_code: statusCode,
-        response_time_ms: responseTime,
-        ip_address: ip.slice(0, 64),
-      })
-    } catch (err) {
-      // Non-blocking error handling
-      if (process.env.NODE_ENV !== 'production') {
-        // silently ignore table not created yet if user hasn't run migration
+    // Log mutations and security/error outcomes; routine successful reads stay out of the growth-prone table.
+    const shouldPersistUsage = req.method !== 'GET' || [401, 403, 429].includes(statusCode) || statusCode >= 500
+    if (shouldPersistUsage) {
+      try {
+        const { error } = await supabase.from('api_usage_logs').insert({
+          user_id: userId,
+          cluster_id: clusterId,
+          endpoint: endpoint.slice(0, 255),
+          method: req.method,
+          status_code: statusCode,
+          response_time_ms: responseTime,
+          ip_address: ip.slice(0, 64),
+        })
+        if (error) console.error('[api-usage] Could not persist usage record:', error.message)
+      } catch (err) {
+        console.error('[api-usage] Usage logging failed:', err.message)
       }
     }
 
@@ -90,7 +91,9 @@ const apiUsageLogger = (req, res, next) => {
             status: 'active',
           })
         }
-      } catch {}
+      } catch (err) {
+        console.error('[api-usage] Security alert persistence failed:', err.message)
+      }
     } else if (statusCode >= 500) {
       try {
         // High severity 5xx server failure
@@ -101,7 +104,9 @@ const apiUsageLogger = (req, res, next) => {
           metadata: { ip, endpoint, method: req.method, statusCode, responseTime },
           status: 'active',
         })
-      } catch {}
+      } catch (err) {
+        console.error('[api-usage] Server-error alert persistence failed:', err.message)
+      }
     }
   })
 

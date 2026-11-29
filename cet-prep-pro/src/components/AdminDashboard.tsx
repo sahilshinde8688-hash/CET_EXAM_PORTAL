@@ -160,7 +160,7 @@ function RegisteredStudents({ onViewProfile }: { onViewProfile: (id: string) => 
           || student.email.toLowerCase().includes(search.trim().toLowerCase())
           || (student.mhcetId || '').toLowerCase().includes(search.trim().toLowerCase())),
       )
-      exportStudentsToExcel(exportable, {
+      await exportStudentsToExcel(exportable, {
         batch: batchFilter === 'All' ? undefined : batchFilter,
         status: 'approved',
       })
@@ -592,7 +592,7 @@ function RegistrationReview() {
           || (student.phone || '').includes(debouncedSearch)
           || (student.mhcetId || '').toLowerCase().includes(debouncedSearch.toLowerCase())),
       )
-      exportStudentsToExcel(exportable, {
+      await exportStudentsToExcel(exportable, {
         batch: batchFilter === 'All' ? undefined : batchFilter,
         status: statusFilter === 'all' ? undefined : statusFilter,
       })

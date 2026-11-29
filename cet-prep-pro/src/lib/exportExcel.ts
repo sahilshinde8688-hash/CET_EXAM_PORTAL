@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx'
+import * as ExcelJS from 'exceljs'
 import type { AuthUser } from './api'
 
 export interface ExportStudentOptions {
@@ -7,7 +7,7 @@ export interface ExportStudentOptions {
   filename?: string
 }
 
-export function exportStudentsToExcel(
+export async function exportStudentsToExcel(
   students: AuthUser[],
   options: ExportStudentOptions = {}
 ) {
@@ -40,7 +40,7 @@ export function exportStudentsToExcel(
     }
   }
 
-  const wb = XLSX.utils.book_new()
+  const wb = new ExcelJS.Workbook()
 
   const colWidths = [
     { wch: 26 }, // Name of the student
@@ -57,7 +57,8 @@ export function exportStudentsToExcel(
   // If exporting a single specific batch
   if (batch && batch !== 'All') {
     const rows = filtered.map(formatStudentRow)
-    const ws = XLSX.utils.json_to_sheet(rows.length > 0 ? rows : [
+    const ws = wb.addWorksheet(`Batch ${batch}`)
+    const batchRows = rows.length > 0 ? rows : [
       {
         'Name of the student': 'No students found for this batch',
         'Email ID': '',
@@ -69,15 +70,25 @@ export function exportStudentsToExcel(
         'Status': '',
         'Registered Date': '',
       }
-    ])
-    ws['!cols'] = colWidths
-    XLSX.utils.book_append_sheet(wb, ws, `Batch ${batch}`)
+    ]
+    ws.columns = Object.keys(batchRows[0]).map((key, index) => ({
+      key,
+      header: key,
+      width: colWidths[index]?.wch || 20,
+    }))
+    batchRows.forEach(row => ws.addRow(row))
   } else {
     // All Batches: master sheet + batch-wise tab sheets
     const masterRows = filtered.map(formatStudentRow)
-    const wsMaster = XLSX.utils.json_to_sheet(masterRows)
-    wsMaster['!cols'] = colWidths
-    XLSX.utils.book_append_sheet(wb, wsMaster, 'All Students')
+    const wsMaster = wb.addWorksheet('All Students')
+    if (masterRows.length) {
+      wsMaster.columns = Object.keys(masterRows[0]).map((key, index) => ({
+        key,
+        header: key,
+        width: colWidths[index]?.wch || 20,
+      }))
+      masterRows.forEach(row => wsMaster.addRow(row))
+    }
 
     // Find all distinct batches present
     const batches = Array.from(new Set(students.map(s => s.batch).filter(Boolean))).sort()
@@ -85,9 +96,13 @@ export function exportStudentsToExcel(
       const batchStudents = filtered.filter(s => s.batch === b)
       if (batchStudents.length > 0) {
         const batchRows = batchStudents.map(formatStudentRow)
-        const wsBatch = XLSX.utils.json_to_sheet(batchRows)
-        wsBatch['!cols'] = colWidths
-        XLSX.utils.book_append_sheet(wb, wsBatch, `Batch ${b}`)
+        const wsBatch = wb.addWorksheet(`Batch ${b}`)
+        wsBatch.columns = Object.keys(batchRows[0]).map((key, index) => ({
+          key,
+          header: key,
+          width: colWidths[index]?.wch || 20,
+        }))
+        batchRows.forEach(row => wsBatch.addRow(row))
       }
     })
   }
@@ -97,5 +112,12 @@ export function exportStudentsToExcel(
     ? `Students_Batch_${batch}_${dateStr}.xlsx`
     : `Students_Batchwise_${dateStr}.xlsx`
 
-  XLSX.writeFile(wb, filename || defaultFilename)
+  const buffer = await wb.xlsx.writeBuffer()
+  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename || defaultFilename
+  anchor.click()
+  URL.revokeObjectURL(url)
 }

@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken')
 const crypto = require('crypto')
 const bcrypt = require('bcryptjs')
 const db = require('../services/dbService')
+const { passwordMatches } = require('../utils/passwordSecurity')
 const { getDeviceInfo } = require('../services/sessionService')
 const {
   createSessionId,
@@ -47,50 +48,16 @@ const getUserPayload = (user) => ({
   mustResetPassword: user.mustResetPassword,
 })
 
-const passwordMatches = async (inputPassword, user) => {
-  if (!inputPassword || !user) return false
-
-  const isAdmin = user.role === 'admin'
-  const supplied = isAdmin ? String(inputPassword) : String(inputPassword).trim()
-
-  if (user.password) {
-    if (/^\$2[aby]\$/.test(String(user.password))) {
-      try {
-        const matches = await bcrypt.compare(supplied, user.password)
-        if (matches && isAdmin && !isStrongAdminPassword(supplied)) {
-          await db.updateUser(user.id, { mustResetPassword: true })
-          user.mustResetPassword = true
-        }
-        return matches
-      } catch {
-        return false
-      }
-    }
-
-    if (isAdmin && String(user.password) === supplied) {
-      const needsReset = user.mustResetPassword || !isStrongAdminPassword(supplied)
-      const passwordHash = await bcrypt.hash(supplied, 12)
-      await db.updateUser(user.id, { password: passwordHash, mustResetPassword: needsReset })
-      user.password = passwordHash
-      user.mustResetPassword = needsReset
-      return true
-    }
-
-    if (!isAdmin && String(user.password).trim() === supplied) return true
-  }
-
-  if (!isAdmin && user.mhcetPassword && String(user.mhcetPassword).trim() === supplied) return true
-
-  return false
-}
-
 const createAuthSession = async (user, req, res, rememberMe = false, mfaVerified = false) => {
   const sessionId = createSessionId()
   const deviceInfo = getDeviceInfo(req)
   const userId = user.id || user._id
   const inactivityTimeoutSeconds = await db.getSessionInactivityTimeoutSeconds()
   const lastActivity = new Date()
-  const sessionExpiresAt = new Date(lastActivity.getTime() + inactivityTimeoutSeconds * 1000).toISOString()
+  const sessionExpiresAt = new Date(getSessionExpiresAt({
+    login_at: lastActivity.toISOString(),
+    last_activity: lastActivity.toISOString(),
+  }, inactivityTimeoutSeconds)).toISOString()
   const accessToken = signAccessToken(userId, sessionId)
   const refreshTokenValue = signRefreshToken(userId, sessionId, rememberMe)
   const refreshTokenHash = hashToken(refreshTokenValue)
@@ -211,7 +178,10 @@ const refreshUserSession = async (req, res, recordRefreshHistory = false) => {
 
     const rememberMe = decoded.rememberMe === true
     const now = new Date()
-    const sessionExpiresAt = new Date(now.getTime() + inactivityTimeoutSeconds * 1000).toISOString()
+    const sessionExpiresAt = new Date(getSessionExpiresAt({
+      ...session,
+      last_activity: now.toISOString(),
+    }, inactivityTimeoutSeconds)).toISOString()
     await db.updateSession(storedToken.session_id, {
       last_activity: now.toISOString(),
       expires_at: sessionExpiresAt,
@@ -427,7 +397,7 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
       }
     }
 
-    const isMatch = await passwordMatches(password, user)
+    const isMatch = await passwordMatches(password, user, (userId, updates) => db.updateUser(userId, updates))
 
     if (!isMatch) {
       if (identifierHash) await db.recordAdminAuthFailure(identifierHash)

@@ -11,6 +11,7 @@ const {
   ACCESS_TOKEN_MAX_AGE_SECONDS,
   DEFAULT_SESSION_INACTIVITY_TIMEOUT_SECONDS,
   SESSION_EXPIRED_MESSAGE,
+  SESSION_MAX_LIFETIME_SECONDS,
   SESSION_INACTIVITY_TIMEOUT_SECONDS,
   getSessionExpiresAt,
   sendSessionExpired,
@@ -58,8 +59,20 @@ test('session expiry follows last activity even beyond the former fixed lifetime
     last_activity: new Date(lastActivity).toISOString(),
   })
 
-  assert.equal(expiry, lastActivity + SESSION_INACTIVITY_TIMEOUT_SECONDS * 1000)
-  assert.ok(expiry > Date.now())
+  assert.equal(expiry, createdAt + SESSION_MAX_LIFETIME_SECONDS * 1000)
+  assert.ok(expiry <= Date.now())
+})
+
+test('session expiry never exceeds five hours from login', () => {
+  const startedAt = Date.now() - 4 * 60 * 60 * 1000
+  const lastActivity = Date.now()
+  const expiry = getSessionExpiresAt({
+    login_at: new Date(startedAt).toISOString(),
+    last_activity: new Date(lastActivity).toISOString(),
+  }, 30 * 60)
+
+  assert.ok(expiry <= startedAt + SESSION_MAX_LIFETIME_SECONDS * 1000)
+  assert.equal(expiry, lastActivity + 30 * 60 * 1000)
 })
 
 test('calculates inactivity expiry from last activity and fails closed on invalid timestamps', () => {

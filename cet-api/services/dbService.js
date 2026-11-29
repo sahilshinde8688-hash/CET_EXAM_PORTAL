@@ -770,7 +770,18 @@ const createLoginHistory = async (historyData) => {
 
 // ---------------- QUESTION OPERATIONS ----------------
 const getQuestions = async (filters = {}, { isAdmin = false } = {}) => {
-  let query = supabase.from('questions').select('*').order('created_at', { ascending: false })
+  const publicFields = [
+    'id','question_code','class_level','subject','chapter','topic','sub_topic','text',
+    'image_url','image_alt_text','options','marks','negative_marks','difficulty',
+    'question_type','cet_difficulty','cet_relevance','classification_confidence',
+    'classification_source','source_pdf','source_page','source_question_number',
+    'is_active','is_previous_year','created_at','updated_at',
+  ].join(',')
+  const adminFields = `${publicFields},correct_index,solution`
+  let query = supabase
+    .from('questions')
+    .select(isAdmin ? adminFields : publicFields)
+    .order('created_at', { ascending: false })
   if (filters.subject) query = query.eq('subject', filters.subject)
   if (filters.topic) query = query.eq('topic', filters.topic)
   if (filters.difficulty) query = query.eq('difficulty', filters.difficulty)
@@ -787,6 +798,11 @@ const getQuestions = async (filters = {}, { isAdmin = false } = {}) => {
     if (!conditions.length) return []
     query = query.or(conditions.join(','))
   }
+  if (Number.isInteger(filters.limit) && filters.limit > 0) {
+    const page = Number.isInteger(filters.page) && filters.page > 0 ? filters.page : 1
+    const limit = Math.min(filters.limit, 500)
+    query = query.range((page - 1) * limit, page * limit - 1)
+  }
 
   const { data, error } = await query
   if (error) throw error
@@ -802,7 +818,10 @@ const getQuestionById = async (id, { isAdmin = false } = {}) => {
   const column = isUuid ? 'id' : 'question_code'
   if (!isUuid && !/^CET-[A-Z0-9]{2,8}-[A-Z0-9]{2,10}-\d{6}$/i.test(String(id))) return null
   const lookupId = isUuid ? id : String(id).toUpperCase()
-  const { data, error } = await supabase.from('questions').select('*').eq(column, lookupId).single()
+  const fields = isAdmin
+    ? 'id,question_code,class_level,subject,chapter,topic,sub_topic,text,image_url,image_alt_text,options,correct_index,solution,marks,negative_marks,difficulty,question_type,cet_difficulty,cet_relevance,classification_confidence,classification_source,source_pdf,source_page,source_question_number,is_active,is_previous_year,created_at,updated_at'
+    : 'id,question_code,class_level,subject,chapter,topic,sub_topic,text,image_url,image_alt_text,options,marks,negative_marks,difficulty,question_type,cet_difficulty,cet_relevance,classification_confidence,classification_source,source_pdf,source_page,source_question_number,is_active,is_previous_year,created_at,updated_at'
+  const { data, error } = await supabase.from('questions').select(fields).eq(column, lookupId).single()
   if (error || !data) return null
   const q = questionToCamel(data)
   return isAdmin ? q : sanitizeQuestion(q)
@@ -1194,13 +1213,24 @@ const transitionMockTestAssignment = async (id, expectedStatus, updates, expecte
 const getExpiredMockTestAttemptsNeedingEvaluation = async () => {
   const { data, error } = await supabase
     .from('mock_test_attempts')
-    .select('*')
+    .select('id,assignment_id,mock_test_id,student_id,attempt_number,total_marks,question_ids,option_orders,answers,time_spent,status,score,result_id,started_at,submitted_at,updated_at')
     .eq('status', 'expired')
     .is('result_id', null)
     .order('submitted_at', { ascending: true })
     .limit(100)
   if (error) throw error
   return (data || []).map(attemptToCamel)
+}
+
+const claimExpiredMockTestAttempt = async (attemptId, workerId) => {
+  const { data, error } = await supabase.rpc('claim_expired_mock_test_attempt', {
+    p_attempt_id: attemptId,
+    p_worker_id: workerId,
+    p_lease_seconds: 300,
+  })
+  if (error) throw error
+  const row = Array.isArray(data) ? data[0] : data
+  return row ? attemptToCamel(row) : null
 }
 
 const getMockTestAssignmentById = async (id) => {
@@ -1247,9 +1277,10 @@ const updateMockTestAssignment = async (id, updates, expectedSchedule) => {
   return assignmentToCamel(data)
 }
 
-const getMockTestAttempts = async (assignmentId, studentId) => {
+const getMockTestAttempts = async (assignmentId, studentId, { limit = 500 } = {}) => {
   let query = supabase.from('mock_test_attempts').select('*').eq('assignment_id', assignmentId).order('started_at', { ascending: false })
   if (studentId) query = query.eq('student_id', studentId)
+  query = query.limit(Math.min(Math.max(Number(limit) || 500, 1), 1000))
   const { data, error } = await query
   if (error) throw error
   return (data || []).map(attemptToCamel)
@@ -1339,34 +1370,12 @@ const claimMockTestAttemptSubmission = async (id, studentId, updates) => {
 // ---------------- TEST RESULT OPERATIONS & SERVER SCORING ----------------
 const syncMockTestAttemptStats = async ({ testName, score, totalMarks }) => {
   if (!testName) return
-
-  const { data: matchingTests, error } = await supabase
-    .from('mock_tests')
-    .select('id, title, attempts, avg_score')
-    .ilike('title', testName)
-    .limit(20)
-
-  if (error || !matchingTests || !matchingTests.length) return
-
-  const match = matchingTests.find(test => test.title && test.title.trim().toLowerCase() === testName.trim().toLowerCase()) || matchingTests[0]
-  if (!match) return
-
-  const previousAttempts = Number(match.attempts || 0)
-  const previousAvgScore = Number(match.avg_score || 0)
   const percentage = totalMarks > 0 ? (Number(score) / Number(totalMarks)) * 100 : 0
-  const nextAttempts = previousAttempts + 1
-  const nextAvgScore = nextAttempts > 1
-    ? ((previousAvgScore * previousAttempts) + percentage) / nextAttempts
-    : percentage
-
-  await supabase
-    .from('mock_tests')
-    .update({
-      attempts: nextAttempts,
-      avg_score: Number(nextAvgScore.toFixed(2)),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', match.id)
+  const { error } = await supabase.rpc('sync_mock_test_attempt_stats', {
+    p_test_name: testName,
+    p_percentage: percentage,
+  })
+  if (error) throw error
 }
 
 const createTestResult = async (resultData) => {
@@ -1541,12 +1550,15 @@ const calculateAndCreateTestResult = async ({ userId, testName, answers = {}, du
   return await createTestResult(payload)
 }
 
-const getTestResultsByUserId = async (userId) => {
+const getTestResultsByUserId = async (userId, { page = 1, limit = 100 } = {}) => {
+  const safePage = Number.isInteger(page) && page > 0 ? page : 1
+  const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 500) : 100
   const { data, error } = await supabase
     .from('test_results')
-    .select('*')
+    .select('id,user_id,test_name,subject,score,total_marks,percentile,duration,attempted_at,correct,incorrect,unanswered,total_questions,subject_wise_scores,answers,question_ids,mock_test_id,mock_test_attempt_id,created_at,updated_at')
     .eq('user_id', userId)
     .order('attempted_at', { ascending: false })
+    .range((safePage - 1) * safeLimit, safePage * safeLimit - 1)
   if (error) throw error
   return (data || []).map(testResultToCamel)
 }
@@ -1837,6 +1849,7 @@ module.exports = {
   deleteMockTestAssignment,
   getMockTestAttempts,
   getExpiredMockTestAttemptsNeedingEvaluation,
+  claimExpiredMockTestAttempt,
   getMockTestAttemptById,
   createMockTestAttempt,
   updateMockTestAttempt,

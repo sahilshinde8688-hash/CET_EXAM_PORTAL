@@ -25,6 +25,8 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      - key: REDIS_URL
+        sync: false
       - key: OPENROUTER_API_KEY
         sync: false
       - key: OPENAI_API_KEY
@@ -48,6 +50,8 @@ services:
       - key: EMAIL_TOKEN_ENCRYPTION_KEY
         sync: false
       - key: PUBLIC_API_URL
+        sync: false
+      - key: REDIS_URL
         sync: false
 
   - type: worker

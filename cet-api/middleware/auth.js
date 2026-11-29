@@ -107,11 +107,16 @@ const createProtect = ({ recordActivity = true } = {}) => async (req, res, next)
 
     const lastActivityAt = Date.parse(session.last_activity || session.created_at || session.login_at || '')
     const shouldRecordActivity = recordActivity && Date.now() - lastActivityAt >= SESSION_ACTIVITY_WRITE_INTERVAL_MS
+    let nextSessionExpiresAt = sessionExpiresAt
     if (shouldRecordActivity) {
       const lastActivity = new Date().toISOString()
+      nextSessionExpiresAt = getSessionExpiresAt({
+        ...session,
+        last_activity: lastActivity,
+      }, inactivityTimeoutSeconds)
       const updatedSession = await db.updateSession(decoded.sessionId, {
         last_activity: lastActivity,
-        expires_at: new Date(Date.now() + inactivityTimeoutSeconds * 1000).toISOString(),
+        expires_at: new Date(nextSessionExpiresAt).toISOString(),
       })
       if (!updatedSession) throw new Error('Unable to update authentication session activity.')
     }
@@ -120,9 +125,7 @@ const createProtect = ({ recordActivity = true } = {}) => async (req, res, next)
     req.sessionId = decoded.sessionId
     req.mfaVerified = session.mfa_verified === true
     req.sessionInactivityTimeoutSeconds = inactivityTimeoutSeconds
-    req.sessionExpiresAt = shouldRecordActivity
-      ? new Date(Date.now() + inactivityTimeoutSeconds * 1000).toISOString()
-      : new Date(sessionExpiresAt).toISOString()
+    req.sessionExpiresAt = new Date(nextSessionExpiresAt).toISOString()
     return next()
   } catch (error) {
     if (['JsonWebTokenError', 'TokenExpiredError', 'NotBeforeError'].includes(error.name)) {

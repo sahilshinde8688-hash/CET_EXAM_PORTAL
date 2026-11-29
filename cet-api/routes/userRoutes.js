@@ -667,7 +667,7 @@ router.post('/bulk-reject', protect, adminOnly, validateCsrfToken, apiLimiter, a
 // GET /api/users/export — ADMIN ONLY: Export students to Excel (.xlsx) batch-wise
 router.get('/export', protect, adminOnly, async (req, res) => {
   try {
-    const XLSX = require('xlsx')
+    const ExcelJS = require('exceljs')
     const { batch, status } = req.query
     const filter = { role: 'student' }
     if (status && status !== 'All') filter.status = status
@@ -687,36 +687,35 @@ router.get('/export', protect, adminOnly, async (req, res) => {
       'Registered Date': s.createdAt ? new Date(s.createdAt).toLocaleDateString('en-IN') : 'N/A',
     })
 
-    const wb = XLSX.utils.book_new()
+    const wb = new ExcelJS.Workbook()
     const rows = students.map(formatRow)
-    const wsAll = XLSX.utils.json_to_sheet(rows)
-
-    const colWidths = [
-      { wch: 25 }, // Name
-      { wch: 28 }, // Email
-      { wch: 20 }, // Student Unique No.
-      { wch: 20 }, // Username
-      { wch: 14 }, // Batch
-      { wch: 16 }, // Branch
-      { wch: 16 }, // Phone
-      { wch: 14 }, // Status
-      { wch: 16 }, // Date
-    ]
-    wsAll['!cols'] = colWidths
-    XLSX.utils.book_append_sheet(wb, wsAll, 'All Students')
+    const wsAll = wb.addWorksheet('All Students')
+    const colWidths = [25, 28, 20, 20, 14, 16, 16, 14, 16]
+    if (rows.length) {
+      wsAll.columns = Object.keys(rows[0]).map((key, index) => ({
+        header: key,
+        key,
+        width: colWidths[index] || 20,
+      }))
+      rows.forEach(row => wsAll.addRow(row))
+    }
 
     // Add separate tabs for each batch
     const distinctBatches = [...new Set(students.map((s) => s.batch).filter(Boolean))].sort()
     distinctBatches.forEach((b) => {
       const batchStudents = students.filter((s) => s.batch === b)
       if (batchStudents.length > 0) {
-        const wsBatch = XLSX.utils.json_to_sheet(batchStudents.map(formatRow))
-        wsBatch['!cols'] = colWidths
-        XLSX.utils.book_append_sheet(wb, wsBatch, `Batch ${b}`)
+        const batchRows = batchStudents.map(formatRow)
+        const wsBatch = wb.addWorksheet(`Batch ${b}`)
+        wsBatch.columns = Object.keys(batchRows[0]).map((key, index) => ({
+          header: key,
+          key,
+          width: colWidths[index] || 20,
+        }))
+        batchRows.forEach(row => wsBatch.addRow(row))
       }
     })
-
-    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' })
+    const buffer = await wb.xlsx.writeBuffer()
     const filename = `Students_Export_${batch ? `Batch_${batch}` : 'All_Batches'}_${new Date().toISOString().slice(0, 10)}.xlsx`
 
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)

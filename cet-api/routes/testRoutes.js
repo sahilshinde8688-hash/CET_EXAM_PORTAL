@@ -99,7 +99,12 @@ router.post('/', protect, validateCsrfToken, testSubmitLimiter, async (req, res)
 router.get('/my', protect, apiLimiter, async (req, res) => {
   try {
     const userId = req.user.id || req.user._id
-    const results = await db.getTestResultsByUserId(userId)
+    const page = Number(req.query.page)
+    const limit = Number(req.query.limit)
+    const results = await db.getTestResultsByUserId(userId, {
+      page: Number.isInteger(page) ? page : 1,
+      limit: Number.isInteger(limit) ? limit : 100,
+    })
     const visibility = await assignedResultVisibility(userId)
     res.json(results.filter(result => !visibility.has(result._id) || visibility.get(result._id)))
   } catch (err) {

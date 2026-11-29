@@ -1,12 +1,15 @@
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit')
 
 const API_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000
+const { MemoryStore } = require('express-rate-limit')
 const authenticatedUserKey = (req, res) => {
   const userId = req.user?.id || req.user?._id
   return userId ? `user:${String(userId)}` : ipKeyGenerator(req, res)
 }
 let RedisStore = null
 let redisClient = null
+let redisStore = null
+let memoryStore = new MemoryStore()
 
 if (process.env.REDIS_URL) {
   try {
@@ -15,6 +18,16 @@ if (process.env.REDIS_URL) {
     const { createClient } = require('redis')
     redisClient = createClient({
       url: process.env.REDIS_URL,
+    })
+    redisClient.on('error', (err) => {
+      console.warn('[rate-limit] Redis unavailable; using local fallback:', err.message)
+      redisStore = null
+    })
+    redisClient.on('ready', () => {
+      redisStore = new RedisStore({
+        sendCommand: (...command) => redisClient.sendCommand(command),
+      })
+      console.info('[rate-limit] Redis shared store connected')
     })
     redisClient.connect().catch((err) => {
       console.warn('⚠️ Redis rate limit connection error:', err.message)
@@ -28,13 +41,44 @@ if (process.env.REDIS_URL) {
  * Sliding window rate limiter factory
  */
 const createLimiter = ({ windowMs, max, message, keyGenerator }) => {
+  const fallbackStore = memoryStore
+  const dualStore = {
+    init(options) {
+      if (fallbackStore.init) fallbackStore.init(options)
+      redisStore?.init?.(options)
+    },
+    async increment(key) {
+      if (redisClient?.isReady && redisStore) {
+        try {
+          return await redisStore.increment(key)
+        } catch (err) {
+          console.warn('[rate-limit] Redis increment failed; using local fallback:', err.message)
+          redisStore = null
+        }
+      }
+      return fallbackStore.increment(key)
+    },
+    async decrement(key) {
+      if (redisClient?.isReady && redisStore) {
+        try {
+          await redisStore.decrement(key)
+          return
+        } catch {}
+      }
+      await fallbackStore.decrement(key)
+    },
+    async resetKey(key) {
+      if (redisClient?.isReady && redisStore) {
+        try {
+          await redisStore.resetKey(key)
+          return
+        } catch {}
+      }
+      await fallbackStore.resetKey(key)
+    },
+  }
   return rateLimit({
-    store:
-      redisClient && RedisStore
-        ? new RedisStore({
-            sendCommand: (...command) => redisClient.sendCommand(command),
-          })
-        : undefined,
+    store: dualStore,
     windowMs,
     max,
     standardHeaders: true,

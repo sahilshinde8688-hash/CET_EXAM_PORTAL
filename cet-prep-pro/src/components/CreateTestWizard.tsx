@@ -4,7 +4,7 @@ import {
   CircleHelp, Clock3, Eye, FileSpreadsheet, FileUp, ImagePlus, LoaderCircle,
   Plus, Save, Search, Settings2, Trash2, Upload, X,
 } from 'lucide-react'
-import * as XLSX from 'xlsx'
+import * as ExcelJS from 'exceljs'
 import type { MockTest, Question } from '../lib/api'
 import { mockTestAssignmentsAPI, mockTestsAPI, questionsAPI } from '../lib/api'
 import RichQuestionContent from './RichQuestionContent'
@@ -455,9 +455,26 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
     let imported = 0
     const failures: string[] = []
     try {
-      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' })
-      const sheet = workbook.Sheets[workbook.SheetNames[0]]
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
+      const workbook = new ExcelJS.Workbook()
+      await workbook.xlsx.load(await file.arrayBuffer())
+      const sheet = workbook.worksheets[0]
+      if (!sheet) throw new Error('No sheet found in the spreadsheet.')
+      const rows: Record<string, unknown>[] = []
+      const headers: string[] = []
+      sheet.eachRow((row, rowNumber) => {
+        if (rowNumber === 1) {
+          for (const value of Array.isArray(row.values) ? row.values.slice(1) : []) {
+            headers.push(String(value?.text ?? value?.result ?? value ?? '').trim())
+          }
+          return
+        }
+        const record: Record<string, unknown> = {}
+        for (const [index, value] of (Array.isArray(row.values) ? row.values.slice(1) : []).entries()) {
+          record[headers[index] || `Column ${index + 1}`] =
+            value?.text ?? value?.result ?? value ?? ''
+        }
+        rows.push(record)
+      })
       for (let index = 0; index < rows.length; index += 1) {
         const row = rows[index]
         const text = getSpreadsheetValue(row, 'question', 'question statement', 'text')
