@@ -21,6 +21,14 @@
   margin: auto;
 }
 
+.maintenance-screen__logo {
+  display: block;
+  width: clamp(180px, 22vw, 260px);
+  height: auto;
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgb(23 37 84 / 8%);
+}
+
 .maintenance-screen__header {
   width: min(1260px, 100%);
   text-align: center;
@@ -95,6 +103,10 @@
 
   .maintenance-screen__header h1 {
     font-size: clamp(1.9rem, 8.5vw, 2.5rem);
+  }
+
+  .maintenance-screen__logo {
+    width: min(220px, 62vw);
   }
 
   .maintenance-screen__illustrations {
