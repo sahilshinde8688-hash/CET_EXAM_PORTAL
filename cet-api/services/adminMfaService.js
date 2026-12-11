@@ -34,9 +34,7 @@ const createAdminMfaChallenge = async (user, rememberMe = false) => {
       rememberMe,
       expiresAt,
     })
-    const label = `${TOTP_ISSUER}:${user.email}`
-    const otpauthUrl = `otpauth://totp/${encodeURIComponent(label)}?secret=${secret}&issuer=${encodeURIComponent(TOTP_ISSUER)}&algorithm=SHA1&digits=6&period=30`
-    qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl, { errorCorrectionLevel: 'M', margin: 2, width: 256 })
+    qrCodeDataUrl = await createTotpQrCode(user.email, secret)
   } else {
     await db.createAdminMfaChallenge({
       userId: user.id,
@@ -52,6 +50,43 @@ const createAdminMfaChallenge = async (user, rememberMe = false) => {
     expiresAt,
     setupRequired: isSetup,
     ...(isSetup ? { qrCodeDataUrl, manualSecret: secret } : {}),
+  }
+}
+
+const createTotpQrCode = async (email, secret) => {
+  const label = `${TOTP_ISSUER}:${email}`
+  const otpauthUrl = `otpauth://totp/${encodeURIComponent(label)}?secret=${secret}&issuer=${encodeURIComponent(TOTP_ISSUER)}&algorithm=SHA1&digits=6&period=30`
+  return QRCode.toDataURL(otpauthUrl, { errorCorrectionLevel: 'M', margin: 2, width: 256 })
+}
+
+const getAdminMfaChallenge = async (token) => {
+  if (typeof token !== 'string' || token.length < 40 || token.length > 128) return null
+  const tokenHash = hashOpaqueToken(token)
+  const challenge = await db.findAdminMfaChallenge(tokenHash)
+  if (!challenge || challenge.used_at || Date.parse(challenge.expires_at) <= Date.now()) return null
+
+  const user = await db.findMfaUserById(challenge.user_id)
+  if (!user || !['admin', 'student'].includes(user.role) || user.status === 'pending' || user.status === 'rejected') return null
+
+  if (challenge.purpose !== 'setup') {
+    if (challenge.purpose !== 'login') return null
+    return {
+      requiresMfa: true,
+      expiresAt: challenge.expires_at,
+      setupRequired: false,
+    }
+  }
+
+  if (user.totpEnabled || !challenge.totp_secret_encrypted) return null
+  const secret = decryptTotpSecret(challenge.totp_secret_encrypted)
+  const qrCodeDataUrl = await createTotpQrCode(user.email, secret)
+
+  return {
+    requiresMfa: true,
+    expiresAt: challenge.expires_at,
+    setupRequired: true,
+    qrCodeDataUrl,
+    manualSecret: secret,
   }
 }
 
@@ -116,6 +151,7 @@ const verifyAdminSecondFactor = async (user, suppliedCode) => {
 
 module.exports = {
   createAdminMfaChallenge,
+  getAdminMfaChallenge,
   hashAdminIdentifier,
   verifyAdminSecondFactor,
   verifyAdminMfaChallenge,

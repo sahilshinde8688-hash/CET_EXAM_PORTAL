@@ -9,7 +9,8 @@ import {
   type SubjectScoreItem,
 } from '../lib/openrouter'
 import { shareTestReport } from '../lib/exportUtils'
-import { downloadSolutionsBookletPdf } from '../lib/solutionsBookletPdf'
+import { downloadSolutionsBookletPdf } from '../lib/solutionsBookletPdfDocument'
+import { getQuestionReviewData, paginateReviewedQuestions, type SolutionFilter } from '../lib/examResultReview'
 
 interface ExamResultProps {
   onClose: () => void
@@ -43,7 +44,7 @@ interface ExamResultProps {
 }
 
 type TabKey = 'overview' | 'aiCoach' | 'solutions'
-type SolutionFilter = 'all' | 'incorrect' | 'unattempted' | 'correct'
+const QUESTIONS_PER_PAGE = 10
 
 export default function ExamResultDashboard({
   onClose,
@@ -75,6 +76,7 @@ export default function ExamResultDashboard({
 }: ExamResultProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('overview')
   const [animatedScore, setAnimatedScore] = useState(0)
+  const [reviewPage, setReviewPage] = useState(0)
 
   // AI Analytics State
   const [aiAnalytics, setAiAnalytics] = useState<AIAnalyticsData | null>(null)
@@ -87,10 +89,12 @@ export default function ExamResultDashboard({
   const [loadingAiQuestion, setLoadingAiQuestion] = useState<Record<string, boolean>>({})
   const [downloadingBooklet, setDownloadingBooklet] = useState(false)
   const [bookletMessage, setBookletMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [sharingResult, setSharingResult] = useState(false)
+  const [shareMessage, setShareMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const bookletDownloadLock = useRef(false)
 
   const answeredQuestions = correctAnswers + wrongAnswers
-  const totalQuestions = answeredQuestions + unansweredQuestions || questions.length || 1
+  const totalQuestions = questions.length || answeredQuestions + unansweredQuestions
   const answeredPercent = totalQuestions ? Math.round((answeredQuestions / totalQuestions) * 100) : 0
   const accuracy = answeredQuestions ? Math.round((correctAnswers / answeredQuestions) * 100) : 0
   const strongSubjects = strengths.length ? strengths : ['Mathematics consistency', 'Formula recall']
@@ -98,20 +102,25 @@ export default function ExamResultDashboard({
 
   // Score Animation
   useEffect(() => {
+    if (activeTab !== 'overview') return
+
     const start = performance.now()
     const duration = 1000
+    let frame = 0
     const animate = (now: number) => {
       const progress = Math.min((now - start) / duration, 1)
       const eased = 1 - Math.pow(1 - progress, 3)
       setAnimatedScore(Math.round(eased * score))
-      if (progress < 1) requestAnimationFrame(animate)
+      if (progress < 1) frame = requestAnimationFrame(animate)
     }
-    const frame = requestAnimationFrame(animate)
+    frame = requestAnimationFrame(animate)
     return () => cancelAnimationFrame(frame)
-  }, [score])
+  }, [score, activeTab])
 
-  // Fetch AI Analytics once on mount
+  // Load AI analytics only when the student opens the AI coach tab.
   useEffect(() => {
+    if (activeTab !== 'aiCoach' || aiAnalytics) return
+
     let isMounted = true
     const fetchAiAnalysis = async () => {
       setLoadingAi(true)
@@ -138,14 +147,13 @@ export default function ExamResultDashboard({
 
     fetchAiAnalysis()
     return () => { isMounted = false }
-  }, [examName, score, maxScore, percentage, timeTaken, correctAnswers, wrongAnswers, unansweredQuestions, subjectWiseScores])
+  }, [activeTab, aiAnalytics, examName, score, maxScore, percentage, timeTaken, correctAnswers, wrongAnswers, unansweredQuestions, subjectWiseScores])
 
   // Handle single question AI explanation
-  const handleExplainQuestion = async (q: Question, userAnsIdx: number | null) => {
+  const handleExplainQuestion = async (q: Question, userAnsIdx: number | null, regenerate = false) => {
     const qKey = q._id || q.text.slice(0, 30)
-    setExpandedSolutions(prev => ({ ...prev, [qKey]: true }))
 
-    if (aiSolutions[qKey]) return // Already cached in state
+    if (aiSolutions[qKey] && !regenerate) return
 
     setLoadingAiQuestion(prev => ({ ...prev, [qKey]: true }))
     try {
@@ -173,21 +181,19 @@ export default function ExamResultDashboard({
   }
 
   // Filter questions for the solutions tab
-  const filteredQuestions = useMemo(() => {
-    if (!questions.length) return []
-    return questions.map((q, idx) => {
-      const userAns = answers[q._id] !== undefined ? Number(answers[q._id]) : null
-      const isCorrect = userAns !== null && userAns === Number(q.correctIndex ?? 0)
-      const isUnanswered = userAns === null || userAns === undefined
-      const isIncorrect = !isUnanswered && !isCorrect
-      return { q, originalIndex: idx, userAns, isCorrect, isIncorrect, isUnanswered }
-    }).filter(item => {
-      if (solutionFilter === 'incorrect') return item.isIncorrect
-      if (solutionFilter === 'unattempted') return item.isUnanswered
-      if (solutionFilter === 'correct') return item.isCorrect
-      return true
-    })
-  }, [questions, answers, solutionFilter])
+  const { filteredQuestions, counts: reviewCounts } = useMemo(
+    () => getQuestionReviewData(questions, answers, solutionFilter),
+    [questions, answers, solutionFilter],
+  )
+  const reviewPageCount = Math.max(1, Math.ceil(filteredQuestions.length / QUESTIONS_PER_PAGE))
+  const visibleQuestions = useMemo(
+    () => paginateReviewedQuestions(filteredQuestions, reviewPage, QUESTIONS_PER_PAGE),
+    [filteredQuestions, reviewPage],
+  )
+
+  useEffect(() => {
+    setReviewPage(page => Math.min(page, reviewPageCount - 1))
+  }, [reviewPageCount])
 
   const handleDownloadBooklet = async () => {
     if (bookletDownloadLock.current) return
@@ -219,8 +225,32 @@ export default function ExamResultDashboard({
     }
   }
 
+  const handleShareResult = async () => {
+    setSharingResult(true)
+    setShareMessage(null)
+    try {
+      const shared = await shareTestReport(
+        examName,
+        score,
+        maxScore,
+        aiAnalytics?.projectedPercentile || String(percentage.toFixed(1)),
+      )
+      setShareMessage({
+        type: shared ? 'success' : 'error',
+        text: shared ? 'Result shared or copied successfully.' : 'Could not share the result. Please try again.',
+      })
+    } catch (error) {
+      setShareMessage({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'Could not share the result. Please try again.',
+      })
+    } finally {
+      setSharingResult(false)
+    }
+  }
+
   return (
-    <div className="compact-result-root" style={{ maxWidth: '1240px', margin: '0 auto', padding: '24px 20px 48px' }}>
+    <div className="compact-result-root" style={{ maxWidth: '1240px', padding: '24px 20px 48px' }}>
       
       {/* ── Top Header ────────────────────────────────────────── */}
       <header className="compact-result-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
@@ -315,6 +345,25 @@ export default function ExamResultDashboard({
       {/* ── TAB 1: OVERVIEW & SCORECARD ──────────────────────── */}
       {activeTab === 'overview' && (
         <main className="compact-result-content">
+          <section className="result-summary-grid" aria-label="Exam performance summary">
+            {[
+              { label: 'Total questions', value: totalQuestions, icon: 'quiz', tone: 'neutral' },
+              { label: 'Correct answers', value: correctAnswers, icon: 'check_circle', tone: 'success' },
+              { label: 'Incorrect answers', value: wrongAnswers, icon: 'cancel', tone: 'error' },
+              { label: 'Unattempted', value: unansweredQuestions, icon: 'remove_circle_outline', tone: 'muted' },
+              { label: 'Total marks', value: `${score}/${maxScore}`, icon: 'grade', tone: 'primary' },
+              { label: 'Accuracy', value: `${accuracy}%`, icon: 'target', tone: 'primary' },
+            ].map(metric => (
+              <article className={`result-summary-card is-${metric.tone}`} key={metric.label}>
+                <span className="material-symbols-outlined" aria-hidden="true">{metric.icon}</span>
+                <div>
+                  <span>{metric.label}</span>
+                  <strong>{metric.value}</strong>
+                </div>
+              </article>
+            ))}
+          </section>
+
           {/* Score & Key Metric Banner */}
           <section className="compact-result-score-panel" style={{ background: 'linear-gradient(135deg, var(--color-primary-hover) 0%, var(--color-primary-hover) 100%)', color: 'var(--color-on-primary)', borderRadius: '16px', padding: '28px 32px', marginBottom: '24px', position: 'relative', overflow: 'hidden' }}>
             <div style={{ position: 'relative', zIndex: 2 }}>
@@ -684,17 +733,18 @@ export default function ExamResultDashboard({
 
       {/* ── TAB 3: STEP-BY-STEP SOLUTIONS ─────────────────────── */}
       {activeTab === 'solutions' && (
-        <div style={{ background: 'var(--color-surface)', borderRadius: '18px', border: '1px solid var(--color-border-highlight)', boxShadow: '0 8px 20px rgba(var(--color-text-primary-rgb), 0.04)', padding: '20px 18px 18px', maxWidth: '760px', margin: '0 auto' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '14px', marginBottom: '18px' }}>
+        <div className="result-solutions-panel" style={{ background: 'var(--color-surface)', borderRadius: '18px', border: '1px solid var(--color-border-highlight)', boxShadow: '0 8px 20px rgba(var(--color-text-primary-rgb), 0.04)', padding: '20px 18px 18px', maxWidth: '760px', margin: '0 auto' }}>
+          <div className="result-solutions-toolbar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '14px', marginBottom: '18px' }}>
             <div style={{ flex: 1, minWidth: '240px' }}>
-              <h2 style={{ fontSize: '30px', fontWeight: 800, color: 'var(--color-text-primary)', margin: '0 0 8px', lineHeight: 1.1 }}>
+              <h2 className="result-solutions-title" style={{ fontSize: '30px', fontWeight: 800, color: 'var(--color-text-primary)', margin: '0 0 8px', lineHeight: 1.1 }}>
                 Complete Solution Booklet
               </h2>
               <p style={{ margin: 0, color: 'var(--color-text-primary)', fontSize: '15px', maxWidth: '520px', lineHeight: 1.5 }}>
                 Detailed conceptual breakdowns and AI step-by-step solutions for every test question.
               </p>
-              <div style={{ display: 'flex', gap: '12px', marginTop: '16px', flexWrap: 'wrap' }}>
+              <div className="result-action-buttons" style={{ display: 'flex', gap: '12px', marginTop: '16px', flexWrap: 'wrap' }}>
                 <button
+                  className="result-action-button is-primary"
                   onClick={() => void handleDownloadBooklet()}
                   disabled={downloadingBooklet}
                   style={{
@@ -707,15 +757,17 @@ export default function ExamResultDashboard({
                   {downloadingBooklet ? 'Generating Solutions Booklet...' : 'Download Solutions Booklet'}
                 </button>
                 <button
-                  onClick={() => shareTestReport(examName, score, maxScore, aiAnalytics?.projectedPercentile || String(percentage.toFixed(1)))}
+                  className="result-action-button"
+                  onClick={() => void handleShareResult()}
+                  disabled={sharingResult}
                   style={{
                     padding: '12px 18px', borderRadius: '10px', background: 'var(--color-surface)', color: 'var(--color-text-primary)',
                     border: '1px solid var(--color-border)', fontWeight: 700, fontSize: '14px', cursor: 'pointer',
                     display: 'flex', alignItems: 'center', gap: '8px'
                   }}
                 >
-                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>share</span>
-                  Share Result
+                  <span className={`material-symbols-outlined ${sharingResult ? 'spin' : ''}`} style={{ fontSize: '18px' }}>{sharingResult ? 'sync' : 'share'}</span>
+                  {sharingResult ? 'Sharing...' : 'Share Result'}
                 </button>
               </div>
               {bookletMessage && (
@@ -728,18 +780,28 @@ export default function ExamResultDashboard({
                   {bookletMessage.text}
                 </p>
               )}
+              {shareMessage && (
+                <p className={`result-share-feedback is-${shareMessage.type}`} role={shareMessage.type === 'error' ? 'alert' : 'status'}>
+                  {shareMessage.text}
+                </p>
+              )}
             </div>
 
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end', alignContent: 'flex-start' }}>
+            <div className="result-filter-list" role="group" aria-label="Filter questions by result">
               {[
-                { key: 'all', label: `All (${questions.length})` },
-                { key: 'incorrect', label: `❌ Mistakes (${wrongAnswers})`, count: wrongAnswers },
-                { key: 'unattempted', label: `⚪ Unattempted (${unansweredQuestions})`, count: unansweredQuestions },
-                { key: 'correct', label: `✅ Correct (${correctAnswers})`, count: correctAnswers },
+                { key: 'all', label: 'All Questions', count: totalQuestions, icon: 'list' },
+                { key: 'incorrect', label: 'Mistakes', count: reviewCounts.incorrect, icon: 'close' },
+                { key: 'unattempted', label: 'Unattempted', count: reviewCounts.unattempted, icon: 'radio_button_unchecked' },
+                { key: 'correct', label: 'Correct', count: reviewCounts.correct, icon: 'check' },
               ].map(f => (
                 <button
                   key={f.key}
-                  onClick={() => setSolutionFilter(f.key as SolutionFilter)}
+                  onClick={() => {
+                    setSolutionFilter(f.key as SolutionFilter)
+                    setReviewPage(0)
+                  }}
+                  className={`result-filter-pill${solutionFilter === f.key ? ' is-active' : ''}`}
+                  aria-pressed={solutionFilter === f.key}
                   style={{
                     padding: '8px 14px',
                     borderRadius: '999px',
@@ -753,7 +815,9 @@ export default function ExamResultDashboard({
                     boxShadow: solutionFilter === f.key ? 'inset 0 0 0 1px rgba(var(--color-primary-rgb), 0.08)' : 'none',
                   }}
                 >
-                  {f.label}
+                  <span className="material-symbols-outlined" aria-hidden="true">{f.icon}</span>
+                  <span>{f.label}</span>
+                  <b>{f.count}</b>
                 </button>
               ))}
             </div>
@@ -769,12 +833,11 @@ export default function ExamResultDashboard({
               </p>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-              {filteredQuestions.map(({ q, originalIndex, userAns, isCorrect, isIncorrect, isUnanswered }) => {
+            <div className="result-question-list" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+              {visibleQuestions.map(({ q, originalIndex, userAns, isCorrect, isIncorrect, isUnanswered }) => {
                 const qKey = q._id || q.text.slice(0, 30)
                 const isLoadingAI = loadingAiQuestion[qKey] || false
                 const aiSolutionText = aiSolutions[qKey]
-                const isExpanded = Boolean(aiSolutionText)
 
                 const correctLetter = String.fromCharCode(65 + Number(q.correctIndex ?? 0))
                 const userLetter = userAns !== null && userAns !== undefined
@@ -782,9 +845,10 @@ export default function ExamResultDashboard({
                   : null
 
                 return (
-                  <div
+                  <article
                     key={qKey}
                     id={`question-card-${originalIndex}`}
+                    className={`result-question-card${isCorrect ? ' is-correct' : isIncorrect ? ' is-incorrect' : ' is-unattempted'}`}
                     style={{
                       border: `1px solid ${isIncorrect ? 'var(--color-error)' : isCorrect ? 'var(--color-success)' : 'var(--color-border)'}`,
                       borderRadius: '14px',
@@ -794,41 +858,45 @@ export default function ExamResultDashboard({
                     }}
                   >
                     {/* Header: Q Number, Badges, Status */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: '18px', fontWeight: 800, color: 'var(--color-text-primary)', lineHeight: 1 }}>
+                    <div className="result-question-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+                      <div className="result-question-meta" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <span className="result-question-number" style={{ fontSize: '18px', fontWeight: 800, color: 'var(--color-text-primary)', lineHeight: 1 }}>
                           Q{originalIndex + 1}
                         </span>
-                        <span style={{ fontSize: '12px', background: 'var(--color-surface)', color: 'var(--color-text-primary)', padding: '4px 8px', borderRadius: '6px', fontWeight: 700 }}>
+                        <span className="result-question-tag" style={{ fontSize: '12px', background: 'var(--color-surface)', color: 'var(--color-text-primary)', padding: '4px 8px', borderRadius: '6px', fontWeight: 700 }}>
                           {q.subject || 'General'}
                         </span>
+                        {q.chapter && (
+                          <span className="result-question-tag" style={{ fontSize: '12px', background: 'var(--color-surface)', color: 'var(--color-text-primary)', padding: '4px 8px', borderRadius: '6px', fontWeight: 600 }}>
+                            {q.chapter}
+                          </span>
+                        )}
                         {q.topic && (
-                          <span style={{ fontSize: '12px', background: 'var(--color-surface)', color: 'var(--color-text-primary)', padding: '4px 8px', borderRadius: '6px', fontWeight: 600 }}>
+                          <span className="result-question-tag" style={{ fontSize: '12px', background: 'var(--color-surface)', color: 'var(--color-text-primary)', padding: '4px 8px', borderRadius: '6px', fontWeight: 600 }}>
                             {q.topic}
                           </span>
                         )}
-                        <span style={{ fontSize: '12px', color: 'var(--color-text-primary)', fontWeight: 600 }}>
-                          +{q.marks || 1}
-                          {Number(q.negativeMarks || 0) > 0 ? ` / -${q.negativeMarks}` : ' / 0'}
+                        <span className="result-question-marks" style={{ fontSize: '12px', color: 'var(--color-text-primary)', fontWeight: 600 }}>
+                          +{q.marks || 1} / -{Number(q.negativeMarks || 0)}
                         </span>
                       </div>
 
                       {/* Result Pill */}
                       <div>
                         {isCorrect && (
-                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-success)', background: 'var(--color-surface)', border: '1px solid var(--color-border-highlight)', padding: '4px 10px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span className="result-question-status is-correct" style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-success)', background: 'var(--color-surface)', border: '1px solid var(--color-border-highlight)', padding: '4px 10px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '4px' }}>
                             <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>check_circle</span>
                             Correct (+{q.marks || 1})
                           </span>
                         )}
                         {isIncorrect && (
-                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-error)', background: 'var(--color-surface-secondary)', border: '1px solid var(--color-surface-secondary)', padding: '4px 10px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span className="result-question-status is-incorrect" style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--color-error)', background: 'var(--color-surface-secondary)', border: '1px solid var(--color-surface-secondary)', padding: '4px 10px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '4px' }}>
                             <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>cancel</span>
                             Incorrect {Number(q.negativeMarks || 0) > 0 ? `(-${q.negativeMarks})` : '(0)'}
                           </span>
                         )}
                         {isUnanswered && (
-                          <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--color-primary)', background: 'var(--color-surface-secondary)', border: '1px solid var(--color-surface-secondary)', padding: '4px 10px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span className="result-question-status is-unattempted" style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--color-primary)', background: 'var(--color-surface-secondary)', border: '1px solid var(--color-surface-secondary)', padding: '4px 10px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '4px' }}>
                             <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>remove_circle_outline</span>
                             Unattempted (0)
                           </span>
@@ -837,52 +905,36 @@ export default function ExamResultDashboard({
                     </div>
 
                     {/* Question Statement */}
-                    <div style={{ fontSize: '15.5px', fontWeight: 500, color: 'var(--color-text-primary)', marginBottom: '18px', lineHeight: 1.6, minWidth: 0, overflowWrap: 'anywhere' }}>
+                    <div className="result-question-statement" style={{ fontSize: '15.5px', fontWeight: 500, color: 'var(--color-text-primary)', marginBottom: '18px', lineHeight: 1.6, minWidth: 0, overflowWrap: 'anywhere' }}>
                       <RichQuestionContent content={q.text} />
                     </div>
+                    {q.imageUrl && (
+                      <img className="result-question-image" src={q.imageUrl} alt={q.imageAltText || 'Question illustration'} />
+                    )}
 
                     {/* Options List */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px', marginBottom: '20px' }}>
+                    <div className="result-options-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px', marginBottom: '20px' }}>
                       {q.options.map((opt, optIdx) => {
                         const isThisCorrect = optIdx === Number(q.correctIndex ?? 0)
                         const isThisUserAns = userAns !== null && optIdx === userAns
-
-                        let border = 'var(--color-border)'
-                        let bg = 'var(--color-surface)'
-                        let badgeColor = 'var(--color-text-primary)'
-
-                        if (isThisCorrect) {
-                          border = 'var(--color-success)'
-                          bg = 'var(--color-surface-secondary)'
-                          badgeColor = 'var(--color-success)'
-                        } else if (isThisUserAns && !isThisCorrect) {
-                          border = 'var(--color-surface-secondary)'
-                          bg = 'var(--color-surface-secondary)'
-                          badgeColor = 'var(--color-error)'
-                        }
+                        const optionState = isThisCorrect
+                          ? 'is-correct'
+                          : isThisUserAns
+                            ? 'is-selected-incorrect'
+                            : ''
 
                         return (
                           <div
                             key={optIdx}
-                            style={{
-                              border: `1.5px solid ${border}`,
-                              background: bg,
-                              borderRadius: '10px',
-                              padding: '12px 14px',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: '12px',
-                              minWidth: 0,
-                            }}
+                            className={`result-option ${optionState}`}
                           >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '14.5px', color: 'var(--color-text-primary)', minWidth: 0, overflowWrap: 'anywhere' }}>
-                              <span style={{ fontWeight: 700, color: badgeColor, minWidth: '22px' }}>
+                            <div className="result-option-content">
+                              <span className="result-option-letter">
                                 {String.fromCharCode(65 + optIdx)})
                               </span>
-                              <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}><RichQuestionContent content={opt} /></span>
+                              <span className="result-option-text"><RichQuestionContent content={opt} /></span>
                             </div>
-                            <div>
+                            <div className="result-option-mark">
                               {isThisCorrect && (
                                 <span style={{ color: 'var(--color-success)', fontWeight: 700, fontSize: '12px', display: 'flex', alignItems: 'center', gap: '2px' }}>
                                   <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>check</span> Correct
@@ -900,7 +952,7 @@ export default function ExamResultDashboard({
                     </div>
 
                     {/* Answer Comparison Summary */}
-                    <div style={{ display: 'flex', gap: '24px', alignItems: 'center', padding: '10px 16px', background: 'var(--color-surface)', borderRadius: '8px', marginBottom: '16px', fontSize: '13.5px' }}>
+                    <div className="result-answer-summary" style={{ display: 'flex', gap: '24px', alignItems: 'center', padding: '10px 16px', background: 'var(--color-surface)', borderRadius: '8px', marginBottom: '16px', fontSize: '13.5px' }}>
                       <div>
                         <span style={{ color: 'var(--color-text-primary)', marginRight: '6px' }}>Correct Answer:</span>
                         <b style={{ color: 'var(--color-success)' }}>Option {correctLetter}</b>
@@ -920,24 +972,24 @@ export default function ExamResultDashboard({
 
                     {/* Author Solution (if available) */}
                     {q.solution && (
-                      <div style={{ background: 'var(--color-surface)', borderRadius: '10px', padding: '14px 18px', marginBottom: '14px', borderLeft: '4px solid var(--color-primary)' }}>
+                      <section className="result-solution-section" style={{ background: 'var(--color-surface)', borderRadius: '10px', padding: '14px 18px', marginBottom: '14px', borderLeft: '4px solid var(--color-primary)' }}>
                         <b style={{ color: 'var(--color-primary)', fontSize: '13.5px', display: 'block', marginBottom: '6px' }}>
                           Reference Solution:
                         </b>
                         <FormattedSolution content={q.solution} />
-                      </div>
+                      </section>
                     )}
 
                     {/* AI Step-by-Step Solution Section */}
                     {aiSolutionText && (
-                      <div style={{ background: 'var(--color-surface)', border: '1.5px solid var(--color-border)', borderRadius: '12px', padding: '20px', marginTop: '16px', position: 'relative' }}>
+                      <section className="result-ai-solution" style={{ background: 'var(--color-surface)', border: '1.5px solid var(--color-border)', borderRadius: '12px', padding: '20px', marginTop: '16px', position: 'relative' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
                           <span style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--color-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                             <span className="material-symbols-outlined" style={{ fontSize: '18px', color: 'var(--color-primary)' }}>auto_awesome</span>
                             GPT-4o Deep Step-by-Step Derivation & Strategy
                           </span>
                           <button
-                            onClick={() => handleExplainQuestion(q, userAns)}
+                            onClick={() => handleExplainQuestion(q, userAns, true)}
                             title="Regenerate"
                             style={{ background: 'transparent', border: 'none', color: 'var(--color-primary)', cursor: 'pointer', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}
                           >
@@ -946,30 +998,18 @@ export default function ExamResultDashboard({
                           </button>
                         </div>
                         <FormattedSolution content={aiSolutionText} />
-                      </div>
+                      </section>
                     )}
 
                     {/* Action Bar */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--color-border-highlight)' }}>
-                      <div style={{ display: 'flex', gap: '10px' }}>
+                    <div className="result-question-actions" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--color-border-highlight)' }}>
+                      <div className="result-question-action-group" style={{ display: 'flex', gap: '10px' }}>
                         {!aiSolutionText && (
                           <button
                             onClick={() => handleExplainQuestion(q, userAns)}
                             disabled={isLoadingAI}
-                            style={{
-                              background: 'linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary-hover) 100%)',
-                              color: 'var(--color-on-primary)',
-                              border: 'none',
-                              padding: '8px 16px',
-                              borderRadius: '8px',
-                              fontWeight: 600,
-                              fontSize: '13px',
-                              cursor: isLoadingAI ? 'wait' : 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              boxShadow: '0 2px 4px rgba(var(--color-primary-rgb), 0.2)',
-                            }}
+                            className="result-action-button is-primary"
+                            style={{ cursor: isLoadingAI ? 'wait' : 'pointer' }}
                           >
                             <span className={`material-symbols-outlined ${isLoadingAI ? 'spin' : ''}`} style={{ fontSize: '18px' }}>
                               {isLoadingAI ? 'sync' : 'auto_awesome'}
@@ -980,6 +1020,7 @@ export default function ExamResultDashboard({
                         {onSelectQuestion && (
                           <button
                             onClick={() => onSelectQuestion(originalIndex)}
+                            className="result-action-button"
                             style={{
                               background: 'var(--color-surface)',
                               border: '1px solid var(--color-border)',
@@ -1000,10 +1041,37 @@ export default function ExamResultDashboard({
                         )}
                       </div>
                     </div>
-                  </div>
+                  </article>
                 )
               })}
             </div>
+          )}
+
+          {filteredQuestions.length > QUESTIONS_PER_PAGE && (
+            <nav className="result-review-pagination" aria-label="Question review pages">
+              <span>
+                Showing {reviewPage * QUESTIONS_PER_PAGE + 1}–{Math.min((reviewPage + 1) * QUESTIONS_PER_PAGE, filteredQuestions.length)} of {filteredQuestions.length} questions
+              </span>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setReviewPage(page => Math.max(0, page - 1))}
+                  disabled={reviewPage === 0}
+                >
+                  <span className="material-symbols-outlined" aria-hidden="true">chevron_left</span>
+                  Previous
+                </button>
+                <strong>Page {reviewPage + 1} of {reviewPageCount}</strong>
+                <button
+                  type="button"
+                  onClick={() => setReviewPage(page => Math.min(reviewPageCount - 1, page + 1))}
+                  disabled={reviewPage >= reviewPageCount - 1}
+                >
+                  Next
+                  <span className="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+                </button>
+              </div>
+            </nav>
           )}
         </div>
       )}

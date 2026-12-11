@@ -18,7 +18,9 @@ const {
 } = require('../config/auth')
 const {
   setAuthCookies,
+  setMfaChallengeCookie,
   clearSessionCookies,
+  clearMfaChallengeCookie,
   signAccessToken,
   signRefreshToken,
 } = require('../utils/authHelpers')
@@ -119,6 +121,34 @@ test('sets secure HttpOnly auth cookies bounded by the rolling inactivity deadli
     assert.equal(options.sameSite, 'none')
     assert.ok(options.maxAge > 0 && options.maxAge <= 60 * 1000)
   }
+})
+
+test('persists pending MFA only in a short-lived HttpOnly cookie', () => {
+  const originalNodeEnv = process.env.NODE_ENV
+  process.env.NODE_ENV = 'production'
+  const cookies = new Map()
+  const clearedCookies = []
+  const response = {
+    cookie: (name, value, options) => cookies.set(name, { value, options }),
+    clearCookie: (name, options) => clearedCookies.push({ name, options }),
+  }
+  const expiresAt = new Date(Date.now() + 60 * 1000).toISOString()
+
+  try {
+    setMfaChallengeCookie(response, 'opaque-challenge-token', expiresAt)
+    clearMfaChallengeCookie(response)
+  } finally {
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = originalNodeEnv
+  }
+
+  const cookie = cookies.get('adminMfaChallengeToken')
+  assert.equal(cookie.value, 'opaque-challenge-token')
+  assert.equal(cookie.options.httpOnly, true)
+  assert.equal(cookie.options.secure, true)
+  assert.equal(cookie.options.sameSite, 'none')
+  assert.ok(cookie.options.maxAge > 0 && cookie.options.maxAge <= 60 * 1000)
+  assert.deepEqual(clearedCookies.map(({ name }) => name), ['adminMfaChallengeToken'])
 })
 
 test('expired-session cleanup clears auth cookies but preserves the CSRF cookie', () => {

@@ -8,6 +8,7 @@ import { generateQuestionExplanation } from '../lib/openrouter'
 import FullscreenWarningModal from './FullscreenWarningModal'
 import SubmissionAnimation from './SubmissionAnimation'
 import { useFullscreenGuard } from '../lib/useFullscreenGuard'
+import { selectConfiguredQuestions } from '../lib/mockTestQuestionSet'
 import '../mocktests.css'
 import '../results.css'
 import '../testInterface.css'
@@ -659,12 +660,21 @@ export default function TestInterface({
         if (reviewMode && !reviewResultId) {
           throw new Error('This result is not available for review.')
         }
-        if (!reviewMode && mockTestId) {
-          await mockTestsAPI.getById(mockTestId)
+        const mockTest = !reviewMode && mockTestId
+          ? await mockTestsAPI.getById(mockTestId)
+          : null
+        const configuredQuestionIds = mockTest
+          ? Array.isArray(mockTest.questionIds) ? mockTest.questionIds.map(String) : []
+          : JSON.parse(questionIdsKey) as string[]
+        if (mockTest && configuredQuestionIds.length === 0) {
+          throw new Error('This mock test has no questions configured. Contact the administrator.')
         }
         const data = reviewMode
           ? (await testsAPI.getReview(reviewResultId as string)).questions
-          : await questionsAPI.getAll({ isActive: true })
+          : await questionsAPI.getAll({
+            isActive: true,
+            ...(configuredQuestionIds.length ? { ids: configuredQuestionIds } : {}),
+          })
         console.log('Questions loaded from API:', data.length)
 
         if (!Array.isArray(data) || data.length === 0) {
@@ -674,21 +684,21 @@ export default function TestInterface({
         if (reviewMode) {
           if (!cancelled) setQuestions(normalizedQuestions)
         } else {
-          const questionsById = new Map(normalizedQuestions.map(question => [question._id, question]))
-          const assignedQuestions = (JSON.parse(questionIdsKey) as string[])
-            .map(questionId => questionsById.get(questionId))
-            .filter((question): question is Question => Boolean(question))
-          const savedQuestionIds = loadQuestionOrder()
-          const orderedQuestions = savedQuestionIds
-            .map(questionId => questionsById.get(questionId))
-            .filter((question): question is Question => Boolean(question))
-          const configuredCount = Number.isFinite(questionCount) && questionCount && questionCount > 0
-            ? questionCount
-            : normalizedQuestions.length
-          const nextQuestions = assignedQuestions.length > 0
-            ? assignedQuestions
-            : (orderedQuestions.length > 0 ? orderedQuestions : shuffleQuestionsBySubject(normalizedQuestions))
+          let nextQuestions: Question[]
+          if (configuredQuestionIds.length > 0) {
+            nextQuestions = selectConfiguredQuestions(configuredQuestionIds, normalizedQuestions)
+          } else {
+            const questionsById = new Map(normalizedQuestions.map(question => [question._id, question]))
+            const savedQuestionIds = loadQuestionOrder()
+            const orderedQuestions = savedQuestionIds
+              .map(questionId => questionsById.get(questionId))
+              .filter((question): question is Question => Boolean(question))
+            const configuredCount = Number.isFinite(questionCount) && questionCount && questionCount > 0
+              ? questionCount
+              : normalizedQuestions.length
+            nextQuestions = (orderedQuestions.length > 0 ? orderedQuestions : shuffleQuestionsBySubject(normalizedQuestions))
               .slice(0, configuredCount)
+          }
 
           if (!cancelled) {
             setQuestions(nextQuestions)

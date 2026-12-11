@@ -17,6 +17,9 @@ interface NetworkAddress {
 export default function MobileQRModal({ isOpen, onClose, currentPath = window.location.pathname }: MobileQRModalProps) {
   const [activeTab, setActiveTab] = useState<'qr' | 'scanner'>('qr')
   const [qrDataUrl, setQrDataUrl] = useState<string>('')
+  const [qrError, setQrError] = useState<string>('')
+  const [isGeneratingQr, setIsGeneratingQr] = useState<boolean>(false)
+  const [qrRetryKey, setQrRetryKey] = useState<number>(0)
   const [copied, setCopied] = useState<boolean>(false)
   const [addresses, setAddresses] = useState<NetworkAddress[]>([])
   const [selectedIp, setSelectedIp] = useState<string>('')
@@ -71,18 +74,37 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
   useEffect(() => {
     if (!isOpen || activeTab !== 'qr' || !mobileUrl) return
 
+    let isCurrentRequest = true
+    setQrDataUrl('')
+    setQrError('')
+    setIsGeneratingQr(true)
+
     QRCode.toDataURL(mobileUrl, {
       width: 280,
       margin: 2,
       color: {
-        dark: 'var(--color-text-primary)',
+        dark: '#172433',
         light: '#ffffff',
       },
       errorCorrectionLevel: 'M',
     })
-      .then(url => setQrDataUrl(url))
-      .catch(err => console.error('Failed to generate QR code:', err))
-  }, [isOpen, activeTab, mobileUrl])
+      .then(url => {
+        if (isCurrentRequest) setQrDataUrl(url)
+      })
+      .catch(err => {
+        console.error('Failed to generate QR code:', err)
+        if (isCurrentRequest) {
+          setQrError(err instanceof Error ? err.message : 'The QR code could not be generated.')
+        }
+      })
+      .finally(() => {
+        if (isCurrentRequest) setIsGeneratingQr(false)
+      })
+
+    return () => {
+      isCurrentRequest = false
+    }
+  }, [isOpen, activeTab, mobileUrl, qrRetryKey])
 
   // Camera scanner lifecycle
   useEffect(() => {
@@ -231,10 +253,16 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
               <div className="mqr-qr-wrapper">
                 {qrDataUrl ? (
                   <img src={qrDataUrl} alt="QR Code to open CET NOVA on phone" className="mqr-qr-image" />
+                ) : qrError ? (
+                  <div className="mqr-qr-error" role="alert">
+                    <span className="material-symbols-outlined">error</span>
+                    <span>QR generation failed. {qrError}</span>
+                    <button type="button" onClick={() => setQrRetryKey(key => key + 1)}>Try again</button>
+                  </div>
                 ) : (
-                  <div className="mqr-loading-qr">
+                  <div className="mqr-loading-qr" role="status" aria-live="polite" aria-busy={isGeneratingQr}>
                     <span className="material-symbols-outlined mqr-spin">progress_activity</span>
-                    <span>Generating QR...</span>
+                    <span>{isGeneratingQr ? 'Generating QR...' : 'Preparing QR code...'}</span>
                   </div>
                 )}
               </div>

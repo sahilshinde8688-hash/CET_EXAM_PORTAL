@@ -82,6 +82,7 @@ app.use(
 app.use('/api/mock-tests', require('./routes/mockTestRoutes'))
 const mockTestAssignmentRoutes = require('./routes/mockTestAssignmentRoutes')
 app.use('/api/admin/mock-tests', mockTestAssignmentRoutes.adminRouter)
+app.use('/api/admin/exam-reports', require('./routes/examReportRoutes'))
 app.use('/api/student/mock-tests', mockTestAssignmentRoutes.studentRouter)
 app.use('/api/ai', require('./routes/aiRoutes'))
 app.get('/api/maintenance/status', optionalAuth, async (req, res) => {

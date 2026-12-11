@@ -1,10 +1,80 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent } from 'react'
 import { type Page } from './Sidebar'
 import ImageCropModal from './ImageCropModal'
-import { session, testsAPI, usersAPI, type AuthUser, type TestResult } from '../lib/api'
+import { authAPI, session, testsAPI, usersAPI, type AuthUser, type TestResult } from '../lib/api'
 import '../settings.css'
 
 interface SettingsProps { onNavigate?: (page: Page) => void }
+
+interface ProfileForm {
+  name: string
+  phone: string
+  branch: string
+  batch: string
+  examType: string
+  guardianEmail: string
+  parentResultEmailConsent: boolean
+}
+
+const createProfileForm = (user: AuthUser | null): ProfileForm => ({
+  name: user?.name || '',
+  phone: user?.phone || '',
+  branch: user?.branch || '',
+  batch: user?.batch?.toString() || '',
+  examType: user?.examType || '',
+  guardianEmail: user?.guardianEmail || '',
+  parentResultEmailConsent: Boolean(user?.parentResultEmailConsent),
+})
+
+const finiteNumber = (value: number | undefined): number | null =>
+  value !== undefined && Number.isFinite(value) ? value : null
+
+const formatDate = (value?: string) => {
+  if (!value) return 'Not available'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? 'Not available'
+    : date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+const formatAttemptDate = (value: string) => {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? 'Date unavailable'
+    : date.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
+const getQuestionCount = (result: TestResult) => {
+  const correct = finiteNumber(result.correct)
+  const incorrect = finiteNumber(result.incorrect)
+  if (correct !== null && incorrect !== null) return Math.max(0, correct + incorrect)
+
+  const total = finiteNumber(result.totalQuestions) ?? result.questionIds?.length ?? Object.keys(result.answers || {}).length
+  return Math.max(0, total - (finiteNumber(result.unanswered) ?? 0))
+}
+
+const getAttemptDay = (value: string) => {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000)
+}
+
+const getCurrentStreak = (results: TestResult[]) => {
+  const days = [...new Set(results
+    .map(result => getAttemptDay(result.attemptedAt))
+    .filter((day): day is number => day !== null))]
+    .sort((a, b) => b - a)
+
+  if (!days.length) return 0
+  const today = getAttemptDay(new Date().toISOString())
+  if (today === null || today - days[0] > 1) return 0
+
+  let streak = 1
+  for (let index = 1; index < days.length && days[index - 1] - days[index] === 1; index++) streak++
+  return streak
+}
+
+const getInitials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase() || 'S'
 
 export default function Settings({ onNavigate }: SettingsProps) {
   const [user, setUser] = useState<AuthUser | null>(() => session.get<AuthUser>())
@@ -16,70 +86,161 @@ export default function Settings({ onNavigate }: SettingsProps) {
   const [photoError, setPhotoError] = useState('')
   const [cropImage, setCropImage] = useState<string | null>(null)
   const [message, setMessage] = useState('')
-  const [form, setForm] = useState({
-    name: user?.name || '',
-    phone: user?.phone || '',
-    branch: user?.branch || '',
-    batch: user?.batch?.toString() || '',
-    examType: user?.examType || '',
-    guardianEmail: user?.guardianEmail || '',
-    parentResultEmailConsent: Boolean(user?.parentResultEmailConsent),
-  })
+  const [loading, setLoading] = useState(true)
+  const [loadErrors, setLoadErrors] = useState<string[]>([])
+  const [form, setForm] = useState<ProfileForm>(() => createProfileForm(user))
+  const [passwordOpen, setPasswordOpen] = useState(false)
+  const [newPassword, setNewPassword] = useState('')
+  const [passwordSaving, setPasswordSaving] = useState(false)
+  const [passwordError, setPasswordError] = useState('')
+  const [passwordMessage, setPasswordMessage] = useState('')
+  const [loggingOut, setLoggingOut] = useState(false)
+  const heroPatternRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    Promise.all([usersAPI.me(), testsAPI.getMyResults()]).then(([profile, history]) => {
-      setUser(profile); setResults(history.sort((a, b) => new Date(b.attemptedAt).getTime() - new Date(a.attemptedAt).getTime()))
-      setForm({
-        name: profile.name || '',
-        phone: profile.phone || '',
-        branch: profile.branch || '',
-        batch: profile.batch?.toString() || '',
-        examType: profile.examType || '',
-        guardianEmail: profile.guardianEmail || '',
-        parentResultEmailConsent: Boolean(profile.parentResultEmailConsent),
-      })
-    }).catch(error => console.error('Failed to load profile:', error))
+    let active = true
+    Promise.allSettled([usersAPI.me(), testsAPI.getMyResults()]).then(([profileResult, historyResult]) => {
+      if (!active) return
+
+      const errors: string[] = []
+      if (profileResult.status === 'fulfilled') {
+        setUser(profileResult.value)
+        setForm(createProfileForm(profileResult.value))
+        session.save(profileResult.value)
+      } else {
+        console.error('Failed to load student profile:', profileResult.reason)
+        errors.push('Profile details could not be refreshed.')
+      }
+
+      if (historyResult.status === 'fulfilled') {
+        setResults([...historyResult.value].sort((a, b) => new Date(b.attemptedAt).getTime() - new Date(a.attemptedAt).getTime()))
+      } else {
+        console.error('Failed to load student test history:', historyResult.reason)
+        errors.push('Learning statistics could not be loaded.')
+      }
+
+      setLoadErrors(errors)
+      setLoading(false)
+    })
+
+    return () => { active = false }
   }, [])
 
-  const averagePercentile = results.length
-    ? results.reduce((sum, result) => sum + (typeof result.percentile === 'number' ? result.percentile : (Number(result.percentile) || 0)), 0) / results.length
-    : 0
-  const averageScore = results.length
-    ? results.reduce((sum, result) => sum + (typeof result.score === 'number' ? result.score : (Number(result.score) || 0)), 0) / results.length
-    : 0
+  useEffect(() => {
+    if (!editing) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving) {
+        setForm(createProfileForm(user))
+        setEditing(false)
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [editing, saving, user])
+
+  const averagePercentile = useMemo(() => {
+    const values = results.map(result => finiteNumber(result.percentile)).filter((value): value is number => value !== null)
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null
+  }, [results])
+
+  const accuracyData = useMemo(() => results.reduce((totals, result) => {
+    const correct = finiteNumber(result.correct)
+    const incorrect = finiteNumber(result.incorrect)
+    if (correct === null || incorrect === null) return totals
+    return { correct: totals.correct + Math.max(0, correct), attempted: totals.attempted + Math.max(0, correct) + Math.max(0, incorrect) }
+  }, { correct: 0, attempted: 0 }), [results])
+  const overallAccuracy = accuracyData.attempted ? accuracyData.correct / accuracyData.attempted * 100 : null
+  const questionsSolved = results.reduce((total, result) => total + getQuestionCount(result), 0)
+  const scorePercentages = results
+    .filter(result => Number.isFinite(result.score) && Number.isFinite(result.totalMarks) && result.totalMarks > 0)
+    .map(result => Math.max(0, Math.min(100, result.score / result.totalMarks * 100)))
+  const averageScore = scorePercentages.length
+    ? scorePercentages.reduce((sum, score) => sum + score, 0) / scorePercentages.length
+    : null
+  const highestScore = scorePercentages.length ? Math.max(...scorePercentages) : null
+  const studyStreak = getCurrentStreak(results)
   const chartResults = [...results].slice(0, 7).reverse()
   const subjects = useMemo(() => {
     const totals = new Map<string, { score: number; max: number }>()
-    results.forEach(result => {
-      if (result.subjectWiseScores?.length) result.subjectWiseScores.forEach(item => {
-        const current = totals.get(item.subject) || { score: 0, max: 0 }
-        totals.set(item.subject, { score: current.score + item.score, max: current.max + item.maxScore })
-      })
-    })
-    return [...totals.entries()].map(([subject, value]) => ({ subject, percentage: value.max ? Math.round(value.score / value.max * 100) : 0 })).slice(0, 4)
+    results.forEach(result => result.subjectWiseScores?.forEach(item => {
+      const current = totals.get(item.subject) || { score: 0, max: 0 }
+      totals.set(item.subject, { score: current.score + item.score, max: current.max + item.maxScore })
+    }))
+    return [...totals.entries()]
+      .map(([subject, value]) => ({ subject, percentage: value.max > 0 ? Math.max(0, Math.min(100, value.score / value.max * 100)) : 0 }))
+      .filter(item => item.subject && Number.isFinite(item.percentage))
+      .sort((a, b) => b.percentage - a.percentage)
   }, [results])
-  const filteredResults = results.filter(result => `${result.testName} ${result.subject}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5)
 
-  const saveProfile = async (event: React.FormEvent) => {
-    event.preventDefault(); setSaving(true); setMessage('')
-    try {
-      const response = await usersAPI.updateProfile({
-        ...form,
-        examType: form.examType || null,
-        guardianEmail: form.guardianEmail || null,
-      }); setUser(response.user); session.save(response.user); setEditing(false); setMessage('Profile saved')
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to save profile') } finally { setSaving(false) }
-  }
+  const filteredResults = results
+    .filter(result => `${result.testName} ${result.subject}`.toLowerCase().includes(query.trim().toLowerCase()))
+    .slice(0, 5)
 
-  const handlePhotoChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file) return
-    if (!file.type.startsWith('image/')) {
-      setPhotoError('Please select an image file.')
+  const achievements = [
+    { icon: 'flag', title: 'First test', detail: 'Complete your first mock test', tone: 'blue', earned: results.length >= 1 },
+    { icon: 'task_alt', title: '5 tests', detail: 'Complete 5 mock tests', tone: 'purple', earned: results.length >= 5 },
+    { icon: 'workspace_premium', title: '10 tests', detail: 'Complete 10 mock tests', tone: 'amber', earned: results.length >= 10 },
+    { icon: 'emoji_events', title: '25 tests', detail: 'Complete 25 mock tests', tone: 'blue', earned: results.length >= 25 },
+    { icon: 'quiz', title: '100 solved', detail: 'Solve 100 questions', tone: 'green', earned: questionsSolved >= 100 },
+    { icon: 'military_tech', title: '500 solved', detail: 'Solve 500 questions', tone: 'purple', earned: questionsSolved >= 500 },
+    { icon: 'school', title: '1,000 solved', detail: 'Solve 1,000 questions', tone: 'blue', earned: questionsSolved >= 1000 },
+    { icon: 'workspace_premium', title: '2,500 solved', detail: 'Solve 2,500 questions', tone: 'amber', earned: questionsSolved >= 2500 },
+    { icon: 'verified', title: '80% accuracy', detail: 'Reach 80% recorded answer accuracy', tone: 'green', earned: overallAccuracy !== null && overallAccuracy >= 80 },
+    { icon: 'target', title: '90% accuracy', detail: 'Reach 90% recorded answer accuracy', tone: 'cyan', earned: overallAccuracy !== null && overallAccuracy >= 90 },
+    { icon: 'local_fire_department', title: '7-day streak', detail: 'Complete tests on 7 consecutive days', tone: 'amber', earned: studyStreak >= 7 },
+    { icon: 'military_tech', title: 'Top performer', detail: 'Reach the 90th percentile in a test', tone: 'purple', earned: results.some(result => (finiteNumber(result.percentile) ?? 0) >= 90) },
+  ]
+  const earnedAchievementCount = achievements.filter(achievement => achievement.earned).length
+
+  const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const cleanName = form.name.trim()
+    const batch = Number(form.batch)
+    if (!cleanName) {
+      setMessage('Enter your full name.')
+      return
+    }
+    if (!Number.isInteger(batch) || batch <= 0) {
+      setMessage('Enter a valid academic batch year.')
       return
     }
 
+    setSaving(true)
+    setMessage('')
+    try {
+      const response = await usersAPI.updateProfile({
+        ...form,
+        name: cleanName,
+        batch,
+        examType: form.examType || null,
+        guardianEmail: form.guardianEmail.trim() || null,
+      })
+      setUser(response.user)
+      setForm(createProfileForm(response.user))
+      session.save(response.user)
+      setEditing(false)
+      setMessage('Your profile has been updated.')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Unable to save your profile. Please try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const cancelEdit = () => {
+    setForm(createProfileForm(user))
+    setMessage('')
+    setEditing(false)
+  }
+
+  const handlePhotoChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setPhotoError('Choose a JPG, PNG, or WebP image.')
+      return
+    }
     setPhotoError('')
     setCropImage(URL.createObjectURL(file))
   }
@@ -88,61 +249,428 @@ export default function Settings({ onNavigate }: SettingsProps) {
     if (cropImage) URL.revokeObjectURL(cropImage)
     setCropImage(null)
     setPhotoUploading(true)
+    setPhotoError('')
     try {
       const response = await usersAPI.uploadMyPhoto(file)
       setUser(current => current ? { ...current, photo: response.photoUrl } : current)
       const savedUser = session.get<AuthUser>()
       if (savedUser) session.save({ ...savedUser, photo: response.photoUrl })
+      setMessage('Your profile photo has been updated.')
     } catch (error) {
       console.error('Failed to upload profile photo:', error)
-      setPhotoError('Photo upload failed. Please try again.')
+      setPhotoError(error instanceof Error ? error.message : 'Photo upload failed. Please try again.')
     } finally {
       setPhotoUploading(false)
     }
   }
 
-  const exportResults = () => {
-    const csv = ['Test,Subject,Score,Percentile,Date', ...results.map(result => [result.testName, result.subject, `${result.score}/${result.totalMarks}`, result.percentile, new Date(result.attemptedAt).toLocaleDateString()].join(','))].join('\n')
-    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'cet-test-history.csv'; link.click(); URL.revokeObjectURL(link.href)
+  const cancelCrop = () => {
+    if (cropImage) URL.revokeObjectURL(cropImage)
+    setCropImage(null)
   }
 
-  return <div className="settings-root settings-profile-root">
-    {cropImage && <ImageCropModal image={cropImage} onCancel={() => { URL.revokeObjectURL(cropImage); setCropImage(null) }} onConfirm={handleCroppedPhoto} />}
-    <main className="settings-profile-workspace">
-      <header className="profile-toolbar">
-        <button
-          type="button"
-          className="profile-mobile-menu-btn"
-          onClick={() => window.dispatchEvent(new CustomEvent('cet:toggle-nav'))}
-          aria-label="Toggle navigation menu"
+  const exportResults = () => {
+    const escapeCsv = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`
+    const rows = [
+      ['Test', 'Subject', 'Score', 'Percentile', 'Date'],
+      ...results.map(result => [
+        result.testName,
+        result.subject,
+        `${result.score}/${result.totalMarks}`,
+        result.percentile,
+        formatDate(result.attemptedAt),
+      ]),
+    ]
+    const csv = rows.map(row => row.map(escapeCsv).join(',')).join('\n')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'cet-test-history.csv'
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const updatePassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setPasswordError('')
+    setPasswordMessage('')
+    if (newPassword.length < 8) {
+      setPasswordError('Use at least 8 characters for your new password.')
+      return
+    }
+    setPasswordSaving(true)
+    try {
+      await usersAPI.resetPassword(newPassword)
+      setNewPassword('')
+      setPasswordOpen(false)
+      setPasswordMessage('Your password has been updated.')
+    } catch (error) {
+      setPasswordError(error instanceof Error ? error.message : 'Unable to update your password. Please try again.')
+    } finally {
+      setPasswordSaving(false)
+    }
+  }
+
+  const logout = async () => {
+    setLoggingOut(true)
+    window.dispatchEvent(new CustomEvent('app:loading', { detail: true }))
+    try {
+      await authAPI.logout()
+    } catch (error) {
+      console.warn('Logout request failed; clearing the local session.', error)
+    } finally {
+      session.clear()
+      window.dispatchEvent(new CustomEvent('app:loading', { detail: false }))
+      onNavigate?.('signin')
+      setLoggingOut(false)
+    }
+  }
+
+  const username = user?.mhcetId || user?.email?.split('@')[0] || 'Student'
+  const accountStatus = user?.status === 'approved' ? 'Active member' : user?.status || 'Account'
+  const userPhoto = user?.photo
+
+  const moveHeroPattern = (event: MouseEvent<HTMLElement>) => {
+    const pattern = heroPatternRef.current
+    const bounds = event.currentTarget.getBoundingClientRect()
+    if (!pattern || !bounds.width || !bounds.height) return
+
+    const x = ((event.clientX - bounds.left) / bounds.width - 0.5) * 2
+    const y = ((event.clientY - bounds.top) / bounds.height - 0.5) * 2
+    pattern.style.setProperty('--pointer-near-x', `${(-x * 18).toFixed(1)}px`)
+    pattern.style.setProperty('--pointer-near-y', `${(-y * 12).toFixed(1)}px`)
+    pattern.style.setProperty('--pointer-far-x', `${(-x * 9).toFixed(1)}px`)
+    pattern.style.setProperty('--pointer-far-y', `${(-y * 6).toFixed(1)}px`)
+  }
+
+  const resetHeroPattern = () => {
+    const pattern = heroPatternRef.current
+    if (!pattern) return
+    pattern.style.setProperty('--pointer-near-x', '0px')
+    pattern.style.setProperty('--pointer-near-y', '0px')
+    pattern.style.setProperty('--pointer-far-x', '0px')
+    pattern.style.setProperty('--pointer-far-y', '0px')
+  }
+
+  return (
+    <div className="settings-root settings-profile-root">
+      {cropImage && (
+        <ImageCropModal
+          image={cropImage}
+          onCancel={cancelCrop}
+          onConfirm={handleCroppedPhoto}
+          title="Adjust your profile photo"
+          confirmLabel="Save photo"
+        />
+      )}
+
+      <main className="settings-profile-workspace">
+        <header className="profile-toolbar">
+          <button
+            type="button"
+            className="profile-mobile-menu-btn"
+            onClick={() => window.dispatchEvent(new CustomEvent('cet:toggle-nav'))}
+            aria-label="Toggle navigation menu"
+          >
+            <span className="material-symbols-outlined">menu</span>
+          </button>
+          <label className="profile-search">
+            <span className="material-symbols-outlined" aria-hidden="true">search</span>
+            <input
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              placeholder="Search recent tests"
+              aria-label="Search recent tests"
+            />
+          </label>
+          <button type="button" className="profile-export" onClick={exportResults} disabled={!results.length}>
+            <span className="material-symbols-outlined" aria-hidden="true">download</span>
+            Export results
+          </button>
+          <button
+            type="button"
+            className="profile-export profile-export--subtle"
+            onClick={() => window.dispatchEvent(new CustomEvent('cet:open-qr'))}
+            title="Open the portal on your phone or use the QR scanner"
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">qr_code_2</span>
+            Phone QR
+          </button>
+        </header>
+
+        {loadErrors.map(error => <p className="profile-load-error" role="status" key={error}>{error}</p>)}
+        {message && <p className="profile-save-message" role="status">{message}</p>}
+
+        <section
+          className="profile-hero"
+          aria-labelledby="student-profile-title"
+          onMouseMove={moveHeroPattern}
+          onMouseLeave={resetHeroPattern}
         >
-          <span className="material-symbols-outlined">menu</span>
-        </button>
-        <div className="profile-search">
-          <span className="material-symbols-outlined">search</span>
-          <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search tests, subjects, or logs..." />
+          <div className="profile-hero-pattern" ref={heroPatternRef} aria-hidden="true" />
+          <div className="profile-hero-copy">
+            <div className="profile-photo-wrap">
+              {userPhoto
+                ? <img src={userPhoto} alt={`${user?.name || 'Student'} profile`} />
+                : <div className="profile-avatar-fallback" aria-label={`${getInitials(user?.name || 'Student')} avatar`}>{getInitials(user?.name || 'Student')}</div>}
+              <label className="profile-photo-btn" title="Update profile photo">
+                <span className="material-symbols-outlined" aria-hidden="true">photo_camera</span>
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handlePhotoChange} disabled={photoUploading} aria-label="Upload profile photo" />
+              </label>
+            </div>
+            <div className="profile-hero-identity">
+              <p className="profile-kicker">CET NOVA student profile</p>
+              <h1 id="student-profile-title">{user?.name || 'Student profile'}</h1>
+              <p className="profile-hero-email">{user?.email || 'Email unavailable'}</p>
+              <div className="profile-hero-meta">
+                <span><span className="material-symbols-outlined" aria-hidden="true">alternate_email</span>{username}</span>
+                <span><span className="material-symbols-outlined" aria-hidden="true">badge</span>{user?.mhcetId || 'Student ID pending'}</span>
+                <span><span className="material-symbols-outlined" aria-hidden="true">calendar_month</span>Member since {formatDate(user?.createdAt)}</span>
+              </div>
+            </div>
+          </div>
+          <div className="profile-hero-actions">
+            <span className="profile-membership-badge"><span className="material-symbols-outlined" aria-hidden="true">verified</span>{accountStatus}</span>
+            <button type="button" className="profile-edit-btn" onClick={() => { setMessage(''); setEditing(true) }}>
+              <span className="material-symbols-outlined" aria-hidden="true">edit</span>Edit profile
+            </button>
+          </div>
+          {photoUploading && <p className="profile-photo-status" role="status">Uploading photo…</p>}
+          {photoError && <p className="profile-photo-error" role="alert">{photoError}</p>}
+        </section>
+
+        <div className="profile-page-content">
+          <section className="profile-stat-grid" aria-label="Learning statistics">
+            <article className="profile-stat-card">
+              <span className="profile-stat-icon"><span className="material-symbols-outlined" aria-hidden="true">assignment_turned_in</span></span>
+              <small>Mock tests</small><strong>{loading ? '—' : results.length}</strong><span>Completed attempts</span>
+            </article>
+            <article className="profile-stat-card">
+              <span className="profile-stat-icon profile-stat-icon--purple"><span className="material-symbols-outlined" aria-hidden="true">quiz</span></span>
+              <small>Questions solved</small><strong>{loading ? '—' : questionsSolved.toLocaleString()}</strong><span>Across submitted tests</span>
+            </article>
+            <article className="profile-stat-card">
+              <span className="profile-stat-icon profile-stat-icon--green"><span className="material-symbols-outlined" aria-hidden="true">track_changes</span></span>
+              <small>Answer accuracy</small><strong>{overallAccuracy === null ? '—' : `${overallAccuracy.toFixed(1)}%`}</strong><span>{accuracyData.attempted ? `${accuracyData.attempted.toLocaleString()} answered questions` : 'No answer breakdown available'}</span>
+            </article>
+            <article className="profile-stat-card">
+              <span className="profile-stat-icon profile-stat-icon--amber"><span className="material-symbols-outlined" aria-hidden="true">trending_up</span></span>
+              <small>Average score</small><strong>{averageScore === null ? '—' : `${averageScore.toFixed(1)}%`}</strong><span>Normalized across tests</span>
+            </article>
+            <article className="profile-stat-card">
+              <span className="profile-stat-icon profile-stat-icon--blue"><span className="material-symbols-outlined" aria-hidden="true">military_tech</span></span>
+              <small>Highest score</small><strong>{highestScore === null ? '—' : `${highestScore.toFixed(1)}%`}</strong><span>Best recorded result</span>
+            </article>
+            <article className="profile-stat-card">
+              <span className="profile-stat-icon profile-stat-icon--orange"><span className="material-symbols-outlined" aria-hidden="true">local_fire_department</span></span>
+              <small>Study streak</small><strong>{loading ? '—' : `${studyStreak} ${studyStreak === 1 ? 'day' : 'days'}`}</strong><span>Consecutive test days</span>
+            </article>
+          </section>
+
+          <div className="profile-dashboard-grid">
+            <div className="profile-dashboard-column">
+              <section className="profile-card profile-detail-card">
+                <div className="profile-card-heading">
+                  <div><p className="profile-section-kicker">Your account</p><h2>Personal details</h2></div>
+                  <span className="profile-card-heading-icon"><span className="material-symbols-outlined" aria-hidden="true">person</span></span>
+                </div>
+                <dl className="profile-detail-list">
+                  <div><dt>Email address</dt><dd>{user?.email || '—'}</dd></div>
+                  <div><dt>Phone number</dt><dd>{user?.phone || 'Not added'}</dd></div>
+                  <div><dt>Student ID</dt><dd>{user?.mhcetId || 'Not assigned'}</dd></div>
+                  <div><dt>Joined CET NOVA</dt><dd>{formatDate(user?.createdAt)}</dd></div>
+                </dl>
+              </section>
+
+              <section className="profile-card profile-detail-card">
+                <div className="profile-card-heading">
+                  <div><p className="profile-section-kicker">Learning path</p><h2>Academic information</h2></div>
+                  <span className="profile-card-heading-icon profile-card-heading-icon--purple"><span className="material-symbols-outlined" aria-hidden="true">school</span></span>
+                </div>
+                <dl className="profile-detail-list">
+                  <div><dt>Learning center</dt><dd>{user?.branch || 'Not set'}</dd></div>
+                  <div><dt>Academic batch</dt><dd>{user?.batch || 'Not set'}</dd></div>
+                  <div><dt>Exam category</dt><dd>{user?.examType || 'Not set'}</dd></div>
+                </dl>
+              </section>
+
+              <section className="profile-card profile-security-card">
+                <div className="profile-card-heading">
+                  <div><p className="profile-section-kicker">Account protection</p><h2>Security</h2></div>
+                  <span className="profile-card-heading-icon profile-card-heading-icon--green"><span className="material-symbols-outlined" aria-hidden="true">shield</span></span>
+                </div>
+                <div className="profile-security-row">
+                  <span className="material-symbols-outlined" aria-hidden="true">mark_email_read</span>
+                  <div><strong>Email verification</strong><small>Verification status is not recorded by this account service.</small></div>
+                  <span className="profile-neutral-status">Not tracked</span>
+                </div>
+                <div className="profile-security-row">
+                  <span className="material-symbols-outlined" aria-hidden="true">lock</span>
+                  <div><strong>Password</strong><small>Choose a new password for your CET NOVA account.</small></div>
+                  <button type="button" className="profile-text-button" onClick={() => { setPasswordError(''); setPasswordMessage(''); setPasswordOpen(open => !open) }}>
+                    {passwordOpen ? 'Cancel' : 'Change'}
+                  </button>
+                </div>
+                {passwordOpen && (
+                  <form className="profile-password-form" onSubmit={updatePassword}>
+                    <label htmlFor="profile-new-password">New password</label>
+                    <input
+                      id="profile-new-password"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      required
+                      value={newPassword}
+                      onChange={event => setNewPassword(event.target.value)}
+                    />
+                    <p>Use at least 8 characters. Your password is never displayed here.</p>
+                    {passwordError && <p className="profile-form-error" role="alert">{passwordError}</p>}
+                    <button className="profile-primary-btn" type="submit" disabled={passwordSaving}>
+                      {passwordSaving ? 'Updating…' : 'Update password'}
+                    </button>
+                  </form>
+                )}
+                {passwordMessage && <p className="profile-inline-success" role="status">{passwordMessage}</p>}
+                <button type="button" className="profile-logout-btn" onClick={logout} disabled={loggingOut}>
+                  <span className="material-symbols-outlined" aria-hidden="true">logout</span>
+                  {loggingOut ? 'Signing out…' : 'Log out'}
+                </button>
+              </section>
+            </div>
+
+            <div className="profile-dashboard-column">
+              <section className="profile-card profile-progress-card">
+                <div className="profile-card-heading">
+                  <div><p className="profile-section-kicker">Performance</p><h2>Overall progress</h2></div>
+                  <span className="profile-period-label">From completed tests</span>
+                </div>
+                <div className="profile-progress-summary">
+                  <div className="profile-progress-ring" style={{ '--progress-value': `${averagePercentile ?? 0}%` } as CSSProperties}>
+                    <div><strong>{averagePercentile === null ? '—' : `${averagePercentile.toFixed(0)}%`}</strong><span>Avg. percentile</span></div>
+                  </div>
+                  <div className="profile-progress-copy">
+                    <strong>{results.length ? 'Keep building your momentum' : 'Your progress starts here'}</strong>
+                    <p>{results.length ? `Your average percentile is based on ${results.length} completed ${results.length === 1 ? 'test' : 'tests'}.` : 'Complete a mock test to see your real performance insights.'}</p>
+                    <button type="button" className="profile-text-button" onClick={() => onNavigate?.('mocktests')}>Explore mock tests<span className="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button>
+                  </div>
+                </div>
+              </section>
+
+              <section className="profile-card profile-trend-card">
+                <div className="profile-card-heading">
+                  <div><p className="profile-section-kicker">Your results</p><h2>Score trends</h2></div>
+                  <span className="profile-period-label">{results.length} {results.length === 1 ? 'attempt' : 'attempts'}</span>
+                </div>
+                {chartResults.length ? (
+                  <div className="profile-chart" role="img" aria-label={`Score trend across the latest ${chartResults.length} completed tests`}>
+                    {chartResults.map((result, index) => {
+                      const score = result.totalMarks > 0 ? Math.max(0, Math.min(100, result.score / result.totalMarks * 100)) : 0
+                      return (
+                        <div className="profile-chart-column" key={result._id} title={`${result.testName}: ${score.toFixed(1)}%`}>
+                          <div className="profile-chart-bar-wrap"><div className="profile-chart-bar" style={{ height: `${Math.max(4, score)}%` }} /></div>
+                          <small>{index === chartResults.length - 1 ? 'Latest' : `T${index + 1}`}</small>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : <div className="profile-empty">Complete a mock test to see your score trend.</div>}
+              </section>
+
+              <section className="profile-card profile-subject-card">
+                <div className="profile-card-heading">
+                  <div><p className="profile-section-kicker">By subject</p><h2>Subject performance</h2></div>
+                </div>
+                {subjects.length ? subjects.map(subject => (
+                  <div className="profile-subject-row" key={subject.subject}>
+                    <div><strong>{subject.subject}</strong><span>{subject.percentage.toFixed(0)}%</span></div>
+                    <div className="profile-subject-track" role="progressbar" aria-label={`${subject.subject} performance`} aria-valuenow={Math.round(subject.percentage)} aria-valuemin={0} aria-valuemax={100}>
+                      <i style={{ width: `${subject.percentage}%` }} />
+                    </div>
+                  </div>
+                )) : <div className="profile-empty profile-empty--compact">Subject insights appear after a test with subject score data.</div>}
+              </section>
+            </div>
+          </div>
+
+          <section className="profile-card profile-activity-card">
+            <div className="profile-card-heading">
+              <div><p className="profile-section-kicker">Your learning journey</p><h2>Recent activity</h2></div>
+              <button type="button" className="profile-text-button" onClick={() => onNavigate?.('results')}>View all<span className="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button>
+            </div>
+            {filteredResults.length ? (
+              <div className="profile-activity-list">
+                {filteredResults.map(result => (
+                  <article className="profile-activity-item" key={result._id}>
+                    <span className="profile-activity-icon"><span className="material-symbols-outlined" aria-hidden="true">task_alt</span></span>
+                    <div className="profile-activity-copy">
+                      <strong>{result.testName || 'Mock test'} completed</strong>
+                      <span>{result.subject || 'All subjects'} · {formatAttemptDate(result.attemptedAt)}</span>
+                    </div>
+                    <strong className="profile-activity-score">{Math.round(result.score)}<small>/{result.totalMarks}</small></strong>
+                    <span className="profile-activity-status">Completed</span>
+                  </article>
+                ))}
+              </div>
+            ) : <div className="profile-empty profile-empty--compact">{query ? 'No completed tests match your search.' : 'Your completed mock tests will appear here.'}</div>}
+          </section>
+
+          <section className="profile-card profile-achievements-card">
+            <div className="profile-card-heading">
+              <div><p className="profile-section-kicker">Milestones</p><h2>Achievement badges</h2></div>
+              <span className="profile-badge-count" aria-label={`${loading ? 'Loading' : earnedAchievementCount} of 12 badges earned`}>
+                {loading ? '—' : earnedAchievementCount}<span> / 12 earned</span>
+              </span>
+            </div>
+            <p className="profile-badge-caption">Unlocked from your recorded CET NOVA test activity</p>
+            <div className="profile-achievement-grid">
+              {achievements.map(achievement => (
+                <article
+                  className={`profile-achievement${achievement.earned ? ' is-earned' : ' is-locked'}`}
+                  key={achievement.title}
+                  aria-label={`${achievement.title}: ${achievement.earned ? 'earned' : 'locked'}. ${achievement.detail}`}
+                >
+                  <span className={`profile-achievement-emblem profile-achievement-emblem--${achievement.tone}`} aria-hidden="true">
+                    <span className="material-symbols-outlined">{achievement.icon}</span>
+                    {!achievement.earned && <span className="material-symbols-outlined profile-achievement-lock">lock</span>}
+                  </span>
+                  <strong>{achievement.title}</strong>
+                  <small>{achievement.detail}</small>
+                  <span className={`profile-achievement-status${achievement.earned ? ' is-earned' : ''}`}>
+                    {achievement.earned ? 'Earned' : 'Locked'}
+                  </span>
+                </article>
+              ))}
+            </div>
+          </section>
         </div>
-        <button className="profile-date"><span className="material-symbols-outlined">calendar_today</span>Last 30 Days<span className="material-symbols-outlined">expand_more</span></button>
-        <button className="profile-export" onClick={exportResults}><span className="material-symbols-outlined">table_view</span>Export</button>
-        <button
-          type="button"
-          className="profile-export"
-          onClick={() => window.dispatchEvent(new CustomEvent('cet:open-qr'))}
-          title="Open on Phone / QR Scanner"
-        >
-          <span className="material-symbols-outlined" style={{ color: 'var(--color-primary)' }}>qr_code_2</span>
-          Phone QR
-        </button>
-      </header>
-      <div className="profile-page-heading"><div className="profile-heading-identity"><div className="profile-photo-wrap"><img src={user?.photo || `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.name || 'Student')}&background=2563eb&color=fff&size=128`} alt={user?.name || 'Student'} /><label className="profile-photo-btn" title="Add profile photo"><span className="material-symbols-outlined">add_a_photo</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={handlePhotoChange} disabled={photoUploading} /></label></div><div><p className="profile-kicker">Account settings</p><h1>{user?.name || 'Student profile'}</h1><p>Manage your details and review your preparation record.</p></div></div><button className="profile-edit-btn" onClick={() => setEditing(!editing)}><span className="material-symbols-outlined">{editing ? 'close' : 'edit'}</span>{editing ? 'Cancel' : 'Edit profile'}</button></div>
-      {photoUploading && <p className="profile-photo-status">Uploading profile photo...</p>}
-      {photoError && <p className="profile-photo-error" role="alert">{photoError}</p>}
-      {message && <p className="profile-save-message">{message}</p>}
-      {editing ? <form className="profile-edit-form" onSubmit={saveProfile}><label>Full name<input value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} required /></label><label>Phone<input value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })} /></label><label>Branch<input value={form.branch} onChange={event => setForm({ ...form, branch: event.target.value })} /></label><label>Batch<input value={form.batch} onChange={event => setForm({ ...form, batch: event.target.value })} /></label><label>Exam category<select value={form.examType} onChange={event => setForm({ ...form, examType: event.target.value })}><option value="">Not set</option><option value="PCM">PCM</option><option value="PCB">PCB</option><option value="PCMB">PCMB</option></select></label><label>Parent or guardian email<input type="email" value={form.guardianEmail} onChange={event => setForm({ ...form, guardianEmail: event.target.value })} autoComplete="email" /><small>Only used for result notifications if you opt in and an administrator enables them.</small></label><label className="profile-parent-consent"><input type="checkbox" checked={form.parentResultEmailConsent} onChange={event => setForm({ ...form, parentResultEmailConsent: event.target.checked })} />I consent to CETNova sending my result summaries to this parent or guardian.</label><button className="profile-save-btn" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save changes'}</button></form> : <>
-        <section className="profile-overview-grid"><article className="profile-card profile-bio-card"><div className="profile-card-heading"><h2><span className="material-symbols-outlined">person</span>Detailed bio</h2><span className="profile-approved">{user?.status || 'Account'}</span></div><div className="profile-bio-grid"><div><small>Registration date</small><strong>{user?.createdAt ? new Date(user.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</strong></div><div><small>Email address</small><strong className="profile-blue">{user?.email || '—'}</strong></div><div><small>Contact number</small><strong>{user?.phone || '—'}</strong></div><div><small>Branch</small><strong>{user?.branch || '—'}</strong></div><div><small>MHT-CET ID</small><strong>{user?.mhcetId || 'Not assigned'}</strong></div><div><small>Batch</small><strong>{user?.batch || '—'}</strong></div></div></article><div className="profile-kpi-column"><article className="profile-percentile-card"><small>Average percentile</small><strong>{Number(averagePercentile || 0).toFixed(1)}%</strong><span>{results.length ? `${results.length} completed test${results.length === 1 ? '' : 's'}` : 'No completed tests yet'}</span></article><div className="profile-mini-grid"><article className="profile-mini-card"><small>Tests done</small><strong>{results.length}</strong></article><article className="profile-mini-card"><small>Average score</small><strong>{Number(averageScore || 0).toFixed(0)}<em>/{results[0]?.totalMarks || 200}</em></strong></article></div></div></section>
-        <section className="profile-analytics-grid"><article className="profile-card profile-trend-card"><div className="profile-card-heading"><div><h2>Score trends</h2><p>Based on your completed tests</p></div><span className="profile-current-tag">CURRENT</span></div>{chartResults.length ? <><div className="profile-chart">{chartResults.map((result, index) => <div className="profile-chart-column" key={result._id}><div className="profile-chart-bar" style={{ height: `${Math.max(8, (Number(result.score) || 0) / (result.totalMarks || 200) * 100)}%` }}><span>{Math.round(Number(result.score) || 0)}</span></div><small>T-{index + 1}</small></div>)}</div></> : <div className="profile-empty">Complete a mock test to see your score trend.</div>}</article><article className="profile-card profile-subject-card"><div className="profile-card-heading"><h2>Subject-wise proficiency</h2></div>{subjects.length ? subjects.map((item, index) => <div className="profile-subject-row" key={item.subject}><div><strong>{item.subject}</strong><span>{item.percentage}%</span></div><div className={`profile-subject-track profile-subject-track--${index % 3}`}><i style={{ width: `${item.percentage}%` }} /></div></div>) : <div className="profile-empty">Subject insights appear after a test with subject scores.</div>}</article></section>
-        <section className="profile-card profile-history-card"><div className="profile-card-heading"><div><h2>Test history</h2><p>Your latest completed attempts</p></div><button className="profile-archive-btn" onClick={() => onNavigate?.('results')}>View full archive<span className="material-symbols-outlined">arrow_forward</span></button></div>{filteredResults.length ? <div className="profile-history-list">{filteredResults.map(result => <div className="profile-history-row" key={result._id}><div className="profile-history-icon"><span className="material-symbols-outlined">{result.subject?.toLowerCase().includes('math') ? 'calculate' : 'assignment_turned_in'}</span></div><div className="profile-history-name"><strong>{result.testName || 'Mock test'}</strong><small>{result.subject || 'All subjects'} · {new Date(result.attemptedAt).toLocaleDateString()}</small></div><strong className="profile-history-score">{Math.round(Number(result.score) || 0)}/{result.totalMarks || 200}</strong><span className="profile-history-percentile">{(result.percentile != null && !isNaN(Number(result.percentile))) ? `${Number(result.percentile).toFixed(1)} percentile` : 'Completed'}</span><span className="profile-history-status">Completed</span></div>)}</div> : <div className="profile-empty">No tests match your search.</div>}</section>
-      </>}
-    </main>
-  </div>
+      </main>
+
+      {editing && (
+        <div className="profile-modal-overlay" onMouseDown={event => { if (event.target === event.currentTarget && !saving) cancelEdit() }}>
+          <section className="profile-edit-modal" role="dialog" aria-modal="true" aria-labelledby="profile-edit-title">
+            <header className="profile-modal-header">
+              <div><p className="profile-section-kicker">Account settings</p><h2 id="profile-edit-title">Edit your profile</h2></div>
+              <button type="button" className="profile-modal-close" onClick={cancelEdit} disabled={saving} aria-label="Close edit profile">×</button>
+            </header>
+            <p className="profile-modal-intro">Keep your personal and academic information up to date.</p>
+            <form className="profile-edit-form" onSubmit={saveProfile}>
+              <label>Full name<input value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} maxLength={100} autoComplete="name" required /></label>
+              <label>Email address<input value={user?.email || ''} readOnly aria-readonly="true" /><small>Email changes are managed by account support.</small></label>
+              <label>Phone number<input type="tel" value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })} maxLength={20} autoComplete="tel" /></label>
+              <label>Learning center<select value={form.branch} onChange={event => setForm({ ...form, branch: event.target.value })} required><option value="" disabled>Select a center</option><option value="Byculla">Byculla</option><option value="Worli">Worli</option><option value="Prabhadevi">Prabhadevi</option></select></label>
+              <label>Academic batch<input type="number" value={form.batch} onChange={event => setForm({ ...form, batch: event.target.value })} min={2000} max={2100} step={1} required /></label>
+              <label>Exam category<select value={form.examType} onChange={event => setForm({ ...form, examType: event.target.value })}><option value="">Not set</option><option value="PCM">PCM</option><option value="PCB">PCB</option><option value="PCMB">PCMB</option></select></label>
+              <label className="profile-edit-form-wide">Parent or guardian email<input type="email" value={form.guardianEmail} onChange={event => setForm({ ...form, guardianEmail: event.target.value })} autoComplete="email" /><small>Only used for result notifications if you consent and an administrator enables them.</small></label>
+              <label className="profile-parent-consent profile-edit-form-wide"><input type="checkbox" checked={form.parentResultEmailConsent} onChange={event => setForm({ ...form, parentResultEmailConsent: event.target.checked })} />I consent to CET NOVA sending result summaries to this parent or guardian.</label>
+              {message && <p className="profile-form-error profile-edit-form-wide" role="alert">{message}</p>}
+              <div className="profile-modal-actions profile-edit-form-wide">
+                <button type="button" className="profile-secondary-btn" onClick={cancelEdit} disabled={saving}>Cancel</button>
+                <button className="profile-primary-btn" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+    </div>
+  )
 }

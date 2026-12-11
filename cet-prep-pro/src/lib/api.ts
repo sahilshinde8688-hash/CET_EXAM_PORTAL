@@ -143,6 +143,9 @@ const fetch: typeof globalThis.fetch = async (input, init) => {
   const requestPath = requestUrl.pathname
   const bypassRefresh = requestUrl.origin !== apiOrigin || [
     `${apiPath}/auth/login`,
+    `${apiPath}/auth/mfa/verify`,
+    `${apiPath}/auth/mfa/pending`,
+    `${apiPath}/auth/mfa/cancel`,
     `${apiPath}/auth/admin-mfa/verify`,
     `${apiPath}/auth/register`,
     `${apiPath}/auth/csrf`,
@@ -312,7 +315,7 @@ export interface AuthenticatedSession {
 
 export interface AdminMfaChallenge {
   requiresMfa: true
-  challengeToken: string
+  challengeToken?: string
   expiresAt: string
   setupRequired: boolean
   qrCodeDataUrl?: string
@@ -432,7 +435,7 @@ export const authAPI = {
 
     throw backendError || new Error('Unable to reach the login server.')
   },
-  verifyAdminMfa: async (challengeToken: string, code: string, portal?: 'super-admin'): Promise<AdminMfaAuthResult> => {
+  verifyAdminMfa: async (challengeToken: string | undefined, code: string, portal?: 'super-admin'): Promise<AdminMfaAuthResult> => {
     const csrfToken = await ensureCsrfToken()
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (csrfToken) headers['X-CSRF-Token'] = csrfToken
@@ -440,9 +443,33 @@ export const authAPI = {
       method: 'POST',
       credentials: 'include',
       headers,
-      body: JSON.stringify({ challengeToken, code, ...(portal ? { portal } : {}) }),
+      body: JSON.stringify({ ...(challengeToken !== undefined ? { challengeToken } : {}), code, ...(portal ? { portal } : {}) }),
     })
     return await handle(res).then(response => response.json()) as AdminMfaAuthResult
+  },
+  getPendingAdminMfa: async (): Promise<AdminMfaChallenge | null> => {
+    const res = await fetch(`${BASE}/auth/mfa/pending`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    })
+    const data = await handle(res).then(response => response.json()) as {
+      pending: boolean
+      challenge?: AdminMfaChallenge
+    }
+    return data.pending ? data.challenge || null : null
+  },
+  cancelPendingAdminMfa: async (): Promise<void> => {
+    const csrfToken = await ensureCsrfToken()
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+    const res = await fetch(`${BASE}/auth/mfa/cancel`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({}),
+    })
+    await handle(res)
   },
   setupPassword: async (token: string, newPassword: string) => {
     const csrfToken = await ensureCsrfToken()
@@ -1091,8 +1118,10 @@ export type StartedMockTest = {
 
 export interface TestResult {
   _id: string
+  id?: string
   userId: string | { _id?: string; name?: string; email?: string; branch?: string }
   mockTestId?: string | null
+  mockTestAttemptId?: string | null
   testName: string
   subject: string
   score: number
@@ -1173,6 +1202,118 @@ export interface AdminDashboardOverview {
   testResults: TestResult[]
 }
 
+export interface TeacherExamReport {
+  status: 'upcoming' | 'processing' | 'ready'
+  assignmentId: string
+  generatedAt?: string
+  isFinal?: boolean
+  notYetCompleted?: number
+  exam?: {
+    name: string
+    examType: string
+    classBatch: string
+    subject: string
+    startDateTime: string
+    endDateTime: string
+    durationMinutes: number
+    totalQuestions: number
+    maximumMarks: number
+  }
+  examName?: string
+  classBatch?: string
+  completionDate?: string
+  appearedStudents?: number | null
+  averageScore?: number | null
+  summary?: {
+    enrolled: number
+    appeared: number
+    absent: number
+    notYetCompleted: number
+    averageScore: number | null
+    highestScore: number | null
+    lowestScore: number | null
+    averageAccuracy: number | null
+    belowHalfCount: number
+    belowHalfPercentage: number | null
+    maximumMarks: number
+  }
+  distribution?: Array<{ label: string; count: number }>
+  subjects?: Array<{
+    subject: string
+    averageMarks: number | null
+    maximumMarks: number
+    accuracy: number | null
+    correct: number
+    incorrect: number
+    unattempted: number
+  }>
+  questionAnalysis?: {
+    mostIncorrect: TeacherExamQuestionStat[]
+    mostSkipped: TeacherExamQuestionStat[]
+    highestCorrect: TeacherExamQuestionStat[]
+  }
+  topStudents?: Array<{
+    rank: number
+    name: string
+    studentId: string
+    marks: number
+    maximumMarks: number
+    percentage: number
+    accuracy: number
+  }>
+  insights?: string[]
+}
+
+export interface TeacherExamQuestionStat {
+  questionNumber: number
+  subject: string
+  topic: string
+  correct: number
+  incorrect: number
+  unattempted: number
+  correctPercentage: number
+  incorrectPercentage: number
+  skippedPercentage: number
+}
+
+export interface TeacherExamReportListItem {
+  assignmentId: string
+  examName: string
+  classBatch: string
+  completionDate: string
+  appearedStudents: number | null
+  averageScore: number | null
+  notYetCompleted: number
+  isFinal: boolean
+  maximumMarks: number | null
+  status: 'processing' | 'ready'
+}
+
+export const examReportsAPI = {
+  async list() {
+    const res = await fetch(`${BASE}/admin/exam-reports`, { credentials: 'include', cache: 'no-store' })
+    return await handle(res).then(response => response.json()) as {
+      success: boolean
+      reports: TeacherExamReportListItem[]
+    }
+  },
+  async get(assignmentId: string) {
+    const res = await fetch(`${BASE}/admin/exam-reports/${encodeURIComponent(assignmentId)}`, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+    return await handle(res).then(response => response.json()) as { success: boolean; report: TeacherExamReport }
+  },
+  async regenerate(assignmentId: string) {
+    const res = await fetch(`${BASE}/admin/exam-reports/${encodeURIComponent(assignmentId)}/regenerate`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+    })
+    return await handle(res).then(response => response.json()) as { success: boolean; report: TeacherExamReport }
+  },
+}
+
 const dashboardResultsCache = new Map<string, TestResult[]>()
 const dashboardResultsRequests = new Map<string, Promise<TestResult[]>>()
 
@@ -1220,6 +1361,20 @@ export const testsAPI = {
     })
     const data = await handle(res).then(() => res.json())
     return data as TestResult[]
+  },
+  async getMyHistoryPage(options: { page: number; limit: number; signal?: AbortSignal }) {
+    const query = new URLSearchParams({
+      view: 'history',
+      page: String(options.page),
+      limit: String(options.limit),
+    })
+    const res = await fetch(`${BASE}/tests/my?${query}`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      signal: options.signal,
+    })
+    return await handle(res).then(response => response.json()) as { results: TestResult[]; hasMore: boolean }
   },
   getCachedDashboardResults() {
     return dashboardResultsCache.get(getDashboardCacheKey()) || null

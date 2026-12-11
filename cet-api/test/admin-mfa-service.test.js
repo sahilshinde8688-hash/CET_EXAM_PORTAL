@@ -79,6 +79,7 @@ require.cache[dbModulePath] = dbModule
 
 const {
   createAdminMfaChallenge,
+  getAdminMfaChallenge,
   verifyAdminMfaChallenge,
 } = require('../services/adminMfaService')
 
@@ -131,6 +132,29 @@ test('student accounts must enroll an authenticator before receiving a session',
   assert.equal(result.user.role, 'student')
   assert.equal(result.backupCodes.length, 10)
   assert.equal(state.user.totpEnabled, true)
+})
+
+test('pending MFA challenges can be restored without exposing the bearer token', async () => {
+  resetState()
+  const setupChallenge = await createAdminMfaChallenge(state.user)
+  const restoredSetup = await getAdminMfaChallenge(setupChallenge.challengeToken)
+  assert.equal(restoredSetup.requiresMfa, true)
+  assert.equal(restoredSetup.setupRequired, true)
+  assert.equal(restoredSetup.manualSecret, setupChallenge.manualSecret)
+  assert.match(restoredSetup.qrCodeDataUrl, /^data:image\/png;base64,/)
+  assert.equal(restoredSetup.challengeToken, undefined)
+
+  state.user.totpEnabled = true
+  state.user.totpSecretEncrypted = encryptTotpSecret('JBSWY3DPEHPK3PXP')
+  const loginChallenge = await createAdminMfaChallenge(state.user)
+  const restoredLogin = await getAdminMfaChallenge(loginChallenge.challengeToken)
+  assert.equal(restoredLogin.requiresMfa, true)
+  assert.equal(restoredLogin.setupRequired, false)
+  assert.equal(restoredLogin.manualSecret, undefined)
+  assert.equal(restoredLogin.challengeToken, undefined)
+
+  state.challenges.get(hashOpaqueToken(loginChallenge.challengeToken)).expires_at = new Date(Date.now() - 1000).toISOString()
+  assert.equal(await getAdminMfaChallenge(loginChallenge.challengeToken), null)
 })
 
 test('login rejects expired and replayed authenticator codes and consumes recovery codes once', async () => {

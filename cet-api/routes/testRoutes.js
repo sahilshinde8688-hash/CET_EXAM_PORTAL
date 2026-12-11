@@ -99,14 +99,24 @@ router.post('/', protect, validateCsrfToken, testSubmitLimiter, async (req, res)
 router.get('/my', protect, apiLimiter, async (req, res) => {
   try {
     const userId = req.user.id || req.user._id
-    const page = Number(req.query.page)
-    const limit = Number(req.query.limit)
+    const historyView = req.query.view === 'history'
+    const requestedPage = Number(req.query.page)
+    const requestedLimit = Number(req.query.limit)
+    const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
+    const limit = Number.isInteger(requestedLimit) && requestedLimit > 0
+      ? Math.min(requestedLimit, 500)
+      : 100
     const results = await db.getTestResultsByUserId(userId, {
-      page: Number.isInteger(page) ? page : 1,
-      limit: Number.isInteger(limit) ? limit : 100,
+      page,
+      limit,
+      summaryOnly: historyView,
     })
     const visibility = await assignedResultVisibility(userId)
-    res.json(results.filter(result => !visibility.has(result._id) || visibility.get(result._id)))
+    const visibleResults = results.filter(result => !visibility.has(result._id) || visibility.get(result._id))
+    if (historyView) {
+      return res.json({ results: visibleResults, hasMore: results.length === limit })
+    }
+    res.json(visibleResults)
   } catch (err) {
     res.status(500).json({ success: false, message: err.message })
   }

@@ -11,6 +11,8 @@ const {
   signAccessToken,
   signRefreshToken,
   setAuthCookies,
+  setMfaChallengeCookie,
+  clearMfaChallengeCookie,
   clearSessionCookies,
   clearAuthCookies,
   hashToken,
@@ -24,6 +26,7 @@ const { getMaintenanceSetting } = require('../middleware/maintenanceMode')
 const emailNotifications = require('../services/emailNotificationService')
 const {
   createAdminMfaChallenge,
+  getAdminMfaChallenge,
   hashAdminIdentifier,
   verifyAdminMfaChallenge,
 } = require('../services/adminMfaService')
@@ -423,6 +426,7 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
     }
 
     const challenge = await createAdminMfaChallenge(user, Boolean(rememberMe))
+    setMfaChallengeCookie(res, challenge.challengeToken, challenge.expiresAt)
     res.setHeader('Cache-Control', 'no-store')
     return res.status(200).json({ requiresMfa: true, ...challenge })
   } catch (err) {
@@ -433,9 +437,9 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
 
 const verifyMfa = async (req, res) => {
   try {
+    const challengeToken = req.cookies?.adminMfaChallengeToken || req.body?.challengeToken
     const maintenance = await getMaintenanceSetting()
     if (maintenance.enabled) {
-      const challengeToken = req.body?.challengeToken
       if (req.body?.portal !== 'super-admin'
         || typeof challengeToken !== 'string'
         || challengeToken.length < 40
@@ -460,12 +464,18 @@ const verifyMfa = async (req, res) => {
       }
     }
 
-    const result = await verifyAdminMfaChallenge(req.body?.challengeToken, req.body?.code)
+    const result = await verifyAdminMfaChallenge(challengeToken, req.body?.code)
     if (!result) {
+      clearMfaChallengeCookie(res)
       res.setHeader('Cache-Control', 'no-store')
-      return res.status(401).json({ success: false, message: 'Invalid or expired verification request.' })
+      return res.status(401).json({
+        success: false,
+        code: 'MFA_CHALLENGE_EXPIRED',
+        message: 'Your verification request expired. Please sign in again.',
+      })
     }
     if (!result.valid) {
+      if (result.locked) clearMfaChallengeCookie(res)
       if (!result.locked) {
         const identifierHash = hashAdminIdentifier(result.user.email)
         await db.recordAdminAuthFailure(identifierHash)
@@ -479,13 +489,14 @@ const verifyMfa = async (req, res) => {
       res.setHeader('Cache-Control', 'no-store')
       return res.status(result.locked ? 403 : 401).json({
         success: false,
-        code: result.locked ? 'ACCOUNT_LOCKED' : null,
+        code: result.locked ? 'ACCOUNT_LOCKED' : 'MFA_INVALID_CODE',
         message: result.locked
           ? 'Your account has been temporarily locked. Please contact your administrator.'
-          : 'Invalid or expired verification request.',
+          : 'Incorrect verification code. Please try again.',
       })
     }
 
+    clearMfaChallengeCookie(res)
     await db.clearAdminAuthFailures(hashAdminIdentifier(result.user.email))
     const payload = await createAuthSession(result.user, req, res, result.rememberMe, true)
     if (result.user.mustResetPassword) payload.mustResetPassword = true
@@ -500,6 +511,42 @@ const verifyMfa = async (req, res) => {
     return res.status(503).json({ success: false, message: 'Authentication service is temporarily unavailable.' })
   }
 }
+
+router.get('/mfa/pending', sensitiveHeaders, async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store')
+    const challenge = await getAdminMfaChallenge(req.cookies?.adminMfaChallengeToken)
+    if (!challenge) {
+      clearMfaChallengeCookie(res)
+      return res.status(200).json({ pending: false })
+    }
+    return res.status(200).json({ pending: true, challenge })
+  } catch (err) {
+    console.error('MFA challenge recovery failed:', err.message || err)
+    return res.status(503).json({
+      success: false,
+      message: 'Unable to restore your verification. Please try again.',
+    })
+  }
+})
+
+router.post('/mfa/cancel', validateCsrfToken, sensitiveHeaders, async (req, res) => {
+  try {
+    const challengeToken = req.cookies?.adminMfaChallengeToken
+    if (challengeToken) {
+      await db.markAdminMfaChallengeUsed(hashOpaqueToken(challengeToken))
+    }
+    clearMfaChallengeCookie(res)
+    res.setHeader('Cache-Control', 'no-store')
+    return res.status(200).json({ success: true })
+  } catch (err) {
+    console.error('MFA challenge cancellation failed:', err.message || err)
+    return res.status(503).json({
+      success: false,
+      message: 'Unable to cancel verification. Please try again.',
+    })
+  }
+})
 
 router.post(['/mfa/verify', '/admin-mfa/verify'], validateCsrfToken, sensitiveHeaders, adminMfaLimiter, verifyMfa)
 

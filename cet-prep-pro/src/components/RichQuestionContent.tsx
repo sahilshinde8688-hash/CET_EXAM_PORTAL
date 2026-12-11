@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import katex from 'katex'
 import '../lib/katexExtensions'
@@ -7,6 +7,7 @@ import remarkMath from 'remark-math'
 import { renderMathWithKaTeX } from '../lib/mathDisplay'
 import {
   ensureMathDelimiters,
+  normalizeEscapedQuestionContent,
   reconstructDisconnectedMatrices,
   renderDelimitedMath,
   sanitizeQuestionContent,
@@ -246,11 +247,12 @@ function renderEquation(latex: string, display: boolean): HTMLElement {
   return equation
 }
 
-export default function RichQuestionContent({ content, className = '' }: RichQuestionContentProps) {
-  const isHtmlContent = /<\/?[a-z][\s\S]*>/i.test(content)
+function RichQuestionContent({ content, className = '' }: RichQuestionContentProps) {
+  const normalizedContent = normalizeEscapedQuestionContent(content)
+  const isHtmlContent = /<\/?[a-z][\s\S]*>/i.test(normalizedContent)
   const displayHtml = useMemo(() => {
-    if (!content || !isHtmlContent) return ''
-    const reconstructed = reconstructDisconnectedMatrices(content)
+    if (!normalizedContent || !isHtmlContent) return ''
+    const reconstructed = reconstructDisconnectedMatrices(normalizedContent)
     const withDelimiters = ensureMathDelimiters(reconstructed)
     const sanitized = sanitizeQuestionContent(withDelimiters)
     const container = document.createElement('div')
@@ -260,17 +262,18 @@ export default function RichQuestionContent({ content, className = '' }: RichQue
     renderLegacyMatrices(container)
     renderDelimitedMath(container, renderEquation)
     return container.innerHTML
-  }, [content, isHtmlContent])
+  }, [normalizedContent, isHtmlContent])
 
   const plainTextMathHtml = useMemo(() => {
-    if (!content || isHtmlContent || !/\\\(|\\\[/.test(content)) return ''
+    if (!normalizedContent || isHtmlContent
+      || !/\\\(|\\\[|\$\$|\$[^$\n]+?\$|\\(?:d?frac|sqrt|begin|sin|cos|tan|sum|int|lim|alpha|beta|gamma|theta|pi|infty)\b/.test(normalizedContent)) return ''
     const container = document.createElement('div')
-    container.textContent = content
+    container.textContent = normalizedContent
     renderDelimitedMath(container, renderEquation)
     wrapBareLatexMath(container)
     renderDelimitedMath(container, renderEquation)
     return container.innerHTML
-  }, [content, isHtmlContent])
+  }, [normalizedContent, isHtmlContent])
 
   if (!content) return null
 
@@ -282,9 +285,11 @@ export default function RichQuestionContent({ content, className = '' }: RichQue
           ? <div className="rich-question-content-plain" dangerouslySetInnerHTML={{ __html: plainTextMathHtml }} />
         : (
           <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>
-            {normalizeDisplayMathBlocks(decodeMarkdownMathEntities(content))}
+          {normalizeDisplayMathBlocks(decodeMarkdownMathEntities(normalizedContent))}
           </ReactMarkdown>
         )}
     </div>
   )
 }
+
+export default memo(RichQuestionContent)

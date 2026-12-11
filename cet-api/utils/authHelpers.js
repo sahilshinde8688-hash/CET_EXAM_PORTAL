@@ -4,6 +4,8 @@ const { randomUUID } = require('crypto')
 const { createCsrfToken } = require('../middleware/csrf')
 const { ACCESS_TOKEN_MAX_AGE_SECONDS } = require('../config/auth')
 
+const MFA_CHALLENGE_COOKIE = 'adminMfaChallengeToken'
+
 const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex')
 
 const createSessionId = () => randomUUID()
@@ -64,6 +66,21 @@ const setAuthCookies = (res, accessToken, refreshToken, csrfToken, sessionExpire
   res.setHeader('X-CSRF-Token', csrf)
 }
 
+const setMfaChallengeCookie = (res, challengeToken, expiresAt) => {
+  const remainingMs = Date.parse(expiresAt) - Date.now()
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
+    throw new Error('Cannot set an expired MFA challenge cookie.')
+  }
+  const isProd = process.env.NODE_ENV === 'production'
+  res.cookie(MFA_CHALLENGE_COOKIE, challengeToken, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+    path: '/',
+    maxAge: remainingMs,
+  })
+}
+
 const getCookieClearOptions = () => {
   const isProd = process.env.NODE_ENV === 'production'
   return {
@@ -79,10 +96,15 @@ const clearSessionCookies = (res) => {
   res.clearCookie('refreshToken', clearOptions)
 }
 
+const clearMfaChallengeCookie = (res) => {
+  res.clearCookie(MFA_CHALLENGE_COOKIE, getCookieClearOptions())
+}
+
 const clearAuthCookies = (res) => {
   const clearOptions = getCookieClearOptions()
   clearSessionCookies(res)
   res.clearCookie('csrfToken', clearOptions)
+  clearMfaChallengeCookie(res)
 }
 
 module.exports = {
@@ -92,6 +114,8 @@ module.exports = {
   signAccessToken,
   signRefreshToken,
   setAuthCookies,
+  setMfaChallengeCookie,
   clearSessionCookies,
+  clearMfaChallengeCookie,
   clearAuthCookies,
 }

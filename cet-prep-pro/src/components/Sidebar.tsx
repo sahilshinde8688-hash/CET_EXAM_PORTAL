@@ -31,8 +31,8 @@ type NavItem = { icon: LucideIcon; label: string; page?: Page; secondary?: boole
 const NAV_ITEMS: NavItem[] = [
   { icon: LayoutDashboard, label: 'Dashboard', page: 'dashboard' },
   { icon: ClipboardList, label: 'Mock Tests', page: 'mocktests' },
-  { icon: BarChart3, label: 'Results', page: 'results' },
-  { icon: BarChart3, label: 'Analytics', page: 'analytics' },
+  { icon: BarChart3, label: 'Result', page: 'results' },
+  { icon: BarChart3, label: 'Analysis', page: 'analytics' },
   { icon: BookOpen, label: 'Study Resources', page: 'mocktests', secondary: true },
   { icon: Trophy, label: 'Leaderboard', disabled: true },
   { icon: Settings, label: 'Settings', page: 'settings' },
@@ -42,7 +42,7 @@ const NAV_ITEMS: NavItem[] = [
 const BOTTOM_NAV_ITEMS: Array<NavItem & { page: AnimatedPage }> = [
   { icon: LayoutDashboard, label: 'Home', page: 'dashboard' },
   { icon: ClipboardList, label: 'Tests', page: 'mocktests' },
-  { icon: BarChart3, label: 'Results', page: 'results' },
+  { icon: BarChart3, label: 'Result', page: 'results' },
   { icon: Settings, label: 'Profile', page: 'settings' },
 ]
 

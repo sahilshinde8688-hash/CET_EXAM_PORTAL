@@ -1,5 +1,14 @@
 # CETNova API operations
 
+## Public question access
+
+Apply `../supabase/migrations/20261211000000_restrict_public_question_answer_keys.sql`
+before deploying the matching API security changes. The migration replaces direct
+browser reads of `public.questions` with the key-free `public.questions_public`
+view, while keeping answer keys available to the server-side service-role API.
+The current frontend loads question data through the API and does not subscribe
+to question-table Realtime events.
+
 ## Storage optimization metrics
 
 Apply `../supabase/migrations/20261014_storage_optimization_metrics.sql` to

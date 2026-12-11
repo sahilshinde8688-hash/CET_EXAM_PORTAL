@@ -19,6 +19,7 @@
     "dompurify": "^3.4.17",
     "exceljs": "^4.4.0",
     "framer-motion": "^12.42.2",
+    "html2canvas": "^1.4.1",
     "html5-qrcode": "^2.3.8",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",

@@ -48,6 +48,8 @@ const resetTemporaryPasswordRoute = userRoutes.stack.find(layer => layer.route?.
 const resetTemporaryPasswordHandler = resetTemporaryPasswordRoute.stack[resetTemporaryPasswordRoute.stack.length - 1].handle
 const reviewRoute = testRoutes.stack.find(layer => layer.route?.path === '/:id/review').route
 const reviewHandler = reviewRoute.stack[reviewRoute.stack.length - 1].handle
+const myResultsRoute = testRoutes.stack.find(layer => layer.route?.path === '/my' && layer.route.methods.get).route
+const myResultsHandler = myResultsRoute.stack[myResultsRoute.stack.length - 1].handle
 
 const createResponse = () => ({
   statusCode: 200,
@@ -345,4 +347,37 @@ test('test review denies access to another student before loading answers', asyn
 
   assert.equal(response.statusCode, 403)
   assert.equal(questionsRequested, false)
+})
+
+test('student history view requests compact, owner-scoped pages and reports whether more data exists', async t => {
+  t.after(restoreDb)
+  let query
+  db.getTestResultsByUserId = async (userId, options) => {
+    query = { userId, ...options }
+    return [{ _id: 'result-2', userId, testName: 'Practice · Physics', score: 8 }]
+  }
+  db.getMockTestAssignments = async () => []
+
+  const response = createResponse()
+  await myResultsHandler({
+    query: { view: 'history', page: '2', limit: '1' },
+    user: { id: 'student-2', role: 'student' },
+  }, response)
+
+  assert.deepEqual(query, { userId: 'student-2', page: 2, limit: 1, summaryOnly: true })
+  assert.deepEqual(response.body, {
+    results: [{ _id: 'result-2', userId: 'student-2', testName: 'Practice · Physics', score: 8 }],
+    hasMore: true,
+  })
+})
+
+test('legacy student results endpoint keeps its array response contract', async t => {
+  t.after(restoreDb)
+  db.getTestResultsByUserId = async () => [{ _id: 'result-1', testName: 'Saved test' }]
+  db.getMockTestAssignments = async () => []
+
+  const response = createResponse()
+  await myResultsHandler({ query: {}, user: { id: 'student-1', role: 'student' } }, response)
+
+  assert.deepEqual(response.body, [{ _id: 'result-1', testName: 'Saved test' }])
 })

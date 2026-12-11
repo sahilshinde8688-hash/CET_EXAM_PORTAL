@@ -73,8 +73,8 @@ const PAGE_LABELS: Record<string, string> = {
   signin:    'Sign in',
   dashboard: 'Dashboard',
   mocktests: 'Mock Tests',
-  results:   'Results',
-  analytics: 'Analytics',
+  results:   'Result',
+  analytics: 'Analysis',
   settings:  'Settings',
   admin:     'Admin dashboard',
   unauthorized: 'Access denied',
@@ -146,6 +146,7 @@ export default function App() {
   const activityRequestInProgressRef = useRef(false)
   const restoreSessionRef = useRef<(requestedPage: Page, showLoader?: boolean) => Promise<void>>(async () => {})
   const sessionRestoreGenerationRef = useRef(0)
+  const navigationGenerationRef = useRef(0)
 
   useEffect(() => {
     if (!showStartupAnimation) return
@@ -428,6 +429,7 @@ export default function App() {
         document.getElementById('home')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         return
       }
+      navigationGenerationRef.current += 1
       sessionRestoreGenerationRef.current += 1
       setAuthLoading(false)
       setNavigatingTo(null)
@@ -438,8 +440,16 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
-    if (resolvedTarget === page) return
+    if (resolvedTarget === page) {
+      if (navigatingTo) {
+        navigationGenerationRef.current += 1
+        setNavigatingTo(null)
+      }
+      return
+    }
     if (resolvedTarget === 'signin') {
+      navigationGenerationRef.current += 1
+      setNavigatingTo(null)
       setSessionExpiresAt(null)
       setSessionExpired(false)
       setSessionCheckError(null)
@@ -449,9 +459,11 @@ export default function App() {
       setPage('signin')
       return
     }
+    const navigationGeneration = ++navigationGenerationRef.current
     setSessionCheckError(null)
     setNavigatingTo(resolvedTarget)
     void authAPI.checkSession().then(checkedSession => {
+      if (navigationGeneration !== navigationGenerationRef.current) return
       if (!checkedSession.authenticated || !checkedSession.user) throw new SessionExpiredError()
       const user = checkedSession.user
       session.save(user)
@@ -460,12 +472,13 @@ export default function App() {
 
       if (resolvedTarget === 'admin' && user.role !== 'admin') {
         window.history.replaceState({ page: 'unauthorized' }, '', pageToPath('unauthorized'))
-        startTransition(() => setPage('unauthorized'))
+        setPage('unauthorized')
         return
       }
       window.history.pushState({ page: resolvedTarget }, '', pageToPath(resolvedTarget))
-      startTransition(() => setPage(resolvedTarget))
+      setPage(resolvedTarget)
     }).catch(error => {
+      if (navigationGeneration !== navigationGenerationRef.current) return
       if (error instanceof SessionExpiredError) {
         setSessionExpired(Boolean(session.get()))
         setSessionExpiredMessage(error.message)
@@ -479,7 +492,9 @@ export default function App() {
       }
       window.history.replaceState({ page: 'signin' }, '', pageToPath('signin'))
       setPage('signin')
-    }).finally(() => setNavigatingTo(null))
+    }).finally(() => {
+      if (navigationGeneration === navigationGenerationRef.current) setNavigatingTo(null)
+    })
   }
 
   const handleSignInSuccess = (user: AuthUser) => {

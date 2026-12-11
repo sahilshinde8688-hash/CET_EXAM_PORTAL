@@ -37,6 +37,23 @@ const evaluateExpiredAttempts = async () => {
   }
 }
 
+const evaluateSubmittedAttemptsNeedingResult = async () => {
+  const attempts = await db.getSubmittedMockTestAttemptsNeedingEvaluation()
+  for (const attempt of attempts) {
+    try {
+      const assignment = await db.getMockTestAssignmentById(attempt.assignmentId)
+      if (!assignment) {
+        console.error(`[mock-test-scheduler] Missing assignment for submitted attempt ${attempt._id}`)
+        continue
+      }
+      await evaluateAndSaveMockTestAttempt(attempt, assignment)
+      console.info(`[mock-test-scheduler] Recovered result for submitted attempt ${attempt._id}`)
+    } catch (error) {
+      console.error(`[mock-test-scheduler] Could not recover submitted attempt ${attempt._id}:`, error.message)
+    }
+  }
+}
+
 const closeDueAttempts = async (assignment, now) => {
   const attempts = await db.getMockTestAttempts(assignment._id, undefined, { limit: 500 })
   for (const attempt of attempts) {
@@ -104,6 +121,7 @@ const runMockTestScheduleScan = async () => {
       console.error('[notifications] Scheduled notification scan failed; it will retry:', error.message)
     }
     await evaluateExpiredAttempts()
+    await evaluateSubmittedAttemptsNeedingResult()
     try {
       await runDueEmailNotifications()
     } catch (error) {
@@ -156,6 +174,7 @@ module.exports = {
   attemptDeadline,
   runMcqGenerationScan,
   runMockTestScheduleScan,
+  evaluateSubmittedAttemptsNeedingResult,
   startMockTestScheduler,
   stopMockTestScheduler,
 }

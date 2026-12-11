@@ -10,15 +10,17 @@ const AdminMockTests = lazy(() => import('./AdminMockTests'))
 const AdminAnalysis = lazy(() => import('./AdminAnalysis'))
 const AdminSettings = lazy(() => import('./AdminSettings'))
 const SuperAdminPanel = lazy(() => import('./SuperAdminPanel'))
+const AdminExamReports = lazy(() => import('./AdminExamReports'))
 import '../admin.css'
 import '../testInterface.css'
 import '../questionBank.css'
 
 type Page = 'signin' | 'dashboard' | 'mocktests' | 'results' | 'analytics' | 'settings' | 'admin'
-type AdminView = 'overview' | 'registrations' | 'students' | 'questions' | 'mocktests' | 'analytics' | 'settings' | 'superadmin'
+type AdminView = 'overview' | 'registrations' | 'students' | 'questions' | 'mocktests' | 'reports' | 'analytics' | 'settings' | 'superadmin'
 
 const adminPathToView = (pathname: string): AdminView => {
   if (pathname === '/admin/mock-tests') return 'mocktests'
+  if (pathname === '/admin/exam-reports') return 'reports'
   if (pathname === '/admin/registrations') return 'registrations'
   if (pathname === '/admin/students') return 'students'
   if (pathname === '/admin/question-bank') return 'questions'
@@ -28,7 +30,7 @@ const adminPathToView = (pathname: string): AdminView => {
   return 'overview'
 }
 
-const adminViewToPath = (view: AdminView) => `/admin/${view === 'overview' ? 'dashboard' : view === 'mocktests' ? 'mock-tests' : view === 'questions' ? 'question-bank' : view === 'superadmin' ? 'super-admin' : view}`
+const adminViewToPath = (view: AdminView) => `/admin/${view === 'overview' ? 'dashboard' : view === 'mocktests' ? 'mock-tests' : view === 'reports' ? 'exam-reports' : view === 'questions' ? 'question-bank' : view === 'superadmin' ? 'super-admin' : view}`
 
 interface AdminDashboardProps {
   onNavigate?: (page: Page | string) => void
@@ -48,6 +50,7 @@ const QUICK = [
 const NAV = [
   { icon: 'dashboard', label: 'Dashboard', view: 'overview' as AdminView },
   { icon: 'quiz', label: 'Mock Tests', view: 'mocktests' as AdminView },
+  { icon: 'assessment', label: 'EXAM REPORTS', view: 'reports' as AdminView },
   { icon: 'how_to_reg', label: 'Registrations', view: 'registrations' as AdminView },
   { icon: 'group', label: 'Students', view: 'students' as AdminView },
   { icon: 'menu_book', label: 'Question Bank', view: 'questions' as AdminView },
@@ -1965,6 +1968,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                 initialQuestionIds={questionIdsForTest}
                 onInitialQuestionSelectionConsumed={clearQuestionIdsForTest}
               />}
+              {view === 'reports' && <AdminExamReports />}
               {view === 'analytics' && <AdminAnalysis />}
               {view === 'settings' && <AdminSettings />}
               </Suspense>

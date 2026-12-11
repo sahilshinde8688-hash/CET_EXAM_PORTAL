@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { authAPI, usersAPI, session, ApiResponseError, type AdminMfaChallenge, type AuthUser } from '../lib/api'
 import '../signin.css'
 
@@ -9,6 +9,23 @@ type SubmitState = 'idle' | 'loading' | 'success' | 'error' | 'pending'
 
 const isAdminMfaChallenge = (result: AuthUser | AdminMfaChallenge): result is AdminMfaChallenge =>
   'requiresMfa' in result && result.requiresMfa === true
+
+const MFA_PENDING_SESSION_KEY = 'cetnova.pending-mfa'
+
+const hasPendingMfaMarker = () => {
+  try {
+    return window.sessionStorage.getItem(MFA_PENDING_SESSION_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const setPendingMfaMarker = (pending: boolean) => {
+  try {
+    if (pending) window.sessionStorage.setItem(MFA_PENDING_SESSION_KEY, '1')
+    else window.sessionStorage.removeItem(MFA_PENDING_SESSION_KEY)
+  } catch {}
+}
 
 interface Props {
   superAdminOnly?: boolean
@@ -45,6 +62,7 @@ export default function SignIn({
   const [mfaVerified, setMfaVerified] = useState(false)
   const [mfaCode, setMfaCode] = useState('')
   const [useRecoveryCode, setUseRecoveryCode] = useState(false)
+  const [isRestoringMfa, setIsRestoringMfa] = useState(true)
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
   const [authenticatedAdmin, setAuthenticatedAdmin] = useState<AuthUser | null>(null)
 
@@ -59,6 +77,41 @@ export default function SignIn({
   const [mustResetPassword, setMustResetPassword] = useState(false)
   const [resetPassword, setResetPassword]         = useState('')
   const [resetConfirm, setResetConfirm]           = useState('')
+
+  useEffect(() => {
+    let active = true
+    const hadPendingChallenge = hasPendingMfaMarker()
+
+    if (setupToken) {
+      setIsRestoringMfa(false)
+      return () => { active = false }
+    }
+
+    void authAPI.getPendingAdminMfa()
+      .then(challenge => {
+        if (!active) return
+        if (challenge) {
+          setMfaChallenge(challenge)
+          setMfaVerified(false)
+          setMfaCode('')
+          setPendingMfaMarker(true)
+        } else if (hadPendingChallenge) {
+          setPendingMfaMarker(false)
+          setErrorMsg('Your verification request expired. Please sign in again.')
+        }
+      })
+      .catch(error => {
+        if (!active) return
+        setErrorMsg(error instanceof Error
+          ? `Unable to restore verification: ${error.message}`
+          : 'Unable to restore verification. Please try again.')
+      })
+      .finally(() => {
+        if (active) setIsRestoringMfa(false)
+      })
+
+    return () => { active = false }
+  }, [setupToken])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -101,11 +154,13 @@ export default function SignIn({
           } finally {
             session.clear()
           }
+          setPendingMfaMarker(false)
           setMfaChallenge(null)
           setErrorMsg('Super Admin access is required.')
           setSubmitState('error')
           return
         }
+        setPendingMfaMarker(false)
         session.save(authenticatedUser)
         setPassword('')
         setMfaCode('')
@@ -169,6 +224,7 @@ export default function SignIn({
       if (activeTab === 'login') {
         const user = await authAPI.login(email.trim().toLowerCase(), password, remember, superAdminOnly ? 'super-admin' : undefined)
         if (isAdminMfaChallenge(user)) {
+          setPendingMfaMarker(true)
           setMfaChallenge(user)
           setMfaVerified(false)
           setMfaCode('')
@@ -201,7 +257,16 @@ export default function SignIn({
         setSubmitState('pending')
       }
     } catch (err: unknown) {
-      const msg = err instanceof ApiResponseError && err.code === 'ACCOUNT_LOCKED'
+      const challengeExpired = err instanceof ApiResponseError && err.code === 'MFA_CHALLENGE_EXPIRED'
+      if (challengeExpired) {
+        setPendingMfaMarker(false)
+        setMfaChallenge(null)
+        setMfaCode('')
+        setUseRecoveryCode(false)
+      }
+      const msg = challengeExpired
+        ? 'Your verification request expired. Please sign in again.'
+        : err instanceof ApiResponseError && err.code === 'ACCOUNT_LOCKED'
         ? 'Your account has been locked. Please contact the Super Admin.'
         : err instanceof Error ? err.message : 'Something went wrong'
       setErrorMsg(msg)
@@ -210,7 +275,18 @@ export default function SignIn({
     }
   }
 
-  const switchTab = (tab: Tab) => {
+  const switchTab = async (tab: Tab) => {
+    if (mfaChallenge) {
+      setSubmitState('loading')
+      try {
+        await authAPI.cancelPendingAdminMfa()
+      } catch (error) {
+        setErrorMsg(error instanceof Error ? error.message : 'Unable to cancel verification. Please try again.')
+        setSubmitState('error')
+        return
+      }
+      setPendingMfaMarker(false)
+    }
     setActiveTab(tab)
     setSubmitState('idle')
     setShowPassword(false)
@@ -507,6 +583,10 @@ export default function SignIn({
               </div>
             )}
 
+            {isRestoringMfa && (
+              <p className="signin-mfa-protection-note" role="status">Restoring your secure verification…</p>
+            )}
+
             {mfaChallenge && !mfaVerified && !setupToken && !recoveryCodes && (
               <div className="signin-form-fields">
                 {mfaChallenge.setupRequired && (
@@ -596,13 +676,7 @@ export default function SignIn({
                   <button
                     type="button"
                     className="signin-mfa-back-btn"
-                    onClick={() => {
-                      setMfaChallenge(null)
-                      setMfaVerified(false)
-                      setMfaCode('')
-                      setUseRecoveryCode(false)
-                      setSubmitState('idle')
-                    }}
+                    onClick={() => { void switchTab('login') }}
                   >
                     Back to sign in
                   </button>
@@ -629,7 +703,7 @@ export default function SignIn({
             )}
 
             {/* ── 1. SIGN IN FORM ── */}
-            {activeTab === 'login' && !mustResetPassword && !setupToken && !mfaChallenge && !recoveryCodes && (
+            {activeTab === 'login' && !isRestoringMfa && !mustResetPassword && !setupToken && !mfaChallenge && !recoveryCodes && (
               <form className="signin-form-fields" onSubmit={handleSubmit}>
                 {/* Email Field */}
                 <div className="form-field-group">

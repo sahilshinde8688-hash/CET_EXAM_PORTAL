@@ -3,7 +3,7 @@ const db = require('../services/dbService')
 const { protect, adminOnly } = require('../middleware/auth')
 const { apiLimiter } = require('../middleware/rateLimit')
 const { validateCsrfToken } = require('../middleware/csrf')
-const { evaluateAndSaveMockTestAttempt } = require('../services/mockTestEvaluation')
+const { evaluateAndSaveMockTestAttempt, evaluateMockTestAttempt } = require('../services/mockTestEvaluation')
 const { getMockTestScheduleState } = require('../utils/mockTestSchedule')
 const emailNotifications = require('../services/emailNotificationService')
 
@@ -319,6 +319,19 @@ const publicAssignmentForStudent = assignment => {
   const { studentIds, createdBy, ...publicAssignment } = assignment
   return publicAssignment
 }
+const attemptForResultVisibility = (attempt, canViewResult) => {
+  if (canViewResult) return attempt
+  const { score, resultId, ...safeAttempt } = attempt
+  return safeAttempt
+}
+const notifyVisibleResult = async (result, canViewResult) => {
+  if (!canViewResult) return
+  try {
+    await emailNotifications.sendSavedResultNotifications(result._id || result.id)
+  } catch (emailError) {
+    console.error('[email] Could not queue assigned-test result notification:', emailError.message)
+  }
+}
 
 const shuffle = values => {
   const output = [...values]
@@ -530,13 +543,25 @@ studentRouter.post('/attempts/:attemptId/submit', validateCsrfToken, apiLimiter,
     const canViewResult = assignment.resultVisibility === 'immediate'
       || assignment.resultVisibility === 'after_close' && Date.now() >= new Date(assignment.endDateTime).getTime()
     if (attempt.status !== 'in_progress') {
-      if ((attempt.status === 'expired' || attempt.status === 'submitted') && attempt.resultId) {
-        const result = await db.getTestResultById(attempt.resultId)
+      if (attempt.status === 'expired' || attempt.status === 'submitted') {
+        let completedAttempt = attempt
+        let result = attempt.resultId ? await db.getTestResultById(attempt.resultId) : null
+        if (!result) {
+          try {
+            const recovered = await evaluateAndSaveMockTestAttempt(attempt, assignment)
+            completedAttempt = recovered.attempt
+            result = recovered.result
+          } catch (error) {
+            console.error(`[mock-test] Could not recover result for attempt ${attempt._id}:`, error.message)
+            return safeError(res, 503, 'Your submission is saved; result finalization is in progress. Retry shortly.')
+          }
+        }
         if (result) {
+          await notifyVisibleResult(result, canViewResult)
           return res.json({
             success: true,
             message: 'Your assigned time is over. Your test has been submitted.',
-            attempt,
+            attempt: attemptForResultVisibility(completedAttempt, canViewResult),
             ...(canViewResult ? { result } : {}),
           })
         }
@@ -571,7 +596,7 @@ studentRouter.post('/attempts/:attemptId/submit', validateCsrfToken, apiLimiter,
         return res.json({
           success: true,
           message: 'Your assigned time is over. Your test is submitting now.',
-          attempt: completedAttempt,
+          attempt: attemptForResultVisibility(completedAttempt, canViewResult),
           ...(canViewResult ? { result } : {}),
         })
       }
@@ -579,96 +604,39 @@ studentRouter.post('/attempts/:attemptId/submit', validateCsrfToken, apiLimiter,
     }
     const timedOut = elapsedSeconds >= assignment.duration * 60
     const answers = timedOut ? attempt.answers : req.body.answers && typeof req.body.answers === 'object' ? req.body.answers : attempt.answers
-    const validQuestions = await db.getQuestions({ ids: attempt.questionIds, isActive: true }, { isAdmin: true })
-    const byId = new Map(validQuestions.map(question => [String(question._id), question]))
-    let score = 0
-    let correct = 0
-    let incorrect = 0
-    let totalMarks = 0
-    const subjectScores = new Map()
-    for (const id of attempt.questionIds) {
-      const question = byId.get(String(id))
-      if (!question) return safeError(res, 409, 'A question in this attempt is no longer available.')
-      const marks = Number(question.marks)
-      const options = attempt.optionOrders[String(id)] || question.options.map((_, index) => index)
-      totalMarks += marks
-      const subject = question.subject || 'General'
-      const summary = subjectScores.get(subject) || { score: 0, maxScore: 0 }
-      summary.maxScore += marks
-      if (answers[id] !== undefined && answers[id] !== null) {
-        const selected = Number(answers[id])
-        if (!Number.isInteger(selected) || selected < 0 || selected >= options.length) return safeError(res, 400, 'One or more submitted answers are invalid.')
-        if (Number(options[selected]) === Number(question.correctIndex)) {
-          correct += 1
-          score += marks
-          summary.score += marks
-        } else {
-          incorrect += 1
-          if (assignment.mockTestName.toLowerCase().includes('jee') || assignment.mockTestName.toLowerCase().includes('neet')) {
-            const deduction = Number(question.negativeMarks) || 0
-            score = Math.max(0, score - deduction)
-            summary.score = Math.max(0, summary.score - deduction)
-          }
-        }
-      }
-      subjectScores.set(subject, summary)
-    }
     const timeSpent = Math.min(elapsedSeconds, assignment.duration * 60)
+    let resultData
+    try {
+      resultData = await evaluateMockTestAttempt({ ...attempt, answers, timeSpent }, assignment)
+    } catch (error) {
+      if (error.status) return safeError(res, error.status, error.message)
+      throw error
+    }
     const submittedAt = new Date().toISOString()
-    const reviewAnswers = Object.fromEntries(Object.entries(answers).map(([questionId, selectedIndex]) => [
-      questionId,
-      Number(attempt.optionOrders[questionId]?.[selectedIndex] ?? selectedIndex),
-    ]))
     const claimedAttempt = await db.claimMockTestAttemptSubmission(attempt._id, studentIdFor(req), {
       answers,
       timeSpent,
       submittedAt,
-      score,
+      score: resultData.score,
     })
     if (!claimedAttempt) return safeError(res, 409, 'This attempt was already submitted.')
     let result
     try {
       result = await db.createTestResult({
+        ...resultData,
         userId: studentIdFor(req),
-        testName: assignment.mockTestName,
-        subject: 'Mock Test',
-        score,
-        totalMarks,
-        percentile: totalMarks ? (score / totalMarks) * 100 : 0,
-        duration: timeSpent,
-        correct,
-        incorrect,
-        unanswered: attempt.questionIds.length - correct - incorrect,
-        totalQuestions: attempt.questionIds.length,
-        subjectWiseScores: Array.from(subjectScores.entries()).map(([subject, values]) => ({
-          subject,
-          ...values,
-          percentage: values.maxScore ? (values.score / values.maxScore) * 100 : 0,
-        })),
-        answers: reviewAnswers,
-        questionIds: attempt.questionIds,
         mockTestAttemptId: attempt._id,
       })
     } catch (error) {
-      await db.updateMockTestAttempt(attempt._id, {
-        status: 'in_progress',
-        submittedAt: null,
-        score: null,
-        answers,
-        timeSpent,
-      })
+      console.error(`[mock-test] Result creation failed for submitted attempt ${attempt._id}; the scheduler will retry:`, error.message)
       throw error
     }
     const submittedAttempt = await db.updateMockTestAttempt(attempt._id, { resultId: result._id })
-    try {
-      await emailNotifications.sendSavedResultNotifications(result._id || result.id)
-    } catch (emailError) {
-      console.error('[email] Could not queue assigned-test result notification:', emailError.message)
-    }
+    await notifyVisibleResult(result, canViewResult)
     return res.json({
       success: true,
       message: 'Mock test submitted successfully.',
-      attempt: submittedAttempt,
+      attempt: attemptForResultVisibility(submittedAttempt, canViewResult),
       ...(canViewResult ? { result } : {}),
     })
   } catch (error) {

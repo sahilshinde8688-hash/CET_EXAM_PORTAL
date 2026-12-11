@@ -1,538 +1,448 @@
-import { useCallback, useState, useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  BookOpen,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Clock3,
+  FileDown,
+  LoaderCircle,
+  Search,
+  Target,
+  Trophy,
+} from 'lucide-react'
 import { type Page } from './Sidebar'
 import { session, testsAPI, type AuthUser, type TestResult } from '../lib/api'
-import { downloadTestHistoryCSV, downloadSingleTestReport } from '../lib/exportUtils'
+import { downloadTestHistoryCSV } from '../lib/exportUtils'
+import { filterMyResults, getMyResultsSummary, getResultType, getResultTypeLabel, type ResultTypeFilter } from '../lib/myResults'
 import TestInterface from './TestInterface'
 import UserAvatar from './UserAvatar'
 import LoadingIndicator from './LoadingIndicator'
+import '../myResults.css'
 
 interface ResultsProps {
   onNavigate?: (page: Page) => void
 }
 
-const toSafeNumber = (value: number | string | null | undefined, fallback = 0): number => {
+const HISTORY_BATCH_SIZE = 500
+const RESULTS_PER_PAGE = 10
+const number = (value: unknown) => {
   const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
+  return Number.isFinite(parsed) ? parsed : 0
 }
 
-const getPercentileColor = (percentile: number): string => {
-  if (percentile >= 99) return 'green'
-  if (percentile >= 90) return 'blue'
-  if (percentile >= 75) return 'teal'
-  return 'orange'
+const formatDate = (value: string) => {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return 'Date unavailable'
+  return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 }
+
+const FILTERS: Array<{ value: ResultTypeFilter; label: string }> = [
+  { value: 'all', label: 'All Tests' },
+  { value: 'full-mock', label: 'Full Mock Tests' },
+  { value: 'subject', label: 'Subject Tests' },
+  { value: 'chapter', label: 'Chapter Tests' },
+]
 
 export default function Results({ onNavigate }: ResultsProps) {
-  const [testHistory, setTestHistory] = useState<TestResult[]>([])
-  const [loading, setLoading] = useState(true)
-  const [reviewingTest, setReviewingTest] = useState<TestResult | null>(null)
-  const [notificationResultId] = useState(() => {
-    const key = 'cet:pending-notification-navigation'
-    const raw = sessionStorage.getItem(key)
-    if (!raw) return ''
-    try {
-      const pending = JSON.parse(raw) as { targetPage?: string; targetType?: string; targetId?: string }
-      if (pending.targetPage !== 'results') return ''
-      sessionStorage.removeItem(key)
-      return pending.targetType === 'result' ? pending.targetId || '' : ''
-    } catch {
-      sessionStorage.removeItem(key)
-      return ''
-    }
-  })
-  const [displayLimit, setDisplayLimit] = useState(10)
-  const [searchTerm, setSearchTerm] = useState('')
-  const [selectedSubjectFilter, setSelectedSubjectFilter] = useState('All')
-  const [showFilterDropdown, setShowFilterDropdown] = useState(false)
   const user = session.get<AuthUser>()
-  const branchLabel = user?.branch ? `${user.branch}${user.batch ? `, Batch ${user.batch}` : ''}` : 'CET preparation'
-
-  const loadResults = useCallback(async () => {
-    try {
-      const results = await testsAPI.getMyResults()
-      const sortedResults = results.sort((a, b) => new Date(b.attemptedAt).getTime() - new Date(a.attemptedAt).getTime())
-      setTestHistory(sortedResults)
-      setDisplayLimit(sortedResults.length)
-      if (notificationResultId) {
-        const selectedResult = sortedResults.find(result => result._id === notificationResultId)
-        if (selectedResult) setReviewingTest(selectedResult)
-      }
-    } catch (error) {
-      console.error('Failed to load test results:', error)
-    } finally {
-      setLoading(false)
-    }
-  }, [notificationResultId])
+  const [results, setResults] = useState<TestResult[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+  const [typeFilter, setTypeFilter] = useState<ResultTypeFilter>('all')
+  const [search, setSearch] = useState('')
+  const [sortNewestFirst, setSortNewestFirst] = useState(true)
+  const [page, setPage] = useState(1)
+  const [reviewingTest, setReviewingTest] = useState<TestResult | null>(null)
+  const [openingReviewId, setOpeningReviewId] = useState('')
+  const [busyAction, setBusyAction] = useState('')
+  const [actionErrors, setActionErrors] = useState<Record<string, string>>({})
+  const [actionNotice, setActionNotice] = useState('')
 
   useEffect(() => {
-    loadResults()
-
-    const refreshResults = () => {
-      if (document.visibilityState === 'visible') loadResults()
-    }
-    window.addEventListener('focus', refreshResults)
-    document.addEventListener('visibilitychange', refreshResults)
-    return () => {
-      window.removeEventListener('focus', refreshResults)
-      document.removeEventListener('visibilitychange', refreshResults)
-    }
-  }, [loadResults])
-
-  const testsCount = testHistory.length
-  const avgScore = testsCount > 0
-    ? Math.round(testHistory.reduce((acc, t) => acc + toSafeNumber(t.score), 0) / testsCount).toString()
-    : '0'
-  const highestScore = testsCount > 0
-    ? Math.round(Math.max(...testHistory.map(t => toSafeNumber(t.score)))).toString()
-    : '0'
-  const avgPercentile = testsCount > 0
-    ? (testHistory.reduce((acc, t) => acc + toSafeNumber(t.percentile), 0) / testsCount).toFixed(1)
-    : '0.0'
-
-  const getSubjectMastery = (subject: string) => {
-    let totalPercent = 0
-    let testCount = 0
-
-    testHistory.forEach(t => {
-      const safeScore = toSafeNumber(t.score)
-      const safeTotalMarks = toSafeNumber(t.totalMarks, 100)
-
-      if (t.subjectWiseScores && t.subjectWiseScores.length > 0) {
-        const subjScore = t.subjectWiseScores.find(s => (s.subject || '').toLowerCase().includes(subject.toLowerCase()))
-        if (subjScore) {
-          totalPercent += toSafeNumber(subjScore.percentage)
-          testCount++
+    const controller = new AbortController()
+    const loadHistory = async () => {
+      setLoading(true)
+      setLoadError('')
+      try {
+        const allResults: TestResult[] = []
+        let currentPage = 1
+        let hasMore = true
+        while (hasMore) {
+          const response = await testsAPI.getMyHistoryPage({
+            page: currentPage,
+            limit: HISTORY_BATCH_SIZE,
+            signal: controller.signal,
+          })
+          if (!Array.isArray(response.results) || typeof response.hasMore !== 'boolean') {
+            throw new Error('The examination history response was incomplete. Please retry.')
+          }
+          allResults.push(...response.results)
+          hasMore = response.hasMore
+          currentPage += 1
         }
-      } else if (t.subject?.toLowerCase().includes(subject.toLowerCase())) {
-        totalPercent += safeTotalMarks > 0 ? (safeScore / safeTotalMarks) * 100 : 0
-        testCount++
-      } else if (t.subject?.toLowerCase() === 'mock test' || t.testName?.toLowerCase().includes('mock')) {
-        totalPercent += safeTotalMarks > 0 ? (safeScore / safeTotalMarks) * 100 : 0
-        testCount++
+        allResults.sort((a, b) => Date.parse(b.attemptedAt) - Date.parse(a.attemptedAt))
+        if (!controller.signal.aborted) setResults(allResults)
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setLoadError(error instanceof Error ? error.message : 'Unable to load examination history.')
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false)
       }
-    })
+    }
 
-    if (testCount === 0) return 0
-    return Math.round(totalPercent / testCount)
+    void loadHistory()
+    return () => controller.abort()
+  }, [reloadKey])
+
+  const summary = useMemo(() => getMyResultsSummary(results), [results])
+  const filterCounts = useMemo(() => ({
+    all: results.length,
+    'full-mock': results.filter(result => getResultType(result) === 'full-mock').length,
+    subject: results.filter(result => getResultType(result) === 'subject').length,
+    chapter: results.filter(result => getResultType(result) === 'chapter').length,
+  }), [results])
+  const filteredResults = useMemo(() => {
+    const filtered = filterMyResults(results, typeFilter, search)
+    return filtered.sort((a, b) => {
+      const difference = Date.parse(a.attemptedAt) - Date.parse(b.attemptedAt)
+      return sortNewestFirst ? -difference : difference
+    })
+  }, [results, search, sortNewestFirst, typeFilter])
+  const pageCount = Math.max(1, Math.ceil(filteredResults.length / RESULTS_PER_PAGE))
+  const pageResults = filteredResults.slice((page - 1) * RESULTS_PER_PAGE, page * RESULTS_PER_PAGE)
+
+  useEffect(() => {
+    setPage(1)
+  }, [search, sortNewestFirst, typeFilter])
+
+  const openReview = async (result: TestResult) => {
+    setOpeningReviewId(result._id)
+    setActionNotice('')
+    setActionErrors(previous => ({ ...previous, [result._id]: '' }))
+    try {
+      const review = await testsAPI.getReview(result._id)
+      if (review.result._id !== result._id) {
+        throw new Error('The returned review does not match this examination.')
+      }
+      setReviewingTest(review.result)
+    } catch (error) {
+      setActionErrors(previous => ({
+        ...previous,
+        [result._id]: error instanceof Error ? error.message : 'Unable to open this examination review.',
+      }))
+    } finally {
+      setOpeningReviewId('')
+    }
   }
 
-  const mathPct = getSubjectMastery('math')
-  const phyPct = getSubjectMastery('physic')
-  const chemPct = getSubjectMastery('chemist')
+  const handleDownloadReport = async (result: TestResult) => {
+    const actionId = `${result._id}:report`
+    setBusyAction(actionId)
+    setActionNotice('')
+    setActionErrors(previous => ({ ...previous, [result._id]: '' }))
+    try {
+      const review = await testsAPI.getReview(result._id)
+      if (review.result._id !== result._id) {
+        throw new Error('The returned review does not match this examination.')
+      }
+      if (!review.questions.length) throw new Error('No questions are available for this examination report.')
+      const { downloadStudentAttemptReportPdf } = await import('../lib/studentAttemptReportPdf')
+      await downloadStudentAttemptReportPdf(review.result, user, review.questions)
+      setActionNotice(`Report downloaded for ${result.testName}.`)
+    } catch (error) {
+      setActionErrors(previous => ({
+        ...previous,
+        [result._id]: error instanceof Error ? error.message : 'The report could not be generated. Try again.',
+      }))
+    } finally {
+      setBusyAction('')
+    }
+  }
 
-  const trendScores = testHistory.slice(0, 10).reverse().map(t => {
-    const safeScore = toSafeNumber(t.score)
-    const safeTotalMarks = toSafeNumber(t.totalMarks, 100)
-    return safeTotalMarks > 0 ? (safeScore / safeTotalMarks) * 100 : 0
-  })
-  const trendPoints = trendScores.map((score, index) => {
-    const x = trendScores.length === 1 ? 50 : 8 + (index / (trendScores.length - 1)) * 84
-    const y = 92 - Math.min(100, Math.max(0, score)) * 0.72
-    return { x, y, score }
-  })
-  const trendPolyline = trendPoints.map(point => `${point.x},${point.y}`).join(' ')
-
-  const displayedTests = useMemo(() => {
-    return testHistory.filter(t => {
-      const q = searchTerm.trim().toLowerCase()
-      const matchesSearch = !q || 
-        (t.testName || '').toLowerCase().includes(q) || 
-        (t.subject || '').toLowerCase().includes(q)
-      const matchesSubject = selectedSubjectFilter === 'All' || 
-        (t.subject || '').toLowerCase().includes(selectedSubjectFilter.toLowerCase()) ||
-        (selectedSubjectFilter === 'Full Mock' && (t.testName || '').toLowerCase().includes('mock'))
-      return matchesSearch && matchesSubject
-    })
-  }, [testHistory, searchTerm, selectedSubjectFilter])
-
-  if (loading) {
-    return (
-      <div className="rs-root">
-        <main className="rs-main">
-          <div style={{ display: 'grid', placeItems: 'center', minHeight: '60vh' }}>
-            <LoadingIndicator message="Loading test results..." />
-          </div>
-        </main>
-      </div>
-    )
+  const handleDownloadBooklet = async (result: TestResult) => {
+    const actionId = `${result._id}:booklet`
+    setBusyAction(actionId)
+    setActionNotice('')
+    setActionErrors(previous => ({ ...previous, [result._id]: '' }))
+    try {
+      const review = await testsAPI.getReview(result._id)
+      if (review.result._id !== result._id) {
+        throw new Error('The returned review does not match this examination.')
+      }
+      const { downloadSolutionsBookletPdf } = await import('../lib/solutionsBookletPdfDocument')
+      await downloadSolutionsBookletPdf({
+        testName: review.result.testName || result.testName,
+        testId: review.result._id,
+        candidateName: user?.name || 'Student',
+        rollNumber: user?.mhcetId || '',
+        result: review.result,
+        questions: review.questions,
+      })
+      setActionNotice(`Booklet downloaded for ${result.testName}.`)
+    } catch (error) {
+      setActionErrors(previous => ({
+        ...previous,
+        [result._id]: error instanceof Error
+          ? error.message
+          : 'The booklet could not be generated. Confirm the connection and try again.',
+      }))
+    } finally {
+      setBusyAction('')
+    }
   }
 
   if (reviewingTest) {
     return (
-      <TestInterface 
-        onClose={() => setReviewingTest(null)} 
+      <TestInterface
+        onClose={() => setReviewingTest(null)}
         examName={reviewingTest.testName || 'MHT-CET Mock Test'}
         reviewResultId={reviewingTest._id}
-        reviewMode={true} 
-        pastAnswers={reviewingTest.answers || {}} 
+        reviewMode
+        pastAnswers={reviewingTest.answers || {}}
         pastResultData={{
           score: reviewingTest.score,
           maxScore: reviewingTest.totalMarks,
           duration: reviewingTest.duration || 0,
-          total: reviewingTest.totalQuestions || 100,
+          total: reviewingTest.totalQuestions || 0,
           answered: (reviewingTest.correct || 0) + (reviewingTest.incorrect || 0),
           notAnswered: reviewingTest.unanswered || 0,
           marked: 0,
           correct: reviewingTest.correct || 0,
-          incorrect: reviewingTest.incorrect || 0
+          incorrect: reviewingTest.incorrect || 0,
         }}
       />
     )
   }
 
   return (
-    <div className="rs-root">
-
-      {/* ── Main ────────────────────────────────── */}
-      <main className="rs-main">
-
-        {/* Topbar */}
-        <header className="rs-topbar">
-          <div className="rs-topbar-left">
+    <div className="mr-root">
+      <main className="mr-main">
+        <header className="mr-topbar">
+          <div className="mr-topbar-title">
             <button
               type="button"
-              className="rs-mobile-menu-btn"
+              className="mr-menu-button"
               onClick={() => window.dispatchEvent(new CustomEvent('cet:toggle-nav'))}
               aria-label="Toggle navigation menu"
             >
               <span className="material-symbols-outlined">menu</span>
             </button>
-            <h2 className="rs-topbar-title">Test Results</h2>
-            <div className="rs-search-wrap">
-              <span className="material-symbols-outlined rs-search-icon">search</span>
-              <input 
-                className="rs-search-input" 
-                placeholder="Search test name or subject..." 
-                type="text" 
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-              />
-              {searchTerm && (
-                <button 
-                  onClick={() => setSearchTerm('')} 
-                  style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--color-text-primary)', display: 'flex', alignItems: 'center', padding: '0 4px' }}
-                  title="Clear search"
-                >
-                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>close</span>
-                </button>
-              )}
+            <div>
+              <p className="mr-eyebrow">CET NOVA · STUDENT PORTAL</p>
+              <h1>My Results</h1>
             </div>
           </div>
-          <div className="rs-topbar-right">
-            <div style={{ position: 'relative' }}>
-              <button 
-                className="rs-filter-btn" 
-                onClick={() => setShowFilterDropdown(prev => !prev)}
-                style={selectedSubjectFilter !== 'All' ? { background: 'var(--color-surface)', borderColor: 'var(--color-primary)', color: 'var(--color-text-primary)', fontWeight: 600 } : {}}
-              >
-                <span className="material-symbols-outlined">filter_list</span>
-                <span>{selectedSubjectFilter === 'All' ? 'Test Type' : selectedSubjectFilter}</span>
-                <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>expand_more</span>
-              </button>
-              {showFilterDropdown && (
-                <div style={{
-                  position: 'absolute', top: '100%', right: 0, marginTop: '6px',
-                  background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: '8px',
-                  boxShadow: '0 10px 25px -5px rgba(0,0,0,0.15)', zIndex: 100, minWidth: '160px',
-                  overflow: 'hidden'
-                }}>
-                  {['All', 'Full Mock', 'Mathematics', 'Physics', 'Chemistry', 'Biology'].map(type => (
-                    <button
-                      key={type}
-                      onClick={() => { setSelectedSubjectFilter(type); setShowFilterDropdown(false) }}
-                      style={{
-                        display: 'block', width: '100%', textAlign: 'left', padding: '10px 14px',
-                        border: 'none', background: selectedSubjectFilter === type ? 'var(--color-surface)' : 'transparent',
-                        color: selectedSubjectFilter === type ? 'var(--color-primary)' : 'var(--color-text-primary)',
-                        fontWeight: selectedSubjectFilter === type ? 700 : 500,
-                        cursor: 'pointer', fontSize: '13px'
-                      }}
-                    >
-                      {type === 'All' ? 'All Subjects' : type}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <button 
-              type="button"
-              className="rs-filter-btn" 
-              title="Download Full Test History (CSV)"
-              onClick={() => downloadTestHistoryCSV(displayedTests, user?.name)}
-            >
-              <span className="material-symbols-outlined">download</span>
-              <span>Export CSV</span>
+          <div className="mr-topbar-account">
+            <button type="button" className="mr-link-button" onClick={() => onNavigate?.('analytics')}>
+              Performance analytics
             </button>
-            <button
-              type="button"
-              className="rs-filter-btn"
-              onClick={() => window.dispatchEvent(new CustomEvent('cet:open-qr'))}
-              title="Open on Phone / QR Scanner"
-            >
-              <span className="material-symbols-outlined" style={{ color: 'var(--color-primary)' }}>qr_code_2</span>
-              <span>Phone QR</span>
-            </button>
-            <div className="rs-divider" />
-            <div className="rs-user-chip">
-              <div className="rs-user-info">
-                <p className="rs-user-name">{user?.name || 'Student'}</p>
-                <p className="rs-user-roll">{branchLabel}</p>
-              </div>
-              <UserAvatar user={user} className="rs-avatar" onClick={() => onNavigate?.('settings')} />
-            </div>
+            <UserAvatar user={user} className="mr-avatar" onClick={() => onNavigate?.('settings')} />
           </div>
         </header>
 
-        <div className="rs-content">
-
-          {/* ── Summary Banner ─────────────────── */}
-          <section className="rs-summary-banner">
-            <div className="rs-banner-blob rs-banner-blob--1" />
-            <div className="rs-banner-blob rs-banner-blob--2" />
-            <div className="rs-banner-inner">
-              <div className="rs-banner-left">
-                <p className="rs-banner-eyebrow">Cumulative Overview</p>
-                <h3 className="rs-banner-heading">Performance Milestone</h3>
-                <div className="rs-banner-badges">
-                  {testsCount > 0 ? (
-                    <>
-                      <span className="rs-badge rs-badge--blue">TOP {((100 - parseFloat(avgPercentile)) || 0.1).toFixed(1)}% STATEWIDE</span>
-                      {testsCount > 5 && <span className="rs-badge rs-badge--purple">CONSISTENCY STAR</span>}
-                    </>
-                  ) : (
-                    <span className="rs-badge rs-badge--dark">TAKE A TEST TO EARN BADGES</span>
-                  )}
-                </div>
-              </div>
-              <div className="rs-banner-stats">
-                {[
-                  { label: 'Avg Score', value: avgScore, suffix: '/200', color: 'blue' },
-                  { label: 'Highest',   value: highestScore, suffix: '/200', color: 'purple' },
-                  { label: 'Tests',     value: testsCount.toString(),  suffix: '',     color: 'dark' },
-                  { label: 'Percentile',value: avgPercentile,suffix: '',     color: 'teal' },
-                ].map(s => (
-                  <div key={s.label} className="rs-stat-item">
-                    <p className="rs-stat-label">{s.label}</p>
-                    <p className={`rs-stat-value rs-stat-value--${s.color}`}>
-                      {s.value}<span className="rs-stat-suffix">{s.suffix}</span>
-                    </p>
-                  </div>
-                ))}
-              </div>
+        <div className="mr-content">
+          <section className="mr-intro">
+            <div>
+              <h2>Examination history</h2>
+              <p>Track your examination history and download your performance reports.</p>
             </div>
+            <button
+              type="button"
+              className="mr-export-button"
+              onClick={() => downloadTestHistoryCSV(filteredResults, user?.name)}
+              disabled={!filteredResults.length}
+            >
+              <FileDown size={17} aria-hidden="true" />
+              Export history
+            </button>
           </section>
 
-          {/* ── Lower Grid ─────────────────────── */}
-          <div className="rs-lower-grid">
-
-            {/* Left col */}
-            <div className="rs-left-col">
-
-              {/* Subject Mastery */}
-              <div className="rs-card">
-                <div className="rs-card-header">
-                  <h4 className="rs-card-title">Subject Mastery</h4>
-                  <span className="material-symbols-outlined rs-card-icon-accent">analytics</span>
-                </div>
-                <div className="rs-subjects">
-                  {[
-                    { label: 'Mathematics', pct: mathPct, note: testsCount > 0 ? 'Calculated from past tests' : 'Not enough data', color: 'blue' },
-                    { label: 'Physics',     pct: phyPct, note: testsCount > 0 ? 'Calculated from past tests' : 'Not enough data', color: 'purple' },
-                    { label: 'Chemistry',   pct: chemPct, note: testsCount > 0 ? 'Calculated from past tests' : 'Not enough data', color: 'teal' },
-                  ].map(s => (
-                    <div key={s.label} className="rs-subject-row">
-                      <div className="rs-subject-top">
-                        <span className="rs-subject-name">{s.label}</span>
-                        <span className={`rs-subject-pct rs-subject-pct--${s.color}`}>{s.pct}%</span>
-                      </div>
-                      <div className="rs-bar-track">
-                        <div className={`rs-bar-fill rs-bar-fill--${s.color}`} style={{ width: `${s.pct}%` }} />
-                      </div>
-                      <p className="rs-subject-note">{s.note}</p>
-                    </div>
-                  ))}
-                </div>
-                <button className="rs-deep-btn" onClick={() => onNavigate?.('analytics')}>Deep Dive Analysis</button>
-              </div>
-
-              {/* Score Trend */}
-              <div className="rs-card rs-trend-card">
-                <div className="rs-card-header">
-                  <div>
-                    <h4 className="rs-card-title">Score Trend</h4>
-                    <p className="rs-card-sub">Last 10 Attempted Tests</p>
-                  </div>
-                </div>
-                <div className="rs-trend-chart" role="img" aria-label={testsCount ? `Score trend from ${trendScores[0].toFixed(0)}% to ${trendScores[trendScores.length - 1].toFixed(0)}%` : 'No score trend data available'}>
-                  <div className="rs-trend-y-axis"><span>100%</span><span>50%</span><span>0%</span></div>
-                  <div className="rs-trend-plot">
-                    <div className="rs-trend-grid-line rs-trend-grid-line--top" />
-                    <div className="rs-trend-grid-line rs-trend-grid-line--middle" />
-                    <div className="rs-trend-grid-line rs-trend-grid-line--bottom" />
-                    {trendPoints.length > 0 ? (
-                      <svg className="rs-trend-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                        <polyline className="rs-trend-area" points={`8,92 ${trendPolyline} 92,92`} />
-                        <polyline className="rs-trend-line" points={trendPolyline} />
-                        {trendPoints.map((point, index) => (
-                          <circle key={index} className="rs-trend-point" cx={point.x} cy={point.y} r="2.2">
-                            <title>{point.score.toFixed(1)}%</title>
-                          </circle>
-                        ))}
-                      </svg>
-                    ) : (
-                      <div className="rs-trend-empty">Complete a test to see your score trend.</div>
-                    )}
-                  </div>
-                </div>
-                <div className="rs-trend-labels">
-                  <span>{testsCount > 0 ? 'Earliest' : 'N/A'}</span><span>{testsCount > 0 ? 'Latest' : 'N/A'}</span>
-                </div>
-              </div>
+          {loadError && (
+            <div className="mr-load-error" role="alert">
+              <CircleAlert size={20} aria-hidden="true" />
+              <span>{loadError}</span>
+              <button type="button" onClick={() => setReloadKey(key => key + 1)}>Retry</button>
             </div>
+          )}
 
-            {/* Right col: Table */}
-            <div className="rs-right-col">
-              <div className="rs-table-card">
-                <div className="rs-table-header">
-                  <div>
-                    <h4 className="rs-card-title">Detailed Test History</h4>
-                    <p className="rs-card-sub">Manage and review all your mock attempts</p>
-                  </div>
-                  <div className="rs-table-actions">
-                    <button 
-                      className="rs-icon-action" 
-                      title="Download Test History (CSV)"
-                      onClick={() => downloadTestHistoryCSV(displayedTests, user?.name)}
-                    >
-                      <span className="material-symbols-outlined">download</span>
-                    </button>
-                    <button 
-                      className="rs-icon-action" 
-                      title="Print Results Report"
-                      onClick={() => window.print()}
-                    >
-                      <span className="material-symbols-outlined">print</span>
-                    </button>
-                  </div>
-                </div>
+          <section className="mr-stats" aria-label="Examination overview">
+            <article className="mr-stat-card">
+              <span className="mr-stat-icon mr-stat-icon--blue"><CalendarDays size={19} aria-hidden="true" /></span>
+              <div><p>Total tests attempted</p><strong>{loading ? '—' : summary.testsAttempted}</strong><small>Completed examinations</small></div>
+            </article>
+            <article className="mr-stat-card">
+              <span className="mr-stat-icon mr-stat-icon--violet"><Trophy size={19} aria-hidden="true" /></span>
+              <div><p>Average score</p><strong>{loading ? '—' : `${summary.averageScore.toFixed(1)}%`}</strong><small>Mean score percentage per test</small></div>
+            </article>
+            <article className="mr-stat-card">
+              <span className="mr-stat-icon mr-stat-icon--green"><Target size={19} aria-hidden="true" /></span>
+              <div><p>Average accuracy</p><strong>{loading ? '—' : `${summary.averageAccuracy.toFixed(1)}%`}</strong><small>Correct answers / attempted questions</small></div>
+            </article>
+          </section>
 
-                <div className="rs-table-wrap">
-                  <table className="rs-table">
-                    <thead>
-                      <tr className="rs-thead-row">
-                        <th className="rs-th">Test Name</th>
-                        <th className="rs-th">Date &amp; Time</th>
-                        <th className="rs-th">Score</th>
-                        <th className="rs-th">Percentile</th>
-                        <th className="rs-th">Status</th>
-                        <th className="rs-th rs-th--right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {displayedTests.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} style={{ textAlign: 'center', padding: '36px 16px', color: 'var(--color-text-primary)' }}>
-                            <span className="material-symbols-outlined" style={{ fontSize: '36px', color: 'var(--color-text-primary)', display: 'block', marginBottom: '8px' }}>
-                              search_off
-                            </span>
-                            No test results match your search or filter criteria.
-                          </td>
-                        </tr>
-                      ) : (
-                        displayedTests.slice(0, displayLimit).map((row, i) => {
-                          const date = new Date(row.attemptedAt)
-                          const dateStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-                          const timeStr = date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
-                          const safeScore = toSafeNumber(row.score)
-                          const safeTotalMarks = toSafeNumber(row.totalMarks, 100)
-                          const safePercentile = toSafeNumber(row.percentile)
-                          const percentileColor = getPercentileColor(safePercentile)
-
-                          return (
-                            <tr 
-                              key={row._id || i} 
-                              className="rs-tbody-row" 
-                              style={{ cursor: 'pointer' }}
-                              onClick={() => setReviewingTest(row)}
-                            >
-                              <td className="rs-td">
-                                <p className="rs-td-name">{row.testName}</p>
-                                <p className="rs-td-sub">{row.subject}</p>
-                              </td>
-                              <td className="rs-td">
-                                <p className="rs-td-date">{dateStr}</p>
-                                <p className="rs-td-sub">{timeStr}</p>
-                              </td>
-                              <td className="rs-td">
-                                <span className="rs-score">{safeScore.toFixed(0)}</span>
-                                <span className="rs-score-total">/{safeTotalMarks.toFixed(0)}</span>
-                              </td>
-                              <td className="rs-td">
-                                <span className={`rs-percentile-badge rs-percentile-badge--${percentileColor}`}>
-                                  {safePercentile.toFixed(1)}th
-                                </span>
-                              </td>
-                              <td className="rs-td">
-                                <div className="rs-status">
-                                  <span className="rs-status-dot" />
-                                  Completed
-                                </div>
-                              </td>
-                              <td className="rs-td rs-td--right" onClick={(e) => e.stopPropagation()}>
-                                <div className="rs-row-actions">
-                                  <button className="rs-row-btn rs-row-btn--view" title="View Full Analysis" onClick={() => setReviewingTest(row)}>
-                                    <span className="material-symbols-outlined">visibility</span>
-                                  </button>
-                                  <button 
-                                    className="rs-row-btn rs-row-btn--pdf" 
-                                    title="Download Official Scorecard"
-                                    onClick={() => downloadSingleTestReport({
-                                      ...row,
-                                      candidateName: user?.name,
-                                      rollNumber: user?.mhcetId,
-                                      passMark: 50,
-                                      hasPassed: ((Number(row.score) || 0) / (Number(row.totalMarks) || 1)) * 100 >= 50,
-                                    })}
-                                  >
-                                    <span className="material-symbols-outlined">picture_as_pdf</span>
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          )
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                {displayedTests.length > displayLimit && (
-                  <div className="rs-load-more">
-                    <button className="rs-load-btn" onClick={() => setDisplayLimit(displayedTests.length)}>
-                      <span>Load All Tests ({displayedTests.length})</span>
-                      <span className="material-symbols-outlined">expand_more</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Footer */}
-          <footer className="rs-footer">
-            <div className="rs-footer-inner">
+          <section className="mr-history-panel">
+            <div className="mr-history-heading">
               <div>
-                <h5 className="rs-footer-brand">MHT-CET Elite</h5>
-                <p className="rs-footer-copy">© 2026 MHT-CET Elite Preparation Portal. All rights reserved.</p>
+                <h2>Your examinations</h2>
+                <p>Completed attempts and their downloadable documents</p>
               </div>
-              <div className="rs-footer-links">
-                {['Privacy Policy', 'Terms of Service', 'Contact Support'].map(l => (
-                  <a key={l} href="#" className="rs-footer-link" onClick={e => e.preventDefault()}>{l}</a>
+            </div>
+
+            <div className="mr-toolbar">
+              <div className="mr-filter-tabs" aria-label="Filter examinations by type">
+                {FILTERS.map(filter => (
+                  <button
+                    key={filter.value}
+                    type="button"
+                    aria-pressed={typeFilter === filter.value}
+                    className={`mr-filter-tab${typeFilter === filter.value ? ' is-active' : ''}`}
+                    onClick={() => setTypeFilter(filter.value)}
+                  >
+                    {filter.label}<span>{filterCounts[filter.value]}</span>
+                  </button>
                 ))}
               </div>
+              <div className="mr-controls">
+                <label className="mr-search">
+                  <Search size={17} aria-hidden="true" />
+                  <span className="sr-only">Search examination name</span>
+                  <input
+                    type="search"
+                    placeholder="Search examination"
+                    value={search}
+                    onChange={event => setSearch(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="mr-sort-button"
+                  onClick={() => setSortNewestFirst(value => !value)}
+                  aria-label={sortNewestFirst ? 'Sorted newest first; switch to oldest first' : 'Sorted oldest first; switch to newest first'}
+                >
+                  {sortNewestFirst ? <ArrowDownWideNarrow size={16} aria-hidden="true" /> : <ArrowUpNarrowWide size={16} aria-hidden="true" />}
+                  {sortNewestFirst ? 'Newest' : 'Oldest'}
+                </button>
+              </div>
             </div>
-          </footer>
 
+            {actionNotice && <p className="mr-action-notice" role="status">{actionNotice}</p>}
+
+            {loading ? (
+              <div className="mr-loading"><LoadingIndicator message="Loading your examination history..." /></div>
+            ) : filteredResults.length === 0 ? (
+              <div className="mr-empty">
+                <span className="mr-empty-icon"><CalendarDays size={24} aria-hidden="true" /></span>
+                <h3>{results.length ? 'No matching examinations' : 'No completed tests yet'}</h3>
+                <p>{results.length ? 'Try another test type or search term.' : 'Your completed examinations and reports will appear here.'}</p>
+                {search || typeFilter !== 'all' ? (
+                  <button type="button" className="mr-clear-filters" onClick={() => { setSearch(''); setTypeFilter('all') }}>
+                    Clear filters
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                <div className="mr-table-head" aria-hidden="true">
+                  <span>Examination</span><span>Date</span><span>Score</span><span>Percentage</span><span>Status</span><span>Downloads</span>
+                </div>
+                <div className="mr-result-list">
+                  {pageResults.map(result => {
+                    const score = number(result.score)
+                    const maxMarks = number(result.totalMarks)
+                    const percentage = maxMarks > 0 ? score / maxMarks * 100 : 0
+                    const id = result._id
+                    const reportBusy = busyAction === `${id}:report`
+                    const bookletBusy = busyAction === `${id}:booklet`
+                    const reviewBusy = openingReviewId === id
+                    const error = actionErrors[id]
+
+                    return (
+                      <article className="mr-result-row" key={id}>
+                        <div className="mr-exam-cell">
+                          <button
+                            type="button"
+                            className="mr-exam-title"
+                            disabled={Boolean(openingReviewId)}
+                            onClick={() => void openReview(result)}
+                          >
+                            {reviewBusy ? <LoaderCircle size={16} className="mr-spin" aria-hidden="true" /> : null}
+                            {result.testName || 'Examination'}
+                          </button>
+                          <span className={`mr-type-badge mr-type-badge--${getResultType(result)}`}>
+                            {getResultTypeLabel(result)}
+                          </span>
+                        </div>
+                        <div className="mr-value-cell">
+                          <span className="mr-mobile-label">Date</span>
+                          <span className="mr-date"><CalendarDays size={14} aria-hidden="true" />{formatDate(result.attemptedAt)}</span>
+                        </div>
+                        <div className="mr-value-cell">
+                          <span className="mr-mobile-label">Score</span>
+                          <strong className="mr-score">{score}<span> / {maxMarks}</span></strong>
+                        </div>
+                        <div className="mr-value-cell">
+                          <span className="mr-mobile-label">Percentage</span>
+                          <strong className="mr-percentage">{percentage.toFixed(1)}%</strong>
+                        </div>
+                        <div className="mr-value-cell">
+                          <span className="mr-mobile-label">Status</span>
+                          <span className="mr-completed"><i />Completed</span>
+                        </div>
+                        <div className="mr-download-actions">
+                          <button
+                            type="button"
+                            className="mr-download-button mr-download-button--secondary"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => void handleDownloadReport(result)}
+                          >
+                            {reportBusy ? <LoaderCircle size={16} className="mr-spin" aria-hidden="true" /> : <FileDown size={16} aria-hidden="true" />}
+                            <span>{reportBusy ? 'Preparing…' : 'Download Report'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="mr-download-button mr-download-button--primary"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => void handleDownloadBooklet(result)}
+                          >
+                            {bookletBusy ? <LoaderCircle size={16} className="mr-spin" aria-hidden="true" /> : <BookOpen size={16} aria-hidden="true" />}
+                            <span>{bookletBusy ? 'Preparing…' : 'Download Entire Booklet'}</span>
+                          </button>
+                        </div>
+                        {error && (
+                          <p className="mr-row-error" role="alert">
+                            <CircleAlert size={15} aria-hidden="true" />{error}
+                          </p>
+                        )}
+                      </article>
+                    )
+                  })}
+                </div>
+                <footer className="mr-pagination">
+                  <span>Showing {filteredResults.length ? (page - 1) * RESULTS_PER_PAGE + 1 : 0}–{Math.min(page * RESULTS_PER_PAGE, filteredResults.length)} of {filteredResults.length} examinations</span>
+                  <div>
+                    <button type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(current => Math.max(1, current - 1))}>
+                      <ChevronLeft size={17} aria-hidden="true" />
+                    </button>
+                    <span>Page {page} of {pageCount}</span>
+                    <button type="button" aria-label="Next page" disabled={page >= pageCount} onClick={() => setPage(current => Math.min(pageCount, current + 1))}>
+                      <ChevronRight size={17} aria-hidden="true" />
+                    </button>
+                  </div>
+                </footer>
+              </>
+            )}
+          </section>
+
+          <footer className="mr-footer">
+            <span>CET NOVA · Your effort, clearly measured.</span>
+            {onNavigate && <button type="button" className="mr-link-button" onClick={() => onNavigate('mocktests')}><Clock3 size={15} aria-hidden="true" />Start another test</button>}
+          </footer>
         </div>
       </main>
     </div>
