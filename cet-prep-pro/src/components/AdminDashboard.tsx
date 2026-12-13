@@ -15,7 +15,7 @@ import '../admin.css'
 import '../testInterface.css'
 import '../questionBank.css'
 
-type Page = 'signin' | 'dashboard' | 'mocktests' | 'results' | 'analytics' | 'settings' | 'admin'
+type Page = 'signin' | 'dashboard' | 'mocktests' | 'results' | 'analytics' | 'settings' | 'integrity' | 'admin'
 type AdminView = 'overview' | 'registrations' | 'students' | 'questions' | 'mocktests' | 'reports' | 'analytics' | 'settings' | 'superadmin'
 
 const adminPathToView = (pathname: string): AdminView => {
@@ -91,7 +91,7 @@ function RegisteredStudents({ onViewProfile }: { onViewProfile: (id: string) => 
     return () => window.clearTimeout(timer)
   }, [search])
 
-  const fetchStudents = useCallback(async (refresh = false, active = () => true, signal?: AbortSignal) => {
+  const fetchStudents = useCallback(async (refresh = false, active: () => boolean = () => true, signal?: AbortSignal) => {
     try {
       setLoading(true)
       const result = await usersAPI.getPage({
@@ -442,7 +442,7 @@ function RegistrationReview() {
     return () => window.clearTimeout(timer)
   }, [searchQuery])
 
-  const fetchData = useCallback(async (refresh = false, active = () => true, signal?: AbortSignal) => {
+  const fetchData = useCallback(async (refresh = false, active: () => boolean = () => true, signal?: AbortSignal) => {
     try {
       setLoading(true)
       const [users, s] = await Promise.all([
@@ -677,7 +677,7 @@ function RegistrationReview() {
                 </div>
                 <div className="rr-detail-item">
                   <label>Account setup</label>
-                  <span>{viewingStudent.status === 'approved' ? 'Secure password setup link sent on approval' : 'Available after approval'}</span>
+                  <span>{viewingStudent.status === 'approved' ? 'Temporary password is the assigned MHT-CET ID; student must change it after sign-in' : 'Available after approval'}</span>
                 </div>
               </div>
             </div>
@@ -943,7 +943,7 @@ function RegistrationReview() {
       {!loading && filtered.length > 0 && (
         <div className="rr-table-footer">
           <p className="rr-count">Showing {(page - 1) * pageSize + 1}–{(page - 1) * pageSize + filtered.length} of {total.toLocaleString()} applicants</p>
-          <div>
+          <div className="rr-pagination">
             <button type="button" className="rr-bulk-btn" disabled={page <= 1} onClick={() => setPage(current => current - 1)}>Previous</button>
             <span> Page {page} of {Math.max(1, Math.ceil(total / pageSize))} </span>
             <button type="button" className="rr-bulk-btn" disabled={page >= Math.ceil(total / pageSize)} onClick={() => setPage(current => current + 1)}>Next</button>
@@ -959,7 +959,7 @@ function RegistrationReview() {
             <span className="rr-info-title">Approval Process</span>
           </div>
           <p className="rr-info-text">
-            Click <strong>Approve</strong> or use <strong>Bulk Approve</strong> to generate unique MHT-CET IDs and passwords. Credentials are automatically dispatched to registered student emails.
+            Click <strong>Approve</strong> or use <strong>Bulk Approve</strong> to assign a unique MHT-CET ID, which is sent as the student's temporary password. Students must change it after signing in.
           </p>
         </div>
         <div className="rr-info-card rr-info-card--purple">
@@ -968,7 +968,7 @@ function RegistrationReview() {
             <span className="rr-info-title">Batch Excel Export</span>
           </div>
           <p className="rr-info-text">
-            Click <strong>Export Excel</strong> to download batch-wise spreadsheets containing student identity and enrollment details. Passwords are never included; approved students receive a secure setup email.
+            Click <strong>Export Excel</strong> to download batch-wise spreadsheets containing student identity and enrollment details. Passwords are never included; approved students receive their temporary password by email.
           </p>
         </div>
       </div>
@@ -1515,7 +1515,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
             <div className="rr-modal-body">
               <h4 style={{ margin: '0 0 8px', color: 'var(--color-primary)' }}>Student Approval & Excel Export</h4>
               <p style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--color-text-primary)', margin: '0 0 16px' }}>
-                Under <strong>Registrations</strong>, review new student sign-ups. Click <strong>Approve</strong> or <strong>Bulk Approve</strong> to assign an official MHT-CET ID and send a secure password setup link. Use <strong>Resend setup email</strong> from a student's profile when a new link is needed. Excel exports contain student identity and enrollment details only; passwords are never exported.
+                Under <strong>Registrations</strong>, review new student sign-ups. Click <strong>Approve</strong> or <strong>Bulk Approve</strong> to assign an official MHT-CET ID, which is used as the student's one-time temporary password. Students must change it after signing in. Use <strong>Resend setup email</strong> from a student's profile when a new setup link is needed. Excel exports contain student identity and enrollment details only; passwords are never exported.
               </p>
 
               <h4 style={{ margin: '0 0 8px', color: 'var(--color-primary)' }}>Mock Tests & Questions</h4>
@@ -1751,6 +1751,15 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                 <span className="adb-topbar-sub">{topbarTitle}</span>
               </div>
               <div className="adb-topbar-right" style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="adb-icon-btn"
+                  title="Academic integrity review"
+                  aria-label="Open academic integrity review"
+                  onClick={() => onNavigate?.('integrity')}
+                >
+                  <span className="material-symbols-outlined">verified_user</span>
+                </button>
                 <div className="adb-search">
                   <input
                     className="adb-search-input"

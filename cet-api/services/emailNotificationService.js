@@ -216,8 +216,10 @@ const templateFor = async notification => {
   throw new Error('Unsupported email notification type.')
 }
 
-const createInitialTemporaryPassword = () => {
-  const password = crypto.randomBytes(18).toString('base64url')
+const createInitialTemporaryPassword = (password = crypto.randomBytes(18).toString('base64url')) => {
+  if (typeof password !== 'string' || !password) {
+    throw new TypeError('An initial temporary password must be a non-empty string.')
+  }
   return { password, ciphertext: encryptSecret(password) }
 }
 

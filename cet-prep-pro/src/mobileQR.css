@@ -248,6 +248,15 @@
   width: 100%;
 }
 
+.mqr-copy-error {
+  width: 100%;
+  margin: 8px 0 0;
+  color: var(--color-error);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+}
+
 .mqr-copy-btn {
   background: var(--color-primary);
   color: var(--color-on-primary);

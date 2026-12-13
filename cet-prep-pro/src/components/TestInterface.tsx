@@ -897,7 +897,7 @@ export default function TestInterface({
       maxScore: data.maxMarks,
       percentage: data.maxMarks > 0 ? (data.marks / data.maxMarks) * 100 : 0
     })).filter(s => s.maxScore > 0) // Only show subjects with questions
-  }, [showResultPage, result, questions, answers])
+  }, [showResultPage, result, questions, answers, examName])
 
   // Conditional returns after all hooks are called
   if (error) {

@@ -4,6 +4,7 @@ import {
   ArrowUpNarrowWide,
   BookOpen,
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
@@ -14,16 +15,15 @@ import {
   Target,
   Trophy,
 } from 'lucide-react'
-import { type Page } from './Sidebar'
+import type { MobileNavigationProps, Page } from './Sidebar'
 import { session, testsAPI, type AuthUser, type TestResult } from '../lib/api'
 import { downloadTestHistoryCSV } from '../lib/exportUtils'
 import { filterMyResults, getMyResultsSummary, getResultType, getResultTypeLabel, type ResultTypeFilter } from '../lib/myResults'
 import TestInterface from './TestInterface'
-import UserAvatar from './UserAvatar'
 import LoadingIndicator from './LoadingIndicator'
 import '../myResults.css'
 
-interface ResultsProps {
+interface ResultsProps extends MobileNavigationProps {
   onNavigate?: (page: Page) => void
 }
 
@@ -47,8 +47,18 @@ const FILTERS: Array<{ value: ResultTypeFilter; label: string }> = [
   { value: 'chapter', label: 'Chapter Tests' },
 ]
 
-export default function Results({ onNavigate }: ResultsProps) {
+export default function Results({ onNavigate, mobileNavOpen, onOpenMobileNav }: ResultsProps) {
   const user = session.get<AuthUser>()
+  const profileName = user?.name?.trim() || 'Student'
+  const profileInitials = profileName
+    .split(/\s+/)
+    .map(part => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
+  const branchLabel = user?.branch
+    ? `${user.branch}${user.batch ? ` · Batch ${user.batch}` : ''}`
+    : user?.batch ? `Batch ${user.batch}` : 'MHT-CET student'
   const [results, setResults] = useState<TestResult[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -228,8 +238,10 @@ export default function Results({ onNavigate }: ResultsProps) {
             <button
               type="button"
               className="mr-menu-button"
-              onClick={() => window.dispatchEvent(new CustomEvent('cet:toggle-nav'))}
-              aria-label="Toggle navigation menu"
+              onClick={onOpenMobileNav}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+              aria-controls="student-navigation-drawer"
             >
               <span className="material-symbols-outlined">menu</span>
             </button>
@@ -242,7 +254,20 @@ export default function Results({ onNavigate }: ResultsProps) {
             <button type="button" className="mr-link-button" onClick={() => onNavigate?.('analytics')}>
               Performance analytics
             </button>
-            <UserAvatar user={user} className="mr-avatar" onClick={() => onNavigate?.('settings')} />
+            <button
+              type="button"
+              className="mr-profile-trigger"
+              onClick={() => onNavigate?.('settings')}
+              aria-label={`Open ${profileName}'s account settings`}
+              title={`${profileName} · ${branchLabel}`}
+            >
+              <span className="mr-profile-avatar" aria-hidden="true">{profileInitials}</span>
+              <span className="mr-profile-copy">
+                <strong>{profileName}</strong>
+                <small>{branchLabel}</small>
+              </span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
           </div>
         </header>
 

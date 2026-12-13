@@ -1,13 +1,15 @@
 import type { TestResult } from './api'
 
 export type ResultTypeFilter = 'all' | 'full-mock' | 'subject' | 'chapter'
+type ResultMetadata = Pick<TestResult, 'testName' | 'subject' | 'subjectWiseScores'>
+type ResultMetrics = ResultMetadata & Pick<TestResult, 'score' | 'totalMarks' | 'correct' | 'incorrect'>
 
 const toNumber = (value: unknown) => {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-export const getResultType = (result: TestResult): Exclude<ResultTypeFilter, 'all'> => {
+export const getResultType = (result: ResultMetadata): Exclude<ResultTypeFilter, 'all'> => {
   const name = result.testName || ''
   const practiceParts = name.split(/\s*·\s*/).map(part => part.trim()).filter(Boolean)
 
@@ -28,14 +30,14 @@ export const getResultType = (result: TestResult): Exclude<ResultTypeFilter, 'al
   return 'subject'
 }
 
-export const getResultTypeLabel = (result: TestResult) => {
+export const getResultTypeLabel = (result: ResultMetadata) => {
   const type = getResultType(result)
   if (type === 'full-mock') return 'Full Mock'
   if (type === 'chapter') return 'Chapter Test'
   return 'Subject Test'
 }
 
-export const getMyResultsSummary = (results: TestResult[]) => {
+export const getMyResultsSummary = <T extends ResultMetrics>(results: T[]) => {
   const validScores = results
     .map(result => {
       const max = toNumber(result.totalMarks)
@@ -55,8 +57,8 @@ export const getMyResultsSummary = (results: TestResult[]) => {
   }
 }
 
-export const filterMyResults = (
-  results: TestResult[],
+export const filterMyResults = <T extends ResultMetadata>(
+  results: T[],
   filter: ResultTypeFilter,
   searchTerm: string,
 ) => {

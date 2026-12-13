@@ -21,7 +21,7 @@ import {
   Trophy,
   X,
 } from 'lucide-react'
-import { type Page } from './Sidebar'
+import type { MobileNavigationProps, Page } from './Sidebar'
 import FormattedSolution from './FormattedSolution'
 import RichQuestionContent from './RichQuestionContent'
 import {
@@ -38,7 +38,7 @@ import {
 } from '../lib/openrouter'
 import '../analysis.css'
 
-interface AnalysisProps {
+interface AnalysisProps extends MobileNavigationProps {
   onNavigate?: (page: Page) => void
 }
 
@@ -90,7 +90,7 @@ const formatDate = (value?: string) => {
 
 const getAnswer = (answers: TestResult['answers'], question: Question): number | null => {
   const value = answers?.[question._id]
-  if (value === undefined || value === null || value === '') return null
+  if (value === undefined || value === null) return null
   const answer = Number(value)
   return Number.isInteger(answer) && answer >= 0 && answer < question.options.length ? answer : null
 }
@@ -100,7 +100,7 @@ const questionStatus = (question: Question, answer: number | null): ReviewedQues
   return answer === Number(question.correctIndex) ? 'correct' : 'incorrect'
 }
 
-export default function Analysis({ onNavigate }: AnalysisProps) {
+export default function Analysis({ onNavigate, mobileNavOpen, onOpenMobileNav }: AnalysisProps) {
   const user = session.get<AuthUser>()
   const [results, setResults] = useState<TestResult[]>([])
   const [selectedResultId, setSelectedResultId] = useState('')
@@ -540,8 +540,10 @@ export default function Analysis({ onNavigate }: AnalysisProps) {
         <button
           type="button"
           className="analysis-menu-button"
-          onClick={() => window.dispatchEvent(new CustomEvent('cet:toggle-nav'))}
-          aria-label="Toggle navigation menu"
+          onClick={onOpenMobileNav}
+          aria-label="Open navigation menu"
+          aria-expanded={mobileNavOpen}
+          aria-controls="student-navigation-drawer"
         >
           <span className="material-symbols-outlined">menu</span>
         </button>

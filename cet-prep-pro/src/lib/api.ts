@@ -147,6 +147,10 @@ const fetch: typeof globalThis.fetch = async (input, init) => {
     `${apiPath}/auth/mfa/pending`,
     `${apiPath}/auth/mfa/cancel`,
     `${apiPath}/auth/admin-mfa/verify`,
+    `${apiPath}/auth/mfa/setup`,
+    `${apiPath}/auth/mfa/setup/verify`,
+    `${apiPath}/auth/mfa/setup/cancel`,
+    `${apiPath}/auth/mfa/disable`,
     `${apiPath}/auth/register`,
     `${apiPath}/auth/csrf`,
     `${apiPath}/auth/refresh`,
@@ -304,6 +308,7 @@ export interface AuthUser {
   inactivityTimeoutSeconds?: number
   batch?: number
   photo?: string
+  totpEnabled?: boolean
 }
 
 export interface AuthenticatedSession {
@@ -325,6 +330,14 @@ export interface AdminMfaChallenge {
 export interface AdminMfaAuthResult extends AuthUser {
   backupCodes?: string[]
   usedRecoveryCode?: boolean
+}
+
+export interface AuthenticatorSetup {
+  challengeToken: string
+  expiresAt: string
+  setupRequired: true
+  qrCodeDataUrl: string
+  manualSecret: string
 }
 
 /* ── Auth ── */
@@ -468,6 +481,50 @@ export const authAPI = {
       credentials: 'include',
       headers,
       body: JSON.stringify({}),
+    })
+    await handle(res)
+  },
+  startAuthenticatorSetup: async (currentPassword: string): Promise<AuthenticatorSetup> => {
+    const csrfToken = await ensureCsrfToken()
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+    const res = await fetch(`${BASE}/auth/mfa/setup`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ currentPassword }),
+    })
+    return await handle(res).then(response => response.json()) as AuthenticatorSetup
+  },
+  verifyAuthenticatorSetup: async (challengeToken: string, code: string): Promise<{ success: boolean; backupCodes: string[] }> => {
+    const csrfToken = await ensureCsrfToken()
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+    const res = await fetch(`${BASE}/auth/mfa/setup/verify`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ challengeToken, code }),
+    })
+    return await handle(res).then(response => response.json()) as { success: boolean; backupCodes: string[] }
+  },
+  cancelAuthenticatorSetup: async (challengeToken: string): Promise<void> => {
+    const csrfToken = await ensureCsrfToken()
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+    const res = await fetch(`${BASE}/auth/mfa/setup/cancel`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ challengeToken }),
+    })
+    await handle(res)
+  },
+  disableAuthenticator: async (currentPassword: string, code: string): Promise<void> => {
+    const csrfToken = await ensureCsrfToken()
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+    const res = await fetch(`${BASE}/auth/mfa/disable`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ currentPassword, code }),
     })
     await handle(res)
   },
@@ -1311,6 +1368,208 @@ export const examReportsAPI = {
       headers: await jsonHeaders(),
     })
     return await handle(res).then(response => response.json()) as { success: boolean; report: TeacherExamReport }
+  },
+}
+
+export interface IntegrityAssignment {
+  id: string
+  title: string
+  courseLabel: string
+  instructions: string
+  branch: string
+  batch: number
+  createdAt: string
+  referenceCount: number
+}
+
+export interface IntegrityReviewerScope {
+  id: string
+  reviewerId: string
+  reviewerName: string
+  reviewerEmail: string
+  branch: string
+  batch: number
+  createdAt: string
+}
+
+export interface IntegritySubmissionSummary {
+  id: string
+  assignmentId: string
+  studentId: string
+  studentName: string
+  assignmentTitle: string
+  courseLabel: string
+  branch: string
+  batch: number
+  sourceType: 'text' | 'pdf'
+  submittedAt: string
+  expiresAt: string
+  findingCount: number
+  latestDecision: 'no_concern' | 'follow_up' | 'similarity_confirmed' | null
+  pendingReviewRequest: boolean
+}
+
+export interface IntegrityFinding {
+  id: string
+  findingType: 'similarity' | 'duplicate_answer'
+  methodVersion: string
+  sourceKind: 'submission' | 'reference'
+  sourceLabel: string
+  overlapPercent: number
+  evidence: Array<{ submissionPassage: string; sourcePassage?: string }>
+  sourceSubmissionId?: string
+}
+
+export interface IntegrityReview {
+  id: string
+  reviewerId: string | null
+  decision: 'no_concern' | 'follow_up' | 'similarity_confirmed'
+  rationale: string
+  followUpStatus: 'none' | 'student_contacted' | 'additional_context_requested' | 'resolved'
+  reviewedAt: string
+}
+
+export interface IntegrityReviewRequest {
+  id: string
+  studentId: string
+  explanation: string
+  status: 'pending' | 'responded'
+  response: string
+  respondedBy: string | null
+  createdAt: string
+  respondedAt: string | null
+}
+
+export interface IntegritySubmissionReport {
+  submission: {
+    id: string
+    assignmentId: string
+    assignmentTitle: string
+    courseLabel: string
+    branch: string
+    batch: number
+    studentId?: string
+    studentName?: string
+    sourceType: 'text' | 'pdf'
+    content: string
+    submittedAt: string
+    expiresAt: string
+  }
+  findings: IntegrityFinding[]
+  reviews: IntegrityReview[]
+  reviewRequests: IntegrityReviewRequest[]
+  limitations: string
+}
+
+const integrityData = async <T>(res: Response): Promise<T> => {
+  const body = await handle(res).then(response => response.json()) as { success: boolean; data: T }
+  return body.data
+}
+
+export const integrityAPI = {
+  async listAssignments() {
+    const res = await fetch(`${BASE}/integrity/assignments`, { credentials: 'include', cache: 'no-store' })
+    return integrityData<IntegrityAssignment[]>(res)
+  },
+  async createAssignment(input: Pick<IntegrityAssignment, 'title' | 'courseLabel' | 'instructions' | 'branch' | 'batch'>) {
+    const res = await fetch(`${BASE}/integrity/assignments`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify(input),
+    })
+    return integrityData<IntegrityAssignment>(res)
+  },
+  async addReference(assignmentId: string, input: { title: string; content: string }) {
+    const res = await fetch(`${BASE}/integrity/assignments/${encodeURIComponent(assignmentId)}/references`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify(input),
+    })
+    return integrityData<{ id: string; title: string; createdAt: string; expiresAt: string }>(res)
+  },
+  async listReviewerScopes() {
+    const res = await fetch(`${BASE}/integrity/reviewer-scopes`, { credentials: 'include', cache: 'no-store' })
+    return integrityData<IntegrityReviewerScope[]>(res)
+  },
+  async assignReviewerScope(input: { email: string; branch: string; batch: number }) {
+    const res = await fetch(`${BASE}/integrity/reviewer-scopes`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify(input),
+    })
+    return integrityData<IntegrityReviewerScope>(res)
+  },
+  async removeReviewerScope(scopeId: string) {
+    const res = await fetch(`${BASE}/integrity/reviewer-scopes/${encodeURIComponent(scopeId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+    })
+    return integrityData<{ id: string }>(res)
+  },
+  async listSubmissions() {
+    const res = await fetch(`${BASE}/integrity/submissions`, { credentials: 'include', cache: 'no-store' })
+    return integrityData<IntegritySubmissionSummary[]>(res)
+  },
+  async getSubmission(submissionId: string) {
+    const res = await fetch(`${BASE}/integrity/submissions/${encodeURIComponent(submissionId)}`, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+    return integrityData<IntegritySubmissionReport>(res)
+  },
+  async submitText(assignmentId: string, content: string) {
+    const res = await fetch(`${BASE}/integrity/assignments/${encodeURIComponent(assignmentId)}/submissions`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify({ content }),
+    })
+    return integrityData<IntegritySubmissionReport>(res)
+  },
+  async submitFile(assignmentId: string, file: File) {
+    const form = new FormData()
+    form.append('file', file)
+    const res = await fetch(`${BASE}/integrity/assignments/${encodeURIComponent(assignmentId)}/submissions`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+    })
+    return integrityData<IntegritySubmissionReport>(res)
+  },
+  async addReview(submissionId: string, input: {
+    decision: IntegrityReview['decision']
+    rationale: string
+    followUpStatus: IntegrityReview['followUpStatus']
+  }) {
+    const res = await fetch(`${BASE}/integrity/submissions/${encodeURIComponent(submissionId)}/reviews`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify(input),
+    })
+    return integrityData<IntegrityReview>(res)
+  },
+  async requestReview(submissionId: string, explanation: string) {
+    const res = await fetch(`${BASE}/integrity/submissions/${encodeURIComponent(submissionId)}/review-requests`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify({ explanation }),
+    })
+    return integrityData<IntegrityReviewRequest>(res)
+  },
+  async respondToReviewRequest(requestId: string, response: string) {
+    const res = await fetch(`${BASE}/integrity/review-requests/${encodeURIComponent(requestId)}/respond`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify({ response }),
+    })
+    return integrityData<IntegrityReviewRequest>(res)
   },
 }
 
@@ -2371,7 +2630,7 @@ export interface NotesGeneratedQuestion {
   marks: number
   negativeMarks: number
   difficulty: 'Easy' | 'Medium' | 'Hard'
-  requestedDifficulty: 'Easy' | 'Medium' | 'Hard'
+  requestedDifficulty: 'Easy' | 'Medium' | 'Hard' | 'Very Hard'
   sourceDocument: string
   sourceType: 'page' | 'slide'
   sourcePage: number

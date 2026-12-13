@@ -1,5 +1,42 @@
 # CETNova API operations
 
+## Academic-integrity similarity pilot
+
+Apply `../supabase/migrations/20261212000000_integrity_review_module.sql` to
+Supabase before deploying the matching API and frontend. It adds reviewer
+scopes, cohort assignments, approved text references, private submissions,
+passage-level findings, human reviews, student review requests, and an audit
+log. The migration permits the `teacher` account role and keeps every new
+integrity table and submission RPC unavailable to `anon` and `authenticated`;
+only the server's service-role API can access them.
+
+Administrators assign teacher access to an existing approved student account
+and a specific branch/batch from **Integrity → Teacher access**. Teachers can
+create assignments and review submissions only within their assigned
+branch/batch scopes. Administrators can review all cohorts. Students can see
+only assignments for their own branch/batch and their own submissions.
+
+The pilot accepts plain text or text-based PDF answers (maximum 5 MB and 20
+pages). PDF and text files are processed in memory; original uploads are never
+sent to public file storage. Extracted submission/reference text, findings,
+reviews, and student review requests expire after 90 days. The
+`cet-portal-scheduler` worker purges expired content daily and retries cleanup
+after transient failures. Audit events retain action/actor metadata but never
+submission text. Apply the migration and deploy the scheduler worker together
+so the retention rule is enforced.
+
+The service compares responses with other submissions for the same assignment
+and teacher-approved reference text for that assignment. It has no third-party
+AI provider and does not generate an AI-authorship score. Similarity is a
+human-review signal only; it never triggers automatic punishment. The
+`word-shingle-v1` method compares normalized four-word sequences and reports
+shared coverage against the student's answer, not a probability of misconduct.
+It checks up to the 100 most recent responses and 50 approved references per
+assignment. The authenticated API is mounted at `/api/integrity` and provides assignment,
+reference, submission/report, reviewer-scope, human-review, and student-review
+request endpoints. Server-side checks enforce ownership and reviewer scope on
+every operation.
+
 ## Public question access
 
 Apply `../supabase/migrations/20261211000000_restrict_public_question_answer_keys.sql`
@@ -236,14 +273,15 @@ create another account, or invalidate the valid token.
 
 Result emails are generated from the saved backend result and are idempotent
 per result; frontend result submissions also reuse a persisted submission key
-when retried. On approval, students receive a randomly generated temporary password by email
-and must change it after their first sign-in. The API stores only a password
-hash and an AES-GCM encrypted copy; administrators can reveal it from the
+when retried. On approval, the student's assigned MHT-CET ID is used as the
+temporary password and emailed to them; they must change it after their first
+sign-in. Admin password resets also restore the temporary password to that ID.
+The API stores only a password hash and an AES-GCM encrypted copy; administrators can reveal it from the
 student profile only until the first successful sign-in, when it is removed
 from both the user record and any queued welcome email. The admin **Resend
 setup email** action continues to send a single-use password setup link.
 The **Reset & show new temporary password** action explicitly replaces an
-approved student's current password, returns the new random temporary password
+approved student's current password with their MHT-CET ID, returns that temporary password
 to the authenticated admin with `Cache-Control: no-store`, and queues a fresh
 welcome email with a unique idempotency key. The student must change it after
 sign-in. Use this only when a reset is intended; existing permanent passwords

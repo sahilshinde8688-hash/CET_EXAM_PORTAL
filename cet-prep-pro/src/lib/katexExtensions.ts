@@ -1,12 +1,11 @@
 import katex from 'katex'
 
-const katexGlobal = globalThis as typeof globalThis & { katex?: typeof katex }
-const previousKaTeX = katexGlobal.katex
-katexGlobal.katex = katex
+const previousKaTeX = Reflect.get(globalThis, 'katex') as typeof katex | undefined
+Reflect.set(globalThis, 'katex', katex)
 await import('katex/contrib/mhchem/mhchem.js')
 
 if (previousKaTeX) {
-  katexGlobal.katex = previousKaTeX
+  Reflect.set(globalThis, 'katex', previousKaTeX)
 } else {
-  delete katexGlobal.katex
+  Reflect.deleteProperty(globalThis, 'katex')
 }

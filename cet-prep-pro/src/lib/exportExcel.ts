@@ -1,4 +1,3 @@
-import * as ExcelJS from 'exceljs'
 import type { AuthUser } from './api'
 
 export interface ExportStudentOptions {
@@ -40,6 +39,7 @@ export async function exportStudentsToExcel(
     }
   }
 
+  const ExcelJS = await import('exceljs')
   const wb = new ExcelJS.Workbook()
 
   const colWidths = [

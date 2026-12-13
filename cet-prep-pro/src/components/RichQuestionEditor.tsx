@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type MouseEvent } from 'react'
 import katex from 'katex'
 import '../lib/katexExtensions'
-import 'mathlive'
 import 'mathlive/fonts.css'
 import type { MathfieldElement } from 'mathlive'
 import { Bold, Image as ImageIcon, Italic, List, ListOrdered, Sigma, Subscript, Superscript, Underline, X } from 'lucide-react'
@@ -244,6 +243,7 @@ export default function RichQuestionEditor({
   const [equationMode, setEquationMode] = useState<'inline' | 'block'>('inline')
   const [equationInputMode, setEquationInputMode] = useState<EquationInputMode>('visual')
   const [equationError, setEquationError] = useState('')
+  const [equationLoading, setEquationLoading] = useState(false)
   const [equationCategory, setEquationCategory] = useState<EquationCategory>('Fractions')
 
   useLayoutEffect(() => {
@@ -259,23 +259,41 @@ export default function RichQuestionEditor({
 
   useEffect(() => {
     if (!showEquationEditor || !equationPanelRef.current) return
-    const mathField = document.createElement('math-field') as MathfieldElement
-    mathFieldRef.current = mathField
-    mathField.value = equationInitialValueRef.current
-    mathField.smartMode = true
-    mathField.smartFence = true
-    mathField.mathVirtualKeyboardPolicy = 'auto'
-    mathField.setAttribute('virtual-keyboard-mode', 'onfocus')
-    mathField.setAttribute('aria-label', 'Equation builder')
-    mathField.className = 'rich-question-mathfield'
-    const handleInput = () => setEquationDraft(mathField.value)
-    mathField.addEventListener('input', handleInput)
-    equationPanelRef.current.replaceChildren(mathField)
-    mathField.focus()
+    let active = true
+    let mathField: MathfieldElement | null = null
+    const handleInput = () => {
+      if (mathField) setEquationDraft(mathField.value)
+    }
+
+    setEquationLoading(true)
+    void import('mathlive')
+      .then(() => {
+        if (!active || !equationPanelRef.current) return
+        mathField = document.createElement('math-field') as MathfieldElement
+        mathFieldRef.current = mathField
+        mathField.value = equationInitialValueRef.current
+        mathField.smartMode = true
+        mathField.smartFence = true
+        mathField.mathVirtualKeyboardPolicy = 'auto'
+        mathField.setAttribute('virtual-keyboard-mode', 'onfocus')
+        mathField.setAttribute('aria-label', 'Equation builder')
+        mathField.className = 'rich-question-mathfield'
+        mathField.addEventListener('input', handleInput)
+        equationPanelRef.current.replaceChildren(mathField)
+        mathField.focus()
+      })
+      .catch(error => {
+        console.error('Failed to load the visual equation editor:', error)
+        if (active) setEquationError('The visual equation editor could not be loaded. Use LaTeX mode instead.')
+      })
+      .finally(() => {
+        if (active) setEquationLoading(false)
+      })
 
     return () => {
-      mathField.removeEventListener('input', handleInput)
-      mathField.remove()
+      active = false
+      mathField?.removeEventListener('input', handleInput)
+      mathField?.remove()
       mathFieldRef.current = null
     }
   }, [showEquationEditor])
@@ -594,6 +612,7 @@ export default function RichQuestionEditor({
             className="rich-question-mathfield-container"
             hidden={equationInputMode !== 'visual'}
           />
+          {equationLoading && equationInputMode === 'visual' && <p role="status">Loading visual equation editor…</p>}
           {equationInputMode !== 'visual' && (
             <div className="rich-question-latex-editor">
               {equationInputMode === 'latex' && (

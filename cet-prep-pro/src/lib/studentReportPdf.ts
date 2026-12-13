@@ -279,7 +279,11 @@ export async function downloadStudentReportPdf(report: StudentReportData) {
   y += Math.max(7, improvementLines.length * 4 + 3)
 
   const assignedAttemptById = new Map(report.attempts.map(attempt => [attempt.id, attempt]))
-  const history = results.map(result => ({
+  const history: Array<{
+    date: string
+    result: StudentReportData['results'][number] | null
+    attempt: StudentReportData['attempts'][number] | undefined
+  }> = results.map(result => ({
     date: result.attemptedAt,
     result,
     attempt: result.mockTestAttemptId ? assignedAttemptById.get(result.mockTestAttemptId) : undefined,

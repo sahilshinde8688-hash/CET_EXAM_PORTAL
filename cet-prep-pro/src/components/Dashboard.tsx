@@ -1,15 +1,15 @@
 import { useState, useEffect, useRef } from 'react'
-import type { Page } from './Sidebar'
+import type { MobileNavigationProps, Page } from './Sidebar'
 import TestInterface from './TestInterface'
 import AssignedMockTests from './AssignedMockTests'
 import StudentDashboardView from './StudentDashboardView'
 import { session, testsAPI, mockTestsAPI, mockTestAssignmentsAPI, type AuthUser, type MockTestAssignment, type TestResult } from '../lib/api'
 
-interface DashboardProps {
+interface DashboardProps extends MobileNavigationProps {
   onNavigate?: (page: Page) => void
 }
 
-export default function Dashboard({ onNavigate }: DashboardProps) {
+export default function Dashboard({ onNavigate, mobileNavOpen, onOpenMobileNav }: DashboardProps) {
   const [showTest, setShowTest] = useState(false)
   const [showAssignedMockTests, setShowAssignedMockTests] = useState(false)
   const [assignedTests, setAssignedTests] = useState<MockTestAssignment[]>([])
@@ -204,6 +204,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       assignedTestsError={assignedTestsError}
       inProgressTest={inProgressTest}
       onNavigate={onNavigate}
+      mobileNavOpen={mobileNavOpen}
+      onOpenMobileNav={onOpenMobileNav}
       onStartTest={() => setShowTest(true)}
       onResumeTest={() => setShowTest(true)}
       onOpenAssignedTests={() => setShowAssignedMockTests(true)}

@@ -3,14 +3,36 @@ const { evaluateAndSaveMockTestAttempt } = require('./mockTestEvaluation')
 const { getMockTestScheduleState } = require('../utils/mockTestSchedule')
 const { runDueEmailNotifications } = require('./emailNotificationService')
 const { processNextGenerationJob } = require('./notesGenerationJobService')
+const integrityService = require('./integrityService')
 const notifications = require('./notificationService')
 
 const SCHEDULE_SCAN_INTERVAL_MS = 15_000
 const MCQ_SCAN_INTERVAL_MS = 5_000
+const INTEGRITY_RETENTION_SCAN_INTERVAL_MS = 24 * 60 * 60 * 1000
+const INTEGRITY_RETENTION_RETRY_INTERVAL_MS = 5 * 60 * 1000
 let scanTimer = null
 let scanInProgress = false
 let mcqTimer = null
 let mcqScanInProgress = false
+let nextIntegrityRetentionScanAt = 0
+let integrityRetentionScanInProgress = false
+
+const runIntegrityRetentionScan = async now => {
+  if (integrityRetentionScanInProgress || now < nextIntegrityRetentionScanAt) return
+  integrityRetentionScanInProgress = true
+  nextIntegrityRetentionScanAt = now + INTEGRITY_RETENTION_RETRY_INTERVAL_MS
+  try {
+    const deleted = await integrityService.cleanupExpired()
+    nextIntegrityRetentionScanAt = Date.now() + INTEGRITY_RETENTION_SCAN_INTERVAL_MS
+    if (deleted.findings || deleted.references || deleted.submissions) {
+      console.info('[integrity-retention] Deleted expired content:', deleted)
+    }
+  } catch (error) {
+    console.error('[integrity-retention] Cleanup failed; it will retry:', error.message)
+  } finally {
+    integrityRetentionScanInProgress = false
+  }
+}
 
 const attemptDeadline = (attempt, assignment) => Math.min(
   new Date(assignment.endDateTime).getTime(),
@@ -122,6 +144,7 @@ const runMockTestScheduleScan = async () => {
     }
     await evaluateExpiredAttempts()
     await evaluateSubmittedAttemptsNeedingResult()
+    await runIntegrityRetentionScan(now)
     try {
       await runDueEmailNotifications()
     } catch (error) {

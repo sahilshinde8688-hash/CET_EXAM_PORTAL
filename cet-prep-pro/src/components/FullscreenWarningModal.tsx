@@ -226,6 +226,7 @@ export default function FullscreenWarningModal({
             )
           ) : (
             <button
+              type="button"
               ref={btnRef}
               className="fsw-primary-btn"
               style={primaryBtnStyle}
@@ -237,6 +238,15 @@ export default function FullscreenWarningModal({
               I'm Back — Resume Exam
             </button>
           )}
+
+          <button
+            type="button"
+            className="fsw-secondary-btn"
+            style={secondaryBtnStyle}
+            onClick={onExitExam}
+          >
+            Exit Exam
+          </button>
 
           {/* Timer status */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '20px' }}>

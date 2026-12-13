@@ -66,7 +66,7 @@ const getAdminMfaChallenge = async (token) => {
   if (!challenge || challenge.used_at || Date.parse(challenge.expires_at) <= Date.now()) return null
 
   const user = await db.findMfaUserById(challenge.user_id)
-  if (!user || !['admin', 'student'].includes(user.role) || user.status === 'pending' || user.status === 'rejected') return null
+  if (!user || !['admin', 'student', 'teacher'].includes(user.role) || user.status === 'pending' || user.status === 'rejected') return null
 
   if (challenge.purpose !== 'setup') {
     if (challenge.purpose !== 'login') return null
@@ -97,7 +97,7 @@ const verifyAdminMfaChallenge = async (token, suppliedCode) => {
   if (!challenge || challenge.used_at || Date.parse(challenge.expires_at) <= Date.now()) return null
 
   const user = await db.findMfaUserById(challenge.user_id)
-  if (!user || !['admin', 'student'].includes(user.role) || user.status === 'pending' || user.status === 'rejected') return null
+  if (!user || !['admin', 'student', 'teacher'].includes(user.role) || user.status === 'pending' || user.status === 'rejected') return null
   if (user.isLocked) return { valid: false, locked: true, user }
   const identifierHash = hashAdminIdentifier(user.email)
   const lock = await db.getAdminAuthLock(identifierHash)
@@ -145,6 +145,16 @@ const verifyAdminSecondFactor = async (user, suppliedCode) => {
   const secret = decryptTotpSecret(user.totpSecretEncrypted)
   const counter = matchTotpCounter(secret, suppliedCode, Date.now(), user.totpLastCounter)
   if (counter !== null && await db.consumeAdminTotpCounter(user.id, counter)) return true
+
+  const alreadyUsedCounter = matchTotpCounter(secret, suppliedCode)
+  if (alreadyUsedCounter !== null
+    && user.totpLastCounter !== null
+    && user.totpLastCounter !== undefined
+    && alreadyUsedCounter === Number(user.totpLastCounter)) {
+    // Login may have consumed this still-current code moments before the password-protected disable request.
+    return true
+  }
+
   if (typeof suppliedCode !== 'string' || suppliedCode.length > 64) return false
   return db.consumeAdminBackupCode(user.id, hashRecoveryCode(suppliedCode))
 }

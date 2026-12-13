@@ -1,5 +1,6 @@
 require('dotenv').config({ path: require('path').join(__dirname, '.env') })
 const express = require('express')
+const compression = require('compression')
 const cors = require('cors')
 const cookieParser = require('cookie-parser')
 const { applySecurityHeaders, configureCors } = require('./middleware/securityHeaders')
@@ -28,6 +29,7 @@ if (missingEnv.length > 0) {
 
 
 const app = express()
+app.use(compression({ threshold: 1024 }))
 
 // Trust reverse proxy (Railway, Cloudflare, AWS ALB)
 // Uses 1 hop by default for standard cloud deployment
@@ -43,12 +45,16 @@ app.use(cors(corsOptions))
 // Body parsing with safe size limits to prevent DoS
 app.use(express.json({
   limit: '50kb',
-  type: (req) => !req.path.startsWith('/api/questions') && !req.path.startsWith('/api/upload'),
+  type: (req) => !req.path.startsWith('/api/questions')
+    && !req.path.startsWith('/api/upload')
+    && !req.path.startsWith('/api/integrity'),
 }))
 app.use(express.urlencoded({
   extended: true,
   limit: '50kb',
-  type: (req) => !req.path.startsWith('/api/questions') && !req.path.startsWith('/api/upload'),
+  type: (req) => !req.path.startsWith('/api/questions')
+    && !req.path.startsWith('/api/upload')
+    && !req.path.startsWith('/api/integrity'),
 }))
 
 // Cookie parser
@@ -73,6 +79,7 @@ app.use('/api/users', require('./routes/userRoutes'))
 app.use('/api/tests', require('./routes/testRoutes'))
 app.use('/api/notifications', require('./routes/notificationRoutes'))
 app.use('/api/upload', require('./routes/uploadRoutes'))
+app.use('/api/integrity', express.json({ limit: '400kb' }), require('./routes/integrityRoutes'))
 app.use(
   '/api/questions',
   express.json({ limit: '2mb' }),
@@ -130,10 +137,9 @@ app.get('/api/system/network-info', (req, res) => {
       success: true,
       addresses,
       preferred,
-      port: 5173,
     })
   } catch (err) {
-    res.json({ success: false, preferred: '127.0.0.1', port: 5173 })
+    res.json({ success: false, preferred: '127.0.0.1' })
   }
 })
 

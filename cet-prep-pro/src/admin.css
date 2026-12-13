@@ -1648,6 +1648,8 @@
   .rr-divider    { width: 100%; height: 1px; }
   .rr-info-grid  { grid-template-columns: 1fr; }
   .rr-table-wrap { overflow-x: auto; }
+  .rr-table-footer { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .rr-pagination { justify-content: flex-start; flex-wrap: wrap; }
 }
 
 /* ═══════════════════════════════════════════

@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ApiResponseError, usersAPI, type AuthUser, type TestResult } from '../lib/api'
+import { ApiResponseError, usersAPI, type AuthUser } from '../lib/api'
 import { downloadTestHistoryCSV } from '../lib/exportUtils'
 import GlobalLoader from './GlobalLoader'
 import '../studentProfile.css'
 import '../global-loader.css'
 
 interface Props { studentId: string; onBack: () => void }
+type StudentReportResult = Awaited<ReturnType<typeof usersAPI.getStudentReport>>['results'][number]
 
 export default function StudentProfile({ studentId, onBack }: Props) {
   const [student, setStudent] = useState<AuthUser | null>(null)
-  const [results, setResults] = useState<TestResult[]>([])
+  const [results, setResults] = useState<StudentReportResult[]>([])
   const [loading, setLoading] = useState(true)
   const [profileError, setProfileError] = useState('')
   const [reportLoading, setReportLoading] = useState(false)
@@ -219,7 +220,7 @@ export default function StudentProfile({ studentId, onBack }: Props) {
       email: student.email || '',
       phone: student.phone || '',
       branch: student.branch || '',
-      batch: student.batch || '',
+      batch: student.batch?.toString() || '',
     })
     setEditMsg('')
     setShowEditModal(true)
@@ -230,19 +231,24 @@ export default function StudentProfile({ studentId, onBack }: Props) {
     setEditSaving(true)
     setEditMsg('')
     try {
+      const batch = editForm.batch.trim() ? Number(editForm.batch) : undefined
+      if (batch !== undefined && !Number.isSafeInteger(batch)) {
+        setEditMsg('Batch must be a whole number, such as 2026.')
+        return
+      }
       const id = student._id || student.id || studentId
       await usersAPI.updateStudent(id, {
         name: editForm.name,
         email: editForm.email,
         phone: editForm.phone,
         branch: editForm.branch,
-        batch: editForm.batch,
+        batch,
       })
-      setStudent(current => current ? { ...current, ...editForm } : current)
+      setStudent(current => current ? { ...current, ...editForm, batch } : current)
       setEditMsg('Profile updated successfully!')
       setTimeout(() => setShowEditModal(false), 1200)
-    } catch (err: any) {
-      setEditMsg(err.message || 'Failed to update profile. Please try again.')
+    } catch (error) {
+      setEditMsg(error instanceof Error ? error.message : 'Failed to update profile. Please try again.')
     } finally {
       setEditSaving(false)
     }
@@ -354,11 +360,11 @@ export default function StudentProfile({ studentId, onBack }: Props) {
         </div>
         <div className="sp-grid sp-grid--overview"><div className="sp-card sp-card--bio"><h3 className="sp-card-title"><span className="material-symbols-outlined sp-title-icon">person</span> Detailed Bio</h3><div className="sp-bio-grid"><div className="sp-bio-col"><div className="sp-bio-item"><p className="sp-bio-label">Registration Date</p><p className="sp-bio-value">{formatDate(student.createdAt)}</p></div><div className="sp-bio-item"><p className="sp-bio-label">Email Address</p><p className="sp-bio-value sp-link">{student.email}</p></div><div className="sp-bio-item"><p className="sp-bio-label">Contact Number</p><p className="sp-bio-value">{student.phone || '—'}</p></div></div><div className="sp-bio-col"><div className="sp-bio-item"><p className="sp-bio-label">MHT-CET ID</p><p className="sp-bio-value">{student.mhcetId || '—'}</p></div><div className="sp-bio-item"><p className="sp-bio-label">Branch</p><p className="sp-bio-value">{student.branch || '—'}</p></div><div className="sp-bio-item"><p className="sp-bio-label">Status</p><p className="sp-bio-value">{student.status?.toUpperCase() || '—'}</p></div></div></div></div><div className="sp-kpi-col"><div className="sp-kpi-card sp-kpi--primary"><span className="sp-kpi-label">Average Percentile</span><h4 className="sp-kpi-value">{averagePercentile.toFixed(1)}%</h4><div className="sp-kpi-badge">{results.length} completed test{results.length === 1 ? '' : 's'}</div></div><div className="sp-grid-2"><div className="sp-card sp-card--stat"><p className="sp-stat-label">Tests Done</p><p className="sp-stat-value">{results.length}</p></div><div className="sp-card sp-card--stat"><p className="sp-stat-label">Average Score</p><p className="sp-stat-value">{averageScore.toFixed(0)}<span className="sp-stat-sub">/{results[0]?.totalMarks || 0}</span></p></div></div></div></div>
 
-        <div className="sp-grid sp-grid--analytics"><div className="sp-card"><div className="sp-card-header"><div><h3 className="sp-card-title">Score Trends</h3><p className="sp-card-sub">Based on completed tests</p></div></div>{results.length ? <div className="sp-bars">{results.slice(0, 7).reverse().map(result => <div className="sp-bar sp-bar--primary" key={result._id} style={{ height: `${Math.max(8, result.score / Math.max(1, result.totalMarks) * 100)}%` }} title={`${result.testName}: ${result.score}/${result.totalMarks}`} />)}</div> : <div className="sp-profile-empty">No test scores recorded yet.</div>}</div><div className="sp-card"><h3 className="sp-card-title">Subject-wise Proficiency</h3>{subjectScores.length ? <div className="sp-progress-list">{subjectScores.map(item => <div className="sp-progress-item" key={item.subject}><div className="sp-progress-header"><span>{item.subject}</span><span className="sp-progress-pct sp-progress-pct--primary">{item.percentage}%</span></div><div className="sp-progress-track"><div className="sp-progress-fill sp-progress-fill--primary" style={{ width: `${item.percentage}%` }} /></div></div>)}<div className="sp-stats-2"><div className="sp-stat-box"><p className="sp-stat-box-label">Accuracy</p><p className="sp-stat-box-value">{accuracy}%</p></div><div className="sp-stat-box"><p className="sp-stat-box-label">Time/Ques</p><p className="sp-stat-box-value">{averageTime}s</p></div></div></div> : <div className="sp-profile-empty">No subject scores recorded yet.</div>}</div></div>
+        <div className="sp-grid sp-grid--analytics"><div className="sp-card"><div className="sp-card-header"><div><h3 className="sp-card-title">Score Trends</h3><p className="sp-card-sub">Based on completed tests</p></div></div>{results.length ? <div className="sp-bars">{results.slice(0, 7).reverse().map(result => <div className="sp-bar sp-bar--primary" key={result.id} style={{ height: `${Math.max(8, result.score / Math.max(1, result.totalMarks) * 100)}%` }} title={`${result.testName}: ${result.score}/${result.totalMarks}`} />)}</div> : <div className="sp-profile-empty">No test scores recorded yet.</div>}</div><div className="sp-card"><h3 className="sp-card-title">Subject-wise Proficiency</h3>{subjectScores.length ? <div className="sp-progress-list">{subjectScores.map(item => <div className="sp-progress-item" key={item.subject}><div className="sp-progress-header"><span>{item.subject}</span><span className="sp-progress-pct sp-progress-pct--primary">{item.percentage}%</span></div><div className="sp-progress-track"><div className="sp-progress-fill sp-progress-fill--primary" style={{ width: `${item.percentage}%` }} /></div></div>)}<div className="sp-stats-2"><div className="sp-stat-box"><p className="sp-stat-box-label">Accuracy</p><p className="sp-stat-box-value">{accuracy}%</p></div><div className="sp-stat-box"><p className="sp-stat-box-label">Time/Ques</p><p className="sp-stat-box-value">{averageTime}s</p></div></div></div> : <div className="sp-profile-empty">No subject scores recorded yet.</div>}</div></div>
 
-        <section className="sp-card sp-card--table"><div className="sp-card-header"><div><h3 className="sp-card-title">Test History</h3><p className="sp-card-sub">Real attempts submitted by {student.name}{searchQuery ? ` (filtered: "${searchQuery}")` : ''}{timeFilter !== 'all' ? ` · ${timeFilterLabel}` : ''}</p></div></div>{filteredResults.length ? <div className="sp-history-list">{filteredResults.map(result => <div className="sp-history-row" key={result._id}><div><strong>{result.testName || 'Mock Test'}</strong><small>{result.subject || 'All subjects'} · {formatDate(result.attemptedAt)}</small></div><strong>{(Number(result.score) || 0).toFixed(0)}/{(Number(result.totalMarks) || 200).toFixed(0)}</strong><span>{(Number(result.percentile) || 0).toFixed(1)} percentile</span><small>{formatDuration(result.duration)}</small></div>)}</div> : <div className="sp-profile-empty">{searchQuery || timeFilter !== 'all' ? 'No tests match your filters.' : 'This student has not submitted any tests yet.'}</div>}</section>
+        <section className="sp-card sp-card--table"><div className="sp-card-header"><div><h3 className="sp-card-title">Test History</h3><p className="sp-card-sub">Real attempts submitted by {student.name}{searchQuery ? ` (filtered: "${searchQuery}")` : ''}{timeFilter !== 'all' ? ` · ${timeFilterLabel}` : ''}</p></div></div>{filteredResults.length ? <div className="sp-history-list">{filteredResults.map(result => <div className="sp-history-row" key={result.id}><div><strong>{result.testName || 'Mock Test'}</strong><small>{result.subject || 'All subjects'} · {formatDate(result.attemptedAt)}</small></div><strong>{(Number(result.score) || 0).toFixed(0)}/{(Number(result.totalMarks) || 200).toFixed(0)}</strong><span>{(Number(result.percentile) || 0).toFixed(1)} percentile</span><small>{formatDuration(result.duration)}</small></div>)}</div> : <div className="sp-profile-empty">{searchQuery || timeFilter !== 'all' ? 'No tests match your filters.' : 'This student has not submitted any tests yet.'}</div>}</section>
 
-        <div className="sp-grid sp-grid--2"><section className="sp-card"><h3 className="sp-card-title">Recent Activity</h3>{results.length ? <div className="sp-timeline">{results.slice(0, 5).map(result => <div className="sp-timeline-item" key={result._id}><div className="sp-timeline-dot sp-timeline-dot--primary" /><div><p className="sp-timeline-title">{result.testName || 'Mock Test'} completed</p><p className="sp-timeline-sub">{formatDate(result.attemptedAt)} · Score {(Number(result.score) || 0).toFixed(0)}/{(Number(result.totalMarks) || 200).toFixed(0)}</p></div></div>)}</div> : <div className="sp-profile-empty">No recent activity.</div>}</section><section className="sp-card"><h3 className="sp-card-title">Student Notes</h3><div className="sp-profile-empty">No admin notes have been added.</div></section></div>
+        <div className="sp-grid sp-grid--2"><section className="sp-card"><h3 className="sp-card-title">Recent Activity</h3>{results.length ? <div className="sp-timeline">{results.slice(0, 5).map(result => <div className="sp-timeline-item" key={result.id}><div className="sp-timeline-dot sp-timeline-dot--primary" /><div><p className="sp-timeline-title">{result.testName || 'Mock Test'} completed</p><p className="sp-timeline-sub">{formatDate(result.attemptedAt)} · Score {(Number(result.score) || 0).toFixed(0)}/{(Number(result.totalMarks) || 200).toFixed(0)}</p></div></div>)}</div> : <div className="sp-profile-empty">No recent activity.</div>}</section><section className="sp-card"><h3 className="sp-card-title">Student Notes</h3><div className="sp-profile-empty">No admin notes have been added.</div></section></div>
       </div>
       <footer className="sp-footer"><div className="sp-footer-left"><div className="sp-status-badge"><span className="sp-status-dot" /> <span>{student.status || 'Active'} Status</span></div><div className="sp-sep" /><span className="sp-footer-text">Last updated: <strong>{formatDate(lastUpdated)}</strong></span></div></footer>
     </main>

@@ -38,8 +38,9 @@ import {
   type ChartOptions,
 } from 'chart.js'
 import { Line } from 'react-chartjs-2'
-import { type Page } from './Sidebar'
+import type { MobileNavigationProps, Page } from './Sidebar'
 import NotificationCenter from './NotificationCenter'
+import ThemeToggle from './ThemeToggle'
 import { BRAND_COLORS, THEME_CHANGE_EVENT } from '../theme'
 import {
   authAPI,
@@ -59,7 +60,7 @@ interface InProgressTest {
   message?: string
 }
 
-interface StudentDashboardViewProps {
+interface StudentDashboardViewProps extends MobileNavigationProps {
   user: AuthUser | null
   testHistory: TestResult[]
   dashboardLoading: boolean
@@ -119,6 +120,8 @@ export default function StudentDashboardView({
   assignedTestsError,
   inProgressTest,
   onNavigate,
+  mobileNavOpen,
+  onOpenMobileNav,
   onStartTest,
   onResumeTest,
   onOpenAssignedTests,
@@ -470,7 +473,14 @@ export default function StudentDashboardView({
       <main className="db-main">
         <header className="db-topbar">
           <div className="db-topbar-left">
-            <button type="button" className="db-mobile-menu-btn" onClick={() => window.dispatchEvent(new CustomEvent('cet:toggle-nav'))} aria-label="Open navigation">
+            <button
+              type="button"
+              className="db-mobile-menu-btn"
+              onClick={onOpenMobileNav}
+              aria-label="Open navigation"
+              aria-expanded={mobileNavOpen}
+              aria-controls="student-navigation-drawer"
+            >
               <Menu size={20} />
             </button>
             <div className="db-search-wrap">
@@ -487,6 +497,7 @@ export default function StudentDashboardView({
           </div>
 
           <div className="db-topbar-right">
+            <ThemeToggle className="db-theme-toggle" />
             <button type="button" className="db-icon-btn" onClick={openQr} title="Open phone QR" aria-label="Open phone QR scanner">
               <QrCode size={18} />
             </button>
@@ -530,10 +541,17 @@ export default function StudentDashboardView({
               )}
             </div>
           </div>
+          <div className="db-mobile-page-heading">
+            <div>
+              <p className="db-eyebrow">YOUR PREPARATION</p>
+              <h1>Dashboard</h1>
+            </div>
+            <span className="db-batch-chip">{branchLabel}</span>
+          </div>
         </header>
 
         <div className="db-content">
-          <div className="db-page-heading">
+          <div className="db-page-heading db-page-heading--desktop">
             <div>
               <p className="db-eyebrow">YOUR PREPARATION</p>
               <h1>Dashboard</h1>

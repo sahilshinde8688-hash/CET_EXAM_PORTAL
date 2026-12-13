@@ -6,7 +6,19 @@ import '../adminSettingsLayout.css'
 
 type SectionKey = 'general' | 'roles' | 'security' | 'ai' | 'notifications' | 'integrations' | 'branding' | 'features' | 'backup' | 'audit' | 'health'
 type SettingsData = Record<string, string | boolean | number>
-type AdminRecord = { id: string; name: string; email: string; role: string; admin_role?: string; status: string; created_at: string }
+type AdminRecord = {
+  id: string
+  name: string
+  email: string
+  phone?: string | null
+  role: string
+  admin_role?: string | null
+  status: string | null
+  is_locked?: boolean | null
+  locked_reason?: string | null
+  cluster_id?: string | null
+  created_at: string | null
+}
 type AuditRecord = { id: string; admin_name: string; action: string; module: string; created_at: string; ip_address: string; status: string }
 type HealthState = {
   api: { status: string; value: string }
@@ -483,7 +495,7 @@ export default function AdminSettings() {
                   <td><strong>{admin.name}</strong><small>{admin.email}</small></td>
                   <td><span className="as-chip">{admin.admin_role === 'Super Admin' ? 'Super Admin' : 'Basic Admin'}</span></td>
                   <td><span className="as-status as-status--green">{admin.status}</span></td>
-                  <td>{new Date(admin.created_at).toLocaleDateString()}</td>
+                  <td>{admin.created_at ? new Date(admin.created_at).toLocaleDateString() : '—'}</td>
                   <td><button className="as-icon-btn" title="Remove admin" onClick={() => {
                     setAdminToRemove(admin.id)
                     setConfirmAction(`Remove ${admin.name}?`)

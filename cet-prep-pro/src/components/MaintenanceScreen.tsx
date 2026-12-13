@@ -1,11 +1,14 @@
+import { useEffect, useState } from 'react'
 import { Lottie } from 'lottie-react'
-import maintenanceAnimation from '../assets/maintenance-animation.json'
-import maintenanceBackground from '../assets/maintenance-background.json'
 import '../maintenanceScreen.css'
 
-const maintenanceScene = {
-  ...maintenanceBackground,
-  op: Math.max(...maintenanceBackground.layers.map(layer => layer.op)),
+const maintenanceAnimationUrl = new URL('../assets/maintenance-animation.json', import.meta.url).href
+const maintenanceBackgroundUrl = new URL('../assets/maintenance-background.json', import.meta.url).href
+
+interface MaintenanceAnimationData {
+  op: number
+  layers: Array<{ op: number }>
+  [key: string]: unknown
 }
 
 interface MaintenanceScreenProps {
@@ -13,6 +16,36 @@ interface MaintenanceScreenProps {
 }
 
 export default function MaintenanceScreen({ message }: MaintenanceScreenProps) {
+  const [maintenanceBackgroundSrc, setMaintenanceBackgroundSrc] = useState('')
+
+  useEffect(() => {
+    let active = true
+    let objectUrl: string | null = null
+    void fetch(maintenanceBackgroundUrl)
+      .then(async response => {
+        if (!response.ok) throw new Error(`Animation request failed with status ${response.status}`)
+        const background = await response.json() as MaintenanceAnimationData
+        if (!Array.isArray(background.layers) || background.layers.length === 0) {
+          throw new Error('Maintenance background animation has no layers')
+        }
+        const scene = {
+          ...background,
+          op: Math.max(...background.layers.map(layer => layer.op)),
+        }
+        objectUrl = URL.createObjectURL(new Blob([JSON.stringify(scene)], { type: 'application/json' }))
+        if (active) setMaintenanceBackgroundSrc(objectUrl)
+        else URL.revokeObjectURL(objectUrl)
+      })
+      .catch(error => {
+        console.error('Failed to load maintenance background animation:', error)
+      })
+
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [])
+
   return (
     <main className="maintenance-screen" role="status" aria-label="CET NOVA is temporarily unavailable">
       <section className="maintenance-screen__content">
@@ -24,10 +57,10 @@ export default function MaintenanceScreen({ message }: MaintenanceScreenProps) {
         </header>
         <div className="maintenance-screen__illustrations" aria-hidden="true">
           <div className="maintenance-screen__illustration maintenance-screen__illustration--scene">
-            <Lottie src={maintenanceScene} loop autoplay />
+            {maintenanceBackgroundSrc && <Lottie src={maintenanceBackgroundSrc} loop autoplay />}
           </div>
           <div className="maintenance-screen__illustration maintenance-screen__illustration--animation">
-            <Lottie src={maintenanceAnimation} loop autoplay />
+            <Lottie src={maintenanceAnimationUrl} loop autoplay />
           </div>
         </div>
       </section>

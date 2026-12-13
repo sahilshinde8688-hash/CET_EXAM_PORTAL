@@ -1,11 +1,19 @@
 // Export and Download Utilities for CET NOVA
 
-import { TestResult, Question } from './api'
+import type { TestResult, Question } from './api'
+
+type TestHistoryCsvRecord = Pick<TestResult, 'testName' | 'subject' | 'score' | 'totalMarks' | 'attemptedAt'> & {
+  percentile?: number | null
+  correct?: number
+  incorrect?: number
+  unanswered?: number
+  duration?: number
+}
 
 /**
  * Downloads a CSV file with the student's full mock test history
  */
-export function downloadTestHistoryCSV(history: TestResult[], candidateName = 'Student') {
+export function downloadTestHistoryCSV(history: TestHistoryCsvRecord[], candidateName = 'Student') {
   if (!history || history.length === 0) {
     alert('No test history available to download.')
     return

@@ -53,11 +53,31 @@ export default function ExamSuccessPage({
           <p className="test-success-message">
             Your answers have been securely submitted. You can view your result under the Results section.
           </p>
+          <div className="test-success-details" aria-label="Submission details">
+            {[
+              ['Exam', examName],
+              ['Candidate', candidateName],
+              ['Roll number', rollNumber],
+              ['Submitted', submissionTime],
+              ['Questions', String(totalQuestions)],
+              ['Attempted', String(attemptedQuestions)],
+              ['Unanswered', String(unansweredQuestions)],
+              ['Time taken', timeTaken],
+            ].map(([label, value]) => (
+              <div className="test-success-detail-item" key={label}>
+                <p className="test-success-detail-label">{label}</p>
+                <p className="test-success-detail-value">{value}</p>
+              </div>
+            ))}
+          </div>
           <p className="test-success-confirmation">Confirmation ID: {confirmationId}</p>
           <div className="test-success-actions">
-            <button className="test-success-btn test-success-btn--primary" onClick={onViewDashboard}>
+            <button type="button" className="test-success-btn test-success-btn--primary" onClick={onViewDashboard}>
               <span className="material-symbols-outlined">analytics</span>
               View Results
+            </button>
+            <button type="button" className="test-success-btn test-success-btn--secondary" onClick={onClose}>
+              Back to Mock Tests
             </button>
           </div>
         </div>

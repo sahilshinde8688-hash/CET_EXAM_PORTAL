@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode'
+import { buildMobileUrl, isLocalNetworkHost } from '../lib/mobileUrl'
 import '../mobileQR.css'
 
 interface MobileQRModalProps {
@@ -21,12 +22,11 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
   const [isGeneratingQr, setIsGeneratingQr] = useState<boolean>(false)
   const [qrRetryKey, setQrRetryKey] = useState<number>(0)
   const [copied, setCopied] = useState<boolean>(false)
+  const [copyError, setCopyError] = useState<string>('')
   const [addresses, setAddresses] = useState<NetworkAddress[]>([])
   const [selectedIp, setSelectedIp] = useState<string>('')
-  const [port, setPort] = useState<number>(5173)
   const [scannedResult, setScannedResult] = useState<string | null>(null)
   const [cameraError, setCameraError] = useState<string | null>(null)
-  const [isScanning, setIsScanning] = useState<boolean>(false)
 
   const scannerRef = useRef<Html5Qrcode | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -34,6 +34,13 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
   // Fetch local IPs from API
   useEffect(() => {
     if (!isOpen) return
+
+    const currentHost = window.location.hostname
+    if (!isLocalNetworkHost(currentHost)) {
+      setAddresses([])
+      setSelectedIp('')
+      return
+    }
 
     let isMounted = true
     const detectNetwork = async () => {
@@ -43,8 +50,7 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
           const data = await res.json()
           if (isMounted && data.success) {
             setAddresses(data.addresses || [])
-            setSelectedIp(data.preferred || window.location.hostname || '127.0.0.1')
-            if (data.port) setPort(data.port)
+            setSelectedIp(data.preferred || currentHost)
             return
           }
         }
@@ -54,9 +60,7 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
 
       // Fallback
       if (isMounted) {
-        const host = window.location.hostname
-        setSelectedIp(host === 'localhost' ? '127.0.0.1' : host)
-        setPort(Number(window.location.port) || 5173)
+        setSelectedIp(currentHost)
       }
     }
 
@@ -67,19 +71,18 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
     }
   }, [isOpen])
 
-  // Construct target mobile URL
-  const mobileUrl = `${window.location.protocol}//${selectedIp || window.location.hostname || '127.0.0.1'}:${port}${currentPath || '/'}`
+  const mobileUrlString = buildMobileUrl(window.location.origin, currentPath, selectedIp)
 
   // Generate QR Code data URL
   useEffect(() => {
-    if (!isOpen || activeTab !== 'qr' || !mobileUrl) return
+    if (!isOpen || activeTab !== 'qr' || !mobileUrlString) return
 
     let isCurrentRequest = true
     setQrDataUrl('')
     setQrError('')
     setIsGeneratingQr(true)
 
-    QRCode.toDataURL(mobileUrl, {
+    QRCode.toDataURL(mobileUrlString, {
       width: 280,
       margin: 2,
       color: {
@@ -104,7 +107,7 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
     return () => {
       isCurrentRequest = false
     }
-  }, [isOpen, activeTab, mobileUrl, qrRetryKey])
+  }, [isOpen, activeTab, mobileUrlString, qrRetryKey])
 
   // Camera scanner lifecycle
   useEffect(() => {
@@ -160,11 +163,9 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
           // Frame scan error (ignored, continuous searching)
         }
       )
-      setIsScanning(true)
     } catch (err: any) {
       console.warn('Camera scanning init failed:', err)
       setCameraError(err?.message || 'Camera access denied or unavailable. You can upload a QR image below.')
-      setIsScanning(false)
     }
   }
 
@@ -175,11 +176,9 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
         .then(() => {
           scannerRef.current?.clear()
           scannerRef.current = null
-          setIsScanning(false)
         })
         .catch(() => {
           scannerRef.current = null
-          setIsScanning(false)
         })
     }
   }
@@ -196,15 +195,22 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
       const result = await html5QrCode.scanFile(file, true)
       setScannedResult(result)
       html5QrCode.clear()
-    } catch (err: any) {
+    } catch {
       alert('Could not detect a QR code in the selected image. Please try another image.')
     }
   }
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(mobileUrl)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  const handleCopy = async () => {
+    setCopyError('')
+    setCopied(false)
+    try {
+      await navigator.clipboard.writeText(mobileUrlString)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch (error) {
+      console.error('Failed to copy mobile URL:', error)
+      setCopyError('Could not copy the link. Select the URL and copy it manually.')
+    }
   }
 
   if (!isOpen) return null
@@ -272,7 +278,7 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
                 <input
                   type="text"
                   readOnly
-                  value={mobileUrl}
+                  value={mobileUrlString}
                   className="mqr-url-input"
                   onClick={e => (e.target as HTMLInputElement).select()}
                 />
@@ -281,6 +287,7 @@ export default function MobileQRModal({ isOpen, onClose, currentPath = window.lo
                   {copied ? 'Copied' : 'Copy'}
                 </button>
               </div>
+              {copyError && <p className="mqr-copy-error" role="alert">{copyError}</p>}
 
               {addresses.length > 1 && (
                 <div className="mqr-ip-selector">

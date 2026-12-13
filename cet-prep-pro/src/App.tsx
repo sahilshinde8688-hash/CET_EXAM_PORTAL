@@ -2,7 +2,11 @@ import { lazy, startTransition, Suspense, useEffect, useRef, useState } from 're
 import './page-loader.css'
 import SignIn from './components/SignIn'
 import ThemeToggle from './components/ThemeToggle'
-import Sidebar, { type Page as SidebarPage } from './components/Sidebar'
+import Sidebar, {
+  type MockTestTab,
+  type NavigationOptions,
+  type Page as SidebarPage,
+} from './components/Sidebar'
 import { clearAdminCredentials } from './adminAuth'
 import { ApiResponseError, authAPI, maintenanceAPI, SessionExpiredError, session, type AuthUser, type MaintenanceStatus } from './lib/api'
 
@@ -13,6 +17,8 @@ const MockTests = lazy(() => import('./components/MockTests'))
 const Results = lazy(() => import('./components/Results'))
 const Analysis = lazy(() => import('./components/Analysis'))
 const Settings = lazy(() => import('./components/Settings'))
+const IntegrityPortal = lazy(() => import('./components/IntegrityPortal'))
+const PracticePapersPage = lazy(() => import('./components/PracticePapersPage'))
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'))
 const MaintenanceScreen = lazy(() => import('./components/MaintenanceScreen'))
 
@@ -26,6 +32,7 @@ const getLoginDestination = (user: AuthUser): { page: Page; path: string } => {
       path: isSuperAdmin ? '/admin/super-admin' : '/admin/dashboard',
     }
   }
+  if (user.role === 'teacher') return { page: 'integrity', path: '/integrity' }
   return { page: 'dashboard', path: '/dashboard' }
 }
 
@@ -37,9 +44,11 @@ const pathToPage = (pathname: string): Page => {
   if (pathname === '/') return 'landing'
   if (pathname === '/dashboard') return 'dashboard'
   if (pathname === '/mock-tests') return 'mocktests'
+  if (pathname === '/practice-papers') return 'practice'
   if (pathname === '/results') return 'results'
   if (pathname === '/analytics') return 'analytics'
   if (pathname === '/settings') return 'settings'
+  if (pathname === '/integrity') return 'integrity'
   if (pathname === '/unauthorized') return 'unauthorized'
   return 'signin'
 }
@@ -48,6 +57,8 @@ const pageToPath = (page: Page) => {
   if (page === 'admin') return '/admin/dashboard'
   if (page === 'landing') return '/'
   if (page === 'signin') return '/login'
+  if (page === 'practice') return '/practice-papers'
+  if (page === 'integrity') return '/integrity'
   if (page === 'unauthorized') return '/unauthorized'
   return `/${page === 'mocktests' ? 'mock-tests' : page}`
 }
@@ -73,15 +84,16 @@ const PAGE_LABELS: Record<string, string> = {
   signin:    'Sign in',
   dashboard: 'Dashboard',
   mocktests: 'Mock Tests',
+  practice: 'Practice & Papers',
   results:   'Result',
   analytics: 'Analysis',
   settings:  'Settings',
+  integrity: 'Academic integrity',
   admin:     'Admin dashboard',
   unauthorized: 'Access denied',
 }
 
 const SESSION_CHECK_TIMEOUT_MS = 10_000
-const STARTUP_ANIMATION_SESSION_KEY = 'cetNovaStartupAnimationPlayed'
 
 /* ── Page transition loader ── */
 function PageLoader({ target }: { target: Page }) {
@@ -129,9 +141,6 @@ export default function App() {
   const [page, setPage] = useState<Page>(() => pathToPage(window.location.pathname))
   const [navigatingTo, setNavigatingTo] = useState<Page | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
-  const [showStartupAnimation, setShowStartupAnimation] = useState(
-    () => sessionStorage.getItem(STARTUP_ANIMATION_SESSION_KEY) !== 'true',
-  )
   const [sessionExpired, setSessionExpired] = useState(false)
   const [sessionCheckError, setSessionCheckError] = useState<string | null>(null)
   const [maintenanceStatus, setMaintenanceStatus] = useState<MaintenanceStatus | null>(null)
@@ -141,6 +150,9 @@ export default function App() {
   const [sessionExpiredMessage, setSessionExpiredMessage] = useState('Your session expired because you were inactive. Please sign in again.')
   const [showSessionWarning, setShowSessionWarning] = useState(false)
   const [showQrModal, setShowQrModal] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [mockTestsInitialTab, setMockTestsInitialTab] = useState<MockTestTab>('Full Length')
+  const [mockTestsFocusCustomPractice, setMockTestsFocusCustomPractice] = useState(false)
   const lastClientActivityRef = useRef(Date.now())
   const lastActivityProjectionRef = useRef(0)
   const activityRequestInProgressRef = useRef(false)
@@ -149,9 +161,21 @@ export default function App() {
   const navigationGenerationRef = useRef(0)
 
   useEffect(() => {
-    if (!showStartupAnimation) return
-    sessionStorage.setItem(STARTUP_ANIMATION_SESSION_KEY, 'true')
-  }, [showStartupAnimation])
+    const preloadPages = () => {
+      void Promise.all([
+        import('./components/Dashboard'),
+        import('./components/MockTests'),
+        import('./components/Results'),
+        import('./components/Analysis'),
+      ])
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(preloadPages, { timeout: 1500 })
+      return () => window.cancelIdleCallback(idleId)
+    }
+    const timer = window.setTimeout(preloadPages, 800)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -175,7 +199,7 @@ export default function App() {
       if (document.visibilityState === 'visible') void refreshMaintenanceStatus()
     }
     void refreshMaintenanceStatus()
-    const timer = window.setInterval(() => void refreshMaintenanceStatus(), 5000)
+    const timer = window.setInterval(() => void refreshMaintenanceStatus(), 30000)
     document.addEventListener('visibilitychange', refreshWhenVisible)
     return () => {
       active = false
@@ -421,7 +445,7 @@ export default function App() {
     }
   }, [])
 
-  const navigate = (target: Page | string) => {
+  const navigate = (target: Page | string, options?: NavigationOptions) => {
     const resolvedTarget = (target === 'admin-dashboard' ? 'admin' : target) as Page
     if (resolvedTarget === 'landing') {
       if (session.get()) return
@@ -474,6 +498,10 @@ export default function App() {
         window.history.replaceState({ page: 'unauthorized' }, '', pageToPath('unauthorized'))
         setPage('unauthorized')
         return
+      }
+      if (resolvedTarget === 'mocktests') {
+        setMockTestsInitialTab(options?.mockTestsTab ?? 'Full Length')
+        setMockTestsFocusCustomPractice(Boolean(options?.focusCustomPractice))
       }
       window.history.pushState({ page: resolvedTarget }, '', pageToPath(resolvedTarget))
       setPage(resolvedTarget)
@@ -556,29 +584,21 @@ export default function App() {
       </Suspense>
     )
   }
-  if (showStartupAnimation) {
-    return (
-      <div className="startup-animation" role="status" aria-label="CET Nova is loading">
-        <video
-          src="/startup-animation.mp4"
-          autoPlay
-          muted
-          playsInline
-          aria-hidden="true"
-          onEnded={() => setShowStartupAnimation(false)}
-          onError={() => setShowStartupAnimation(false)}
-        />
-      </div>
-    )
-  }
   if (authLoading && page !== 'landing') return signInView
   if (navigatingTo) return <PageLoader target={navigatingTo} />
-  const studentPages: Page[] = ['dashboard', 'mocktests', 'results', 'analytics', 'settings']
+  const studentPages: Page[] = ['dashboard', 'mocktests', 'practice', 'results', 'analytics', 'settings', 'integrity']
   return (
     <>
-    {page !== 'landing' && page !== 'signin' && <ThemeToggle />}
+    {page !== 'landing' && page !== 'signin' && page !== 'dashboard' && (
+      <ThemeToggle className={page === 'mocktests' ? 'mt-theme-toggle' : undefined} />
+    )}
     {studentPages.includes(page) && (
-      <Sidebar activePage={page} onNavigate={navigate} />
+      <Sidebar
+        activePage={page}
+        onNavigate={navigate}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
+      />
     )}
     <Suspense fallback={<PageLoader target={page} />}>
       {page === 'signin' && signInView}
@@ -588,10 +608,49 @@ export default function App() {
           onStartPreparing={() => navigate('mocktests')}
         />
       )}
-      {page === 'mocktests' && <MockTests onNavigate={navigate} />}
-      {page === 'results' && <Results onNavigate={navigate} />}
-      {page === 'analytics' && <Analysis onNavigate={navigate} />}
-      {page === 'settings' && <Settings onNavigate={navigate} />}
+      {page === 'mocktests' && (
+        <MockTests
+          onNavigate={navigate}
+          initialTab={mockTestsInitialTab}
+          focusCustomPractice={mockTestsFocusCustomPractice}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
+      {page === 'practice' && (
+        <PracticePapersPage
+          onNavigate={navigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
+      {page === 'results' && (
+        <Results
+          onNavigate={navigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
+      {page === 'analytics' && (
+        <Analysis
+          onNavigate={navigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
+      {page === 'settings' && (
+        <Settings
+          onNavigate={navigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
+      {page === 'integrity' && (
+        <IntegrityPortal
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
       {page === 'admin' && (
         <AdminDashboard
           onNavigate={navigate}
@@ -601,7 +660,13 @@ export default function App() {
           }}
         />
       )}
-      {page === 'dashboard' && <Dashboard onNavigate={navigate} />}
+      {page === 'dashboard' && (
+        <Dashboard
+          onNavigate={navigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
       {page === 'unauthorized' && (
         <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--color-surface)' }}>
           <div style={{ maxWidth: 420, textAlign: 'center', padding: 32, background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 16 }}>

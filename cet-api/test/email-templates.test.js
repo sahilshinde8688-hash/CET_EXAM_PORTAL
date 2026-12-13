@@ -41,7 +41,7 @@ test('parent, welcome, and password notifications include secure setup and repor
     reportUrl: 'https://api.example.test/api/email/parent-report/secure-token',
   })
 
-  test('initial welcome email includes the temporary password and forces a password change', () => {
+  test('initial welcome email keeps the temporary password active until the user changes it', () => {
     const welcome = welcomeEmail({
       studentName: 'Aarav',
       username: 'MHC-2026-00001',
@@ -51,7 +51,7 @@ test('parent, welcome, and password notifications include secure setup and repor
 
     assert.match(welcome.htmlContent, /safe-temp-password-123/)
     assert.match(welcome.textContent, /Temporary password: safe-temp-password-123/)
-    assert.match(welcome.textContent, /must change this password immediately after your first sign-in/i)
+    assert.match(welcome.textContent, /temporary password remains active until you change it/i)
     assert.doesNotMatch(welcome.htmlContent, /setup_token/)
   })
   const welcome = welcomeEmail({

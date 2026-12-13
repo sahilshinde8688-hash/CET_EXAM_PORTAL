@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import {
   Plus, Search, Edit, Trash2, Eye, PlayCircle, Settings,
   Clock, Users, FileText, CheckCircle, X, Calendar, BarChart3,
-  ChevronLeft, ChevronRight, Info, HelpCircle, Lock, ClipboardList, UserCheck, Copy
+  ChevronLeft, ChevronRight, Info, Lock, ClipboardList, UserCheck, Copy
 } from 'lucide-react'
 import { mockTestsAPI, mockTestAssignmentsAPI, MockTest, questionsAPI, testsAPI, usersAPI, session, type AuthUser, type Question, type TestResult } from '../lib/api'
 import RichQuestionContent from './RichQuestionContent'
@@ -29,15 +29,12 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
   const [wizardTest, setWizardTest] = useState<MockTest | null>(null)
   const [duplicateWizard, setDuplicateWizard] = useState(false)
   const [currentStep, setCurrentStep] = useState(1)
-  const [availableSubjects, setAvailableSubjects] = useState<string[]>([])
   const [availableChaptersBySubject, setAvailableChaptersBySubject] = useState<Record<string, string[]>>({})
-  const [loadingMeta, setLoadingMeta] = useState(false)
   const [selectedTest, setSelectedTest] = useState<MockTest | null>(null)
   const [testAttempts, setTestAttempts] = useState<TestResult[]>([])
   const [attemptsLoading, setAttemptsLoading] = useState(false)
   const [editingTest, setEditingTest] = useState<MockTest | null>(null)
   const [settingsTest, setSettingsTest] = useState<MockTest | null>(null)
-  const [availableQuestionCount, setAvailableQuestionCount] = useState(0)
   const [questionCounts, setQuestionCounts] = useState<Record<string, number>>({})
   const [questionCountError, setQuestionCountError] = useState('')
   const [createError, setCreateError] = useState('')
@@ -140,22 +137,18 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
   }
 
   const loadQuestionBankMeta = async () => {
-    setLoadingMeta(true)
     try {
       const data = await questionsAPI.getSubjectsAndChapters()
-      setAvailableSubjects(data.subjects)
       setAvailableChaptersBySubject(data.chaptersBySubject)
     } catch (error) {
       console.error('Failed to load question bank metadata:', error)
-    } finally {
-      setLoadingMeta(false)
     }
   }
 
   const getStudentForAttempt = (result: TestResult, userMap: Map<string, any>) => {
     if (typeof result.userId === 'object' && result.userId) return result.userId
 
-    const rawUserId = typeof result.userId === 'string' ? result.userId : result.userId?._id
+    const rawUserId = result.userId
     if (!rawUserId) return { _id: 'unknown', name: 'Student', email: 'No email available' }
 
     return userMap.get(String(rawUserId)) || { _id: rawUserId, name: 'Student', email: 'No email available' }
@@ -259,6 +252,17 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
           ? new Date((scheduleStart || new Date()).getTime() + 365 * 24 * 60 * 60 * 1000)
           : new Date(dateTimeToUtc(formData.expiryDate, formData.expiryTime, formData.timeZone))
         : undefined
+      const assignmentSchedule = scheduleStart && scheduleEnd
+        ? { start: scheduleStart, end: scheduleEnd }
+        : null
+      if (hasStudentSchedule && (
+        !assignmentSchedule
+        || !Number.isFinite(assignmentSchedule.start.getTime())
+        || !Number.isFinite(assignmentSchedule.end.getTime())
+      )) {
+        setCreateError('Enter valid schedule and expiry dates before assigning this test.')
+        return
+      }
       if (hasStudentSchedule && scheduleEnd && scheduleStart
         && scheduleEnd.getTime() <= scheduleStart.getTime()) {
         setCreateError('Expiry date and time must be later than the schedule start.')
@@ -292,15 +296,15 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
       }
 
       // If visibility is 'assigned', also create a mock test assignment for the selected students
-      if (formData.visibility === 'assigned' && !editingTest) {
+      if (formData.visibility === 'assigned' && !editingTest && assignmentSchedule) {
         const assignmentPayload = {
           mockTestId: savedTest._id,
           assignedTo: 'students',
           studentIds: selectedStudentIds,
-          startDateTime: scheduleStart!.toISOString(),
-          endDateTime: scheduleEnd!.toISOString(),
+          startDateTime: assignmentSchedule.start.toISOString(),
+          endDateTime: assignmentSchedule.end.toISOString(),
           timeZone: formData.timeZone,
-          visibility: scheduleStart.getTime() > Date.now() ? 'scheduled' : 'available',
+          visibility: assignmentSchedule.start.getTime() > Date.now() ? 'scheduled' : 'available',
           resultVisibility: 'immediate',
           attemptLimit: formData.maxAttempts,
           randomizeQuestions: formData.shuffleQuestions,
@@ -550,7 +554,6 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
   useEffect(() => {
     if (showCreateModal) {
       loadQuestionBankMeta()
-      const subject = formData.subject && formData.subject !== 'Mixed' ? formData.subject : undefined
       questionsAPI.getAllAdmin({ isActive: true }).then(questions => {
         setAvailableQuestions(questions)
         if (editingTest) {
@@ -570,7 +573,6 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
           return counts
         }, {}))
       }).catch(error => console.error('Failed to count questions:', error))
-      questionsAPI.getAllAdmin({ isActive: true, subject }).then(questions => setAvailableQuestionCount(questions.length)).catch(error => console.error('Failed to count selected subject questions:', error))
     }
   }, [showCreateModal, formData.subject, formData.category, editingTest])
 
@@ -597,15 +599,6 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
     draft: mockTests.filter(t => t.status === 'draft').length,
     totalAttempts: mockTests.reduce((sum, t) => sum + (t.attempts || 0), 0),
     avgScore: mockTests.length > 0 ? Math.round(mockTests.filter(t => t.avgScore > 0).reduce((sum, t) => sum + t.avgScore, 0) / Math.max(1, mockTests.filter(t => t.avgScore > 0).length)) : 0,
-  }
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'active': return '--green'
-      case 'scheduled': return '--blue'
-      case 'draft': return '--gray'
-      default: return '--gray'
-    }
   }
 
   const getDifficultyColor = (difficulty: string) => {
@@ -1362,7 +1355,11 @@ Example:
             </tr>
           </thead>
           <tbody>
-            {filtered.length === 0 ? (
+            {loading ? (
+              <tr>
+                <td colSpan={10} className="amt-empty" role="status">Loading mock tests…</td>
+              </tr>
+            ) : filtered.length === 0 ? (
               <tr>
                 <td colSpan={10} className="amt-empty">
                   <FileText size={48} />

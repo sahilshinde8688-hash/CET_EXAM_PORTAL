@@ -28,6 +28,7 @@ const {
   createAdminMfaChallenge,
   getAdminMfaChallenge,
   hashAdminIdentifier,
+  verifyAdminSecondFactor,
   verifyAdminMfaChallenge,
 } = require('../services/adminMfaService')
 const { hashOpaqueToken, isStrongAdminPassword } = require('../utils/adminMfa')
@@ -48,10 +49,11 @@ const getUserPayload = (user) => ({
   parentResultEmailConsent: Boolean(user.parentResultEmailConsent),
   batch: user.batch,
   photo: user.photo,
+  totpEnabled: user.totpEnabled === true,
   mustResetPassword: user.mustResetPassword,
 })
 
-const createAuthSession = async (user, req, res, rememberMe = false, mfaVerified = false) => {
+const createAuthSession = async (user, req, res, rememberMe = false, mfaVerified = false, nativeSession = false) => {
   const sessionId = createSessionId()
   const deviceInfo = getDeviceInfo(req)
   const userId = user.id || user._id
@@ -118,7 +120,9 @@ const createAuthSession = async (user, req, res, rememberMe = false, mfaVerified
     console.warn('LoginHistory log notice:', err.message)
   }
 
-  setAuthCookies(res, accessToken, refreshTokenValue, req.csrfToken, sessionExpiresAt)
+  if (!nativeSession) {
+    setAuthCookies(res, accessToken, refreshTokenValue, req.csrfToken, sessionExpiresAt)
+  }
 
   return {
     ...getUserPayload(user),
@@ -126,12 +130,15 @@ const createAuthSession = async (user, req, res, rememberMe = false, mfaVerified
     rememberMe,
     expiresAt: sessionExpiresAt,
     inactivityTimeoutSeconds,
+    ...(nativeSession ? { accessToken, refreshToken: refreshTokenValue } : {}),
   }
 }
 
 const refreshUserSession = async (req, res, recordRefreshHistory = false) => {
-  const refreshToken = req.cookies?.refreshToken
-  if (!refreshToken) {
+  const nativeSession = !req.cookies?.refreshToken && req.body?.nativeSession === true
+  const refreshToken = req.cookies?.refreshToken || (nativeSession ? req.body?.refreshToken : null)
+  res.setHeader('Cache-Control', 'no-store')
+  if (typeof refreshToken !== 'string' || refreshToken.length < 40 || refreshToken.length > 4096) {
     clearSessionCookies(res)
     return sendSessionExpired(res)
   }
@@ -193,7 +200,9 @@ const refreshUserSession = async (req, res, recordRefreshHistory = false) => {
     await db.updateRefreshToken(storedToken.id, { expires_at: sessionExpiresAt })
 
     const accessToken = signAccessToken(user.id, storedToken.session_id)
-    setAuthCookies(res, accessToken, refreshToken, req.csrfToken, sessionExpiresAt)
+    if (!nativeSession) {
+      setAuthCookies(res, accessToken, refreshToken, req.csrfToken, sessionExpiresAt)
+    }
 
     if (recordRefreshHistory) {
       await db.createLoginHistory({
@@ -211,6 +220,7 @@ const refreshUserSession = async (req, res, recordRefreshHistory = false) => {
       sessionId: storedToken.session_id,
       expiresAt: sessionExpiresAt,
       inactivityTimeoutSeconds,
+      ...(nativeSession ? { accessToken, refreshToken } : {}),
     })
   } catch (err) {
     if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError' || err.name === 'NotBeforeError') {
@@ -324,6 +334,7 @@ router.post('/register', sensitiveHeaders, registerLimiter, async (req, res) => 
 // POST /api/auth/login
 router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (req, res) => {
   const { email, password, rememberMe } = req.body
+  const nativeSession = req.body?.nativeSession === true
 
   if (!email || !password) {
     return res.status(400).json({ success: false, message: 'Email/ID and password are required.' })
@@ -349,6 +360,14 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
         userAgent: req.headers['user-agent'],
       })
       return res.status(401).json({ success: false, message: 'Invalid credentials.' })
+    }
+
+    if (nativeSession && user.role !== 'student') {
+      return res.status(403).json({
+        success: false,
+        code: 'STUDENT_ACCOUNT_REQUIRED',
+        message: 'The CETNova mobile app is available to student accounts only.',
+      })
     }
 
     if (req.body?.portal === 'super-admin' && !isSuperAdminUser(user)) {
@@ -420,13 +439,16 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
       }
     }
 
-    if (user.initialPasswordAvailable) {
-      await db.consumeInitialTemporaryPassword(user.id)
-      user.initialPasswordAvailable = false
+    if (['student', 'teacher'].includes(user.role) && !user.totpEnabled) {
+      const payload = await createAuthSession(user, req, res, Boolean(rememberMe), true, nativeSession)
+      res.setHeader('Cache-Control', 'no-store')
+      return res.status(200).json(payload)
     }
 
     const challenge = await createAdminMfaChallenge(user, Boolean(rememberMe))
-    setMfaChallengeCookie(res, challenge.challengeToken, challenge.expiresAt)
+    if (!nativeSession) {
+      setMfaChallengeCookie(res, challenge.challengeToken, challenge.expiresAt)
+    }
     res.setHeader('Cache-Control', 'no-store')
     return res.status(200).json({ requiresMfa: true, ...challenge })
   } catch (err) {
@@ -436,6 +458,7 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
 })
 
 const verifyMfa = async (req, res) => {
+  const nativeSession = req.body?.nativeSession === true
   try {
     const challengeToken = req.cookies?.adminMfaChallengeToken || req.body?.challengeToken
     const maintenance = await getMaintenanceSetting()
@@ -496,9 +519,19 @@ const verifyMfa = async (req, res) => {
       })
     }
 
-    clearMfaChallengeCookie(res)
+    if (nativeSession && result.user.role !== 'student') {
+      clearMfaChallengeCookie(res)
+      res.setHeader('Cache-Control', 'no-store')
+      return res.status(403).json({
+        success: false,
+        code: 'STUDENT_ACCOUNT_REQUIRED',
+        message: 'The CETNova mobile app is available to student accounts only.',
+      })
+    }
+
+    if (!nativeSession) clearMfaChallengeCookie(res)
     await db.clearAdminAuthFailures(hashAdminIdentifier(result.user.email))
-    const payload = await createAuthSession(result.user, req, res, result.rememberMe, true)
+    const payload = await createAuthSession(result.user, req, res, result.rememberMe, true, nativeSession)
     if (result.user.mustResetPassword) payload.mustResetPassword = true
     res.setHeader('Cache-Control', 'no-store')
     return res.status(200).json({
@@ -550,6 +583,126 @@ router.post('/mfa/cancel', validateCsrfToken, sensitiveHeaders, async (req, res)
 
 router.post(['/mfa/verify', '/admin-mfa/verify'], validateCsrfToken, sensitiveHeaders, adminMfaLimiter, verifyMfa)
 
+router.post('/mfa/setup', protect, validateCsrfToken, sensitiveHeaders, adminMfaLimiter, async (req, res) => {
+  try {
+    if (!['student', 'teacher'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Authenticator settings are managed by your administrator.' })
+    }
+
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : ''
+    if (!currentPassword || currentPassword.length > 1024) {
+      return res.status(400).json({ success: false, message: 'Enter your current password to continue.' })
+    }
+
+    const user = await db.findMfaUserById(req.user.id)
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' })
+    if (user.totpEnabled) {
+      return res.status(409).json({ success: false, message: 'Authenticator protection is already enabled.' })
+    }
+
+    const passwordValid = await passwordMatches(currentPassword, user, (userId, updates) => db.updateUser(userId, updates))
+    if (!passwordValid) {
+      return res.status(401).json({ success: false, message: 'The current password is incorrect.' })
+    }
+
+    const challenge = await createAdminMfaChallenge(user)
+    res.setHeader('Cache-Control', 'no-store')
+    return res.status(200).json({ success: true, ...challenge })
+  } catch (error) {
+    console.error('Authenticator setup could not be started:', error.message || error)
+    return res.status(503).json({ success: false, message: 'Unable to start authenticator setup. Please try again.' })
+  }
+})
+
+router.post('/mfa/setup/verify', protect, validateCsrfToken, sensitiveHeaders, adminMfaLimiter, async (req, res) => {
+  const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : ''
+  const code = typeof req.body?.code === 'string' ? req.body.code : ''
+  if (challengeToken.length < 40 || challengeToken.length > 128 || code.length > 64) {
+    return res.status(400).json({ success: false, message: 'The authenticator setup request is invalid or expired.' })
+  }
+
+  try {
+    const challengeHash = hashOpaqueToken(challengeToken)
+    const challenge = await db.findAdminMfaChallenge(challengeHash)
+    if (!challenge || challenge.user_id !== req.user.id || challenge.purpose !== 'setup'
+      || challenge.used_at || Date.parse(challenge.expires_at) <= Date.now()) {
+      return res.status(400).json({ success: false, message: 'The authenticator setup request is invalid or expired.' })
+    }
+
+    const result = await verifyAdminMfaChallenge(challengeToken, code)
+    if (!result) {
+      return res.status(400).json({ success: false, message: 'The authenticator setup request is invalid or expired.' })
+    }
+    if (!result.valid) {
+      return res.status(401).json({ success: false, message: 'That authenticator code is incorrect. Try again.' })
+    }
+
+    res.setHeader('Cache-Control', 'no-store')
+    return res.status(200).json({ success: true, totpEnabled: true, backupCodes: result.backupCodes || [] })
+  } catch (error) {
+    console.error('Authenticator setup verification failed:', error.message || error)
+    return res.status(503).json({ success: false, message: 'Unable to verify authenticator setup. Please try again.' })
+  }
+})
+
+router.post('/mfa/setup/cancel', protect, validateCsrfToken, sensitiveHeaders, adminMfaLimiter, async (req, res) => {
+  const challengeToken = typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : ''
+  if (challengeToken.length < 40 || challengeToken.length > 128) {
+    return res.status(400).json({ success: false, message: 'The authenticator setup request is invalid or expired.' })
+  }
+
+  try {
+    const challengeHash = hashOpaqueToken(challengeToken)
+    const challenge = await db.findAdminMfaChallenge(challengeHash)
+    if (!challenge || challenge.user_id !== req.user.id || challenge.purpose !== 'setup' || challenge.used_at) {
+      return res.status(400).json({ success: false, message: 'The authenticator setup request is invalid or expired.' })
+    }
+
+    await db.markAdminMfaChallengeUsed(challengeHash)
+    return res.status(200).json({ success: true })
+  } catch (error) {
+    console.error('Authenticator setup cancellation failed:', error.message || error)
+    return res.status(503).json({ success: false, message: 'Unable to cancel authenticator setup. Please try again.' })
+  }
+})
+
+router.post('/mfa/disable', protect, validateCsrfToken, sensitiveHeaders, adminMfaLimiter, async (req, res) => {
+  try {
+    if (!['student', 'teacher'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Authenticator protection is required for administrator accounts.' })
+    }
+
+    const currentPassword = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : ''
+    const code = typeof req.body?.code === 'string' ? req.body.code : ''
+    if (!currentPassword || currentPassword.length > 1024 || !code || code.length > 64) {
+      return res.status(400).json({ success: false, message: 'Enter your current password and authenticator code.' })
+    }
+
+    const user = await db.findMfaUserById(req.user.id)
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' })
+    if (!user.totpEnabled || !user.totpSecretEncrypted) {
+      return res.status(409).json({ success: false, message: 'Authenticator protection is already disabled.' })
+    }
+
+    const passwordValid = await passwordMatches(currentPassword, user, (userId, updates) => db.updateUser(userId, updates))
+    if (!passwordValid) {
+      return res.status(401).json({ success: false, message: 'The current password is incorrect.' })
+    }
+    if (!await verifyAdminSecondFactor(user, code)) {
+      return res.status(401).json({ success: false, message: 'The authenticator or recovery code is incorrect.' })
+    }
+    if (!await db.disableUserTotp(user.id)) {
+      return res.status(409).json({ success: false, message: 'Authenticator protection could not be disabled. Refresh and try again.' })
+    }
+
+    res.setHeader('Cache-Control', 'no-store')
+    return res.status(200).json({ success: true, totpEnabled: false })
+  } catch (error) {
+    console.error('Authenticator protection could not be disabled:', error.message || error)
+    return res.status(503).json({ success: false, message: 'Unable to disable authenticator protection. Please try again.' })
+  }
+})
+
 router.post('/refresh', validateCsrfToken, refreshLimiter, async (req, res) => refreshUserSession(req, res, true))
 
 router.post('/activity', validateCsrfToken, async (req, res) => refreshUserSession(req, res))
@@ -558,8 +711,10 @@ router.post('/logout', validateCsrfToken, sensitiveHeaders, async (req, res) => 
   try {
     const now = new Date().toISOString()
     const refreshToken = req.cookies?.refreshToken
+      || (typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : null)
     const accessToken = req.cookies?.accessToken
-    const tokenRecord = refreshToken
+      || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : null)
+    const tokenRecord = refreshToken && refreshToken.length >= 40 && refreshToken.length <= 4096
       ? await db.findRefreshTokenByHash(hashToken(refreshToken))
       : null
     let sessionId = tokenRecord?.session_id

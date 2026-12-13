@@ -1,7 +1,6 @@
 .mr-root {
-  --mr-accent: #5558d9;
-  --mr-accent-dark: #4548c4;
-  --mr-violet: #7658d4;
+  --mr-accent: var(--color-primary, #d21436);
+  --mr-accent-dark: var(--color-primary-hover, #172c4f);
   --mr-border: var(--color-border, #e4e8f0);
   min-height: 100vh;
   color: var(--color-text-primary, #17233c);
@@ -56,14 +55,75 @@
   letter-spacing: -.025em;
 }
 
-.mr-avatar {
-  width: 38px;
-  height: 38px;
-  border: 2px solid var(--mr-border);
-  border-radius: 50%;
-  object-fit: cover;
+.mr-profile-trigger {
+  display: flex;
+  min-width: 0;
+  max-width: 230px;
+  min-height: 42px;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 5px;
+  border: 1px solid var(--mr-border);
+  border-radius: 999px;
+  color: var(--color-text-primary);
+  background: var(--color-surface);
   cursor: pointer;
+  text-align: left;
+  transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
 }
+
+.mr-profile-trigger:hover {
+  border-color: color-mix(in srgb, var(--mr-accent) 28%, var(--mr-border));
+  background: color-mix(in srgb, var(--mr-accent) 4%, var(--color-surface));
+  box-shadow: 0 4px 12px rgba(var(--color-primary-rgb), .08);
+}
+
+.mr-profile-trigger:focus-visible {
+  outline: 3px solid rgba(var(--color-primary-rgb), .2);
+  outline-offset: 2px;
+}
+
+.mr-profile-avatar {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--mr-accent) 20%, var(--mr-border));
+  border-radius: 50%;
+  color: var(--mr-accent);
+  background: color-mix(in srgb, var(--mr-accent) 8%, var(--color-surface));
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.mr-profile-copy {
+  display: grid;
+  min-width: 0;
+  max-width: 112px;
+  gap: 1px;
+}
+
+.mr-profile-copy strong,
+.mr-profile-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mr-profile-copy strong {
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.mr-profile-copy small {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+}
+
+.mr-profile-trigger > svg { flex: 0 0 auto; color: var(--color-text-secondary); }
 
 .mr-menu-button {
   display: none;
@@ -202,13 +262,13 @@
 }
 
 .mr-stat-icon--blue {
-  color: #3866d8;
-  background: #edf3ff;
+  color: var(--mr-accent);
+  background: color-mix(in srgb, var(--mr-accent) 9%, var(--color-surface, #fff));
 }
 
 .mr-stat-icon--violet {
-  color: #7450cc;
-  background: #f3efff;
+  color: var(--mr-accent);
+  background: color-mix(in srgb, var(--mr-accent) 9%, var(--color-surface, #fff));
 }
 
 .mr-stat-icon--green {
@@ -446,15 +506,15 @@
 }
 
 .mr-type-badge--full-mock {
-  border-color: #dce7ff;
-  color: #3158b8;
-  background: #f0f5ff;
+  border-color: color-mix(in srgb, var(--mr-accent) 18%, transparent);
+  color: var(--mr-accent);
+  background: color-mix(in srgb, var(--mr-accent) 7%, var(--color-surface, #fff));
 }
 
 .mr-type-badge--subject {
-  border-color: #e4dcff;
-  color: #704eb9;
-  background: #f6f2ff;
+  border-color: color-mix(in srgb, var(--mr-accent) 18%, transparent);
+  color: var(--mr-accent);
+  background: color-mix(in srgb, var(--mr-accent) 7%, var(--color-surface, #fff));
 }
 
 .mr-type-badge--chapter {
@@ -651,7 +711,7 @@
   width: 50px;
   height: 50px;
   color: var(--mr-accent);
-  background: #f1f2ff;
+  background: color-mix(in srgb, var(--mr-accent) 9%, var(--color-surface, #fff));
 }
 
 .mr-empty h3 {
@@ -790,6 +850,9 @@
   .mr-topbar-account .mr-link-button {
     display: none;
   }
+
+  .mr-profile-trigger { max-width: 170px; gap: 6px; }
+  .mr-profile-copy { max-width: 82px; }
 
   .mr-intro {
     align-items: flex-start;

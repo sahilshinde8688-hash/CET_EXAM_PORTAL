@@ -48,7 +48,7 @@ const approveStudent = async (user) => {
   for (let attempt = 0; attempt < 5; attempt++) {
     const mhcetId = await generateMhcetId()
     try {
-      const { password: temporaryPassword, ciphertext } = emailNotifications.createInitialTemporaryPassword()
+      const { password: temporaryPassword, ciphertext } = emailNotifications.createInitialTemporaryPassword(mhcetId)
       const approvedUser = await db.updateUser(user.id, {
         status: 'approved',
         mhcetId,
@@ -68,11 +68,20 @@ const approveStudent = async (user) => {
 }
 
 // GET /api/users/me — Profile of logged in user
-router.get('/me', protect, apiLimiter, (req, res) => {
-  const user = { ...req.user }
-  delete user.password
-  delete user.mhcetPassword
-  res.json(user)
+router.get('/me', protect, apiLimiter, async (req, res) => {
+  try {
+    const user = await db.findMfaUserById(req.user.id || req.user._id)
+    if (!user) return res.status(404).json({ success: false, message: 'User not found.' })
+    delete user.password
+    delete user.mhcetPassword
+    delete user.totpSecretEncrypted
+    delete user.totpLastCounter
+    delete user.backupCodeHashes
+    return res.json(user)
+  } catch (error) {
+    console.error('Profile retrieval failed:', error.message || error)
+    return res.status(503).json({ success: false, message: 'Unable to load your profile. Please try again.' })
+  }
 })
 
 // PUT /api/users/profile — Update user profile
@@ -357,7 +366,7 @@ router.post('/:id/temporary-password/reset', protect, adminOnly, validateCsrfTok
       return res.status(400).json({ success: false, message: 'Only an approved student with an assigned CET ID can receive a temporary password.' })
     }
 
-    const { password, ciphertext } = emailNotifications.createInitialTemporaryPassword()
+    const { password, ciphertext } = emailNotifications.createInitialTemporaryPassword(user.mhcetId)
     const updatedUser = await db.updateUser(user.id || user._id, {
       password: await bcrypt.hash(password, 12),
       mhcetPassword: null,

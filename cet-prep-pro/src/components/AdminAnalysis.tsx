@@ -42,7 +42,6 @@ type SubjectMetric = {
 
 const asNumber = (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0
 const percent = (value: number, total: number) => total > 0 ? Math.round((value / total) * 100) : 0
-const dateLabel = (value?: string) => value ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) : '-'
 const fullDate = (value?: string) => value ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'
 
 function getStudentId(result: TestResult) {
@@ -261,7 +260,7 @@ export default function AdminAnalysis() {
 function LeaderboardShowcase({ students }: { students: StudentMetric[] }) {
   const podium = [students[1], students[0], students[2]]
   return <section className="aa-leaderboard-showcase">
-    <div className="aa-leaderboard-heading"><div><p className="aa-kicker">Top performers</p><h2>Leaderboard spotlight</h2><p>Celebrating the strongest average scores in the selected period.</p></div><div className="aa-leaderboard-feature"><span className="aa-leaderboard-season"><span className="material-symbols-outlined">emoji_events</span>Live rankings</span><div className="aa-leaderboard-animation" aria-hidden="true"><Lottie animationData={leaderboardAnimation} loop autoplay renderer="svg" /></div></div></div>
+    <div className="aa-leaderboard-heading"><div><p className="aa-kicker">Top performers</p><h2>Leaderboard spotlight</h2><p>Celebrating the strongest average scores in the selected period.</p></div><div className="aa-leaderboard-feature"><span className="aa-leaderboard-season"><span className="material-symbols-outlined">emoji_events</span>Live rankings</span><div className="aa-leaderboard-animation" aria-hidden="true"><Lottie src={leaderboardAnimation} loop autoplay renderer="svg" /></div></div></div>
     <div className="aa-podium">{podium.map((student, index) => student ? <div key={student.id} className={`aa-podium-place aa-podium-place--${index === 1 ? 'first' : index === 0 ? 'second' : 'third'}`}>
       <div className="aa-podium-avatar">{student.name.trim().charAt(0).toUpperCase() || 'S'}</div>
       <strong>{student.name}</strong><span>{student.attempts} test{student.attempts === 1 ? '' : 's'} · {student.accuracy}% accuracy</span><b>{student.average.toFixed(1)} avg</b><div className="aa-podium-column"><span>{index === 1 ? '1' : index === 0 ? '2' : '3'}</span></div>

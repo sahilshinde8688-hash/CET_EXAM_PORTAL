@@ -27,6 +27,7 @@ Module._load = function (request, parent, isMain) {
   }
   if (request === './emailNotificationService') return { runDueEmailNotifications: async () => {} }
   if (request === './notesGenerationJobService') return { processNextGenerationJob: async () => {} }
+  if (request === './integrityService') return { cleanupExpired: async () => ({ findings: 0, references: 0, submissions: 0 }) }
   if (request === './notificationService') return {}
   return originalLoad.call(this, request, parent, isMain)
 }

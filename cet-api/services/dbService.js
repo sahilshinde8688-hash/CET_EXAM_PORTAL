@@ -380,22 +380,6 @@ const updateUser = async (id, updates) => {
   }
 }
 
-const consumeInitialTemporaryPassword = async userId => {
-  const { data, error } = await supabase.rpc('consume_initial_temporary_password', {
-    p_user_id: userId,
-  })
-  if (error) throw error
-
-  for (const store of [approvedMemoryStore, pendingMemoryStore]) {
-    for (const [key, user] of store.entries()) {
-      if (user.id === userId || user._id === userId) {
-        store.set(key, { ...user, initialPasswordAvailable: false })
-      }
-    }
-  }
-  return Boolean(data)
-}
-
 const deleteUser = async (id) => {
   let userEmail = null
   for (const [k, v] of pendingMemoryStore.entries()) {
@@ -676,6 +660,12 @@ const consumeAdminBackupCode = async (userId, codeHash) => {
     p_user_id: userId,
     p_code_hash: codeHash,
   })
+  if (error) throw error
+  return data === true
+}
+
+const disableUserTotp = async (userId) => {
+  const { data, error } = await supabase.rpc('disable_user_totp', { p_user_id: userId })
   if (error) throw error
   return data === true
 }
@@ -1916,7 +1906,6 @@ module.exports = {
   findUserByMhcetId,
   createUser,
   updateUser,
-  consumeInitialTemporaryPassword,
   deleteUser,
   getAllUsers,
   getUsersPage,
@@ -1942,6 +1931,7 @@ module.exports = {
   completeAdminTotpSetup,
   consumeAdminTotpCounter,
   consumeAdminBackupCode,
+  disableUserTotp,
   getAdminAuthAttempts,
   getUserLoginHistory,
 

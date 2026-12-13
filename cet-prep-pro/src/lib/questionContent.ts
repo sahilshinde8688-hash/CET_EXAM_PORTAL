@@ -256,7 +256,6 @@ function mathNodeToLatex(node: Element): string {
       return tableToMatrixLatex(tableChild, env)
     }
     const inner = mathChildrenToLatex(node)
-    const env = determineMatrixEnvironment(open, close)
     return `\\left${open}${inner}\\right${close}`
   }
 
@@ -998,7 +997,7 @@ function normalizePlainTextMath(text: string): string {
   })
   normalized = normalized.replace(
     /(\([^()\n]+\)|[A-Za-z0-9]+)\s*\/\s*(\([^()\n]+\)|[A-Za-z0-9]+)/g,
-    (match, numerator: string, denominator: string, offset: number, source: string) => {
+    (_match, numerator: string, denominator: string, offset: number, source: string) => {
       const before = source.slice(0, offset)
       const inMath = before.lastIndexOf('\\(') > before.lastIndexOf('\\)')
         || before.lastIndexOf('\\[') > before.lastIndexOf('\\]')

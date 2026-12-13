@@ -90,8 +90,8 @@ const welcomeEmail = ({ studentName, username, loginUrl, setupUrl, temporaryPass
       <p style="line-height:1.6">Your student account is ready. Sign in with your username <strong>${escapeHtml(username)}</strong> and this temporary password:</p>
       <p style="margin:20px 0;padding:16px;background:#f1f5f9;border-radius:8px;font-family:monospace;font-size:18px;word-break:break-all"><strong>${escapeHtml(temporaryPassword)}</strong></p>
       ${button('Sign in to CETNova', loginUrl)}
-      <p style="line-height:1.6"><strong>You must change this password immediately after your first sign-in.</strong> Do not share it. If you did not expect this account, contact your institution's support team.</p>`
-    const text = `Welcome to CETNova, ${studentName}!\nUsername: ${username}\nTemporary password: ${temporaryPassword}\nSign in: ${loginUrl}\nYou must change this password immediately after your first sign-in. Do not share it.`
+      <p style="line-height:1.6"><strong>You’ll be prompted to set a new password after signing in. This temporary password remains active until you change it.</strong> Do not share it. If you did not expect this account, contact your institution's support team.</p>`
+    const text = `Welcome to CETNova, ${studentName}!\nUsername: ${username}\nTemporary password: ${temporaryPassword}\nSign in: ${loginUrl}\nYou’ll be prompted to set a new password after signing in. This temporary password remains active until you change it. Do not share it.`
     return { subject: 'Welcome to CETNova — your temporary password', htmlContent: layout('Welcome to CETNova', content), textContent: text }
   }
 

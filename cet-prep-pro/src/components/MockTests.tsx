@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
-import { type Page } from './Sidebar'
+import type { MobileNavigationProps, MockTestTab, Page } from './Sidebar'
 import TestInterface from './TestInterface'
 import ExamInstructions from './ExamInstructions'
-import UserAvatar from './UserAvatar'
 import { mockTestsAPI, testsAPI, questionsAPI, session, type MockTest, type TestResult, type AuthUser, type StudentNotification } from '../lib/api'
+import { ChevronDown } from 'lucide-react'
 import {
   getMockTestCategory,
   getMockTestMaximumMarks,
@@ -14,7 +14,7 @@ import AssignedMockTests from './AssignedMockTests'
 import NotificationCenter from './NotificationCenter'
 import { supabase } from '../lib/supabaseClient'
 
-type TabType = 'Full Length' | 'Subject-wise' | 'Chapter-wise' | 'Previous Year'
+type TabType = MockTestTab
 type DiffFilter = 'All Levels' | 'Easy' | 'Medium' | 'Hard'
 type SubjFilter = 'All Subjects' | 'Physics' | 'Chemistry' | 'Mathematics' | 'Biology'
 type TestSort = 'Recommended first' | 'Newest' | 'Shortest'
@@ -44,19 +44,37 @@ const getSubjectVisual = (subject: SubjFilter) => {
   }
 }
 
-interface MockTestsProps {
+interface MockTestsProps extends MobileNavigationProps {
   onNavigate?: (page: Page) => void
+  initialTab: MockTestTab
+  focusCustomPractice: boolean
 }
 
-export default function MockTests({ onNavigate }: MockTestsProps) {
+export default function MockTests({
+  onNavigate,
+  initialTab,
+  focusCustomPractice,
+  mobileNavOpen,
+  onOpenMobileNav,
+}: MockTestsProps) {
   const user = session.get<AuthUser>()
+  const profileName = user?.name?.trim() || 'Student'
+  const profileInitials = profileName
+    .split(/\s+/)
+    .map(part => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
+  const branchLabel = user?.branch
+    ? `${user.branch}${user.batch ? ` · Batch ${user.batch}` : ''}`
+    : user?.batch ? `Batch ${user.batch}` : 'MHT-CET student'
   const examType = String(user?.examType || '').toUpperCase()
   const streamSubjects = examType === 'PCM'
     ? ['Physics', 'Chemistry', 'Mathematics']
     : examType === 'PCB'
       ? ['Physics', 'Chemistry', 'Biology']
       : ['Physics', 'Chemistry', 'Mathematics', 'Biology']
-  const [activeTab, setActiveTab] = useState<TabType>('Full Length')
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab)
   const [diff, setDiff] = useState<DiffFilter>('All Levels')
   const [subj, setSubj] = useState<SubjFilter>('All Subjects')
   const [searchQuery, setSearchQuery] = useState('')
@@ -137,17 +155,6 @@ export default function MockTests({ onNavigate }: MockTestsProps) {
     }
   }
 
-  const enterExamInstructions = () => {
-    if (hasActiveInProgressExam()) {
-      setBlockedMessage('Please complete the first test before starting a new one.')
-      return
-    }
-
-    localStorage.setItem(EXAM_STATE_KEY, 'instructions')
-    localStorage.setItem('cet_exam_owner_id', currentUserId)
-    setStartingTest(true)
-  }
-
   const enterTest = () => {
     bypassBackGuard.current = false
     localStorage.setItem(EXAM_STATE_KEY, 'test')
@@ -206,6 +213,12 @@ export default function MockTests({ onNavigate }: MockTestsProps) {
       void supabase.removeChannel(channel)
     }
   }, [])
+
+  useEffect(() => {
+    if (focusCustomPractice) {
+      document.getElementById('mt-custom-practice')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [focusCustomPractice])
 
   useEffect(() => {
     let cancelled = false
@@ -621,10 +634,6 @@ export default function MockTests({ onNavigate }: MockTestsProps) {
           exitExam()
           onNavigate?.('analytics')
         }}
-        onSubmissionComplete={() => {
-          exitExam()
-          onNavigate?.('dashboard')
-        }}
         onBackRequest={() => setShowResumeDialog(true)}
       />
     ) : startingTest ? (
@@ -664,8 +673,10 @@ export default function MockTests({ onNavigate }: MockTestsProps) {
             <button
               type="button"
               className="mt-mobile-menu-btn"
-              onClick={() => window.dispatchEvent(new CustomEvent('cet:toggle-nav'))}
-              aria-label="Toggle navigation menu"
+              onClick={onOpenMobileNav}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+              aria-controls="student-navigation-drawer"
             >
               <span className="material-symbols-outlined">menu</span>
             </button>
@@ -674,20 +685,25 @@ export default function MockTests({ onNavigate }: MockTestsProps) {
           <div className="mt-topbar-right">
             <button
               type="button"
-              className="mt-icon-btn"
+              className="mt-icon-btn mt-qr-btn"
               onClick={() => window.dispatchEvent(new CustomEvent('cet:open-qr'))}
               title="Open on Phone / QR Scanner"
               aria-label="Open on Phone or scan QR code"
             >
-              <span className="material-symbols-outlined" style={{ color: 'var(--color-primary)' }}>qr_code_2</span>
+              <span className="material-symbols-outlined">qr_code_2</span>
             </button>
             <NotificationCenter onOpenNotification={handleNotification} />
-            <button className="mt-icon-btn">
+            <button type="button" className="mt-icon-btn mt-help-btn" aria-label="Help">
               <span className="material-symbols-outlined">help</span>
             </button>
-            <div className="mt-avatar-wrap">
-              <UserAvatar user={user} className="mt-avatar" onClick={() => onNavigate?.('settings')} />
-            </div>
+            <button type="button" className="mt-profile-trigger" onClick={() => onNavigate?.('settings')} aria-label={`Open ${profileName}'s account settings`} title={`${profileName} · ${branchLabel}`}>
+              <span className="mt-profile-avatar" aria-hidden="true">{profileInitials}</span>
+              <span className="mt-profile-copy">
+                <strong>{profileName}</strong>
+                <small>{branchLabel}</small>
+              </span>
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
           </div>
         </header>
 

@@ -1,6 +1,4 @@
-export type Page = 'landing' | 'signin' | 'dashboard' | 'mocktests' | 'results' | 'analytics' | 'settings' | 'admin' | 'unauthorized'
-
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   BarChart3,
   BookOpen,
@@ -9,6 +7,7 @@ import {
   LogOut,
   QrCode,
   Settings,
+  ShieldCheck,
   Trophy,
   X,
   Plus,
@@ -17,24 +16,35 @@ import {
 import { authAPI, session } from '../lib/api'
 import '../dashboard.css'
 
+export type Page = 'landing' | 'signin' | 'dashboard' | 'mocktests' | 'practice' | 'results' | 'analytics' | 'settings' | 'integrity' | 'admin' | 'unauthorized'
+export type MockTestTab = 'Full Length' | 'Subject-wise' | 'Chapter-wise' | 'Previous Year'
+export interface NavigationOptions {
+  mockTestsTab?: MockTestTab
+  focusCustomPractice?: boolean
+}
+export interface MobileNavigationProps {
+  mobileNavOpen: boolean
+  onOpenMobileNav: () => void
+}
+
 interface SidebarProps {
   activePage: Page
-  onNavigate?: (page: Page) => void
+  onNavigate?: (page: Page, options?: NavigationOptions) => void
   onStartTest?: () => void
-  mobileOpen?: boolean
-  onCloseMobile?: () => void
+  mobileOpen: boolean
+  onCloseMobile: () => void
 }
 
 type AnimatedPage = Exclude<Page, 'landing' | 'signin' | 'admin' | 'unauthorized'>
-type NavItem = { icon: LucideIcon; label: string; page?: Page; secondary?: boolean; disabled?: boolean }
+type NavItem = { icon: LucideIcon; label: string; page: Page }
 
 const NAV_ITEMS: NavItem[] = [
   { icon: LayoutDashboard, label: 'Dashboard', page: 'dashboard' },
   { icon: ClipboardList, label: 'Mock Tests', page: 'mocktests' },
-  { icon: BarChart3, label: 'Result', page: 'results' },
+  { icon: BookOpen, label: 'Practice & Papers', page: 'practice' },
+  { icon: Trophy, label: 'Results', page: 'results' },
   { icon: BarChart3, label: 'Analysis', page: 'analytics' },
-  { icon: BookOpen, label: 'Study Resources', page: 'mocktests', secondary: true },
-  { icon: Trophy, label: 'Leaderboard', disabled: true },
+  { icon: ShieldCheck, label: 'Integrity', page: 'integrity' },
   { icon: Settings, label: 'Settings', page: 'settings' },
   { icon: Settings, label: 'Admin', page: 'admin' },
 ]
@@ -42,47 +52,110 @@ const NAV_ITEMS: NavItem[] = [
 const BOTTOM_NAV_ITEMS: Array<NavItem & { page: AnimatedPage }> = [
   { icon: LayoutDashboard, label: 'Home', page: 'dashboard' },
   { icon: ClipboardList, label: 'Tests', page: 'mocktests' },
-  { icon: BarChart3, label: 'Result', page: 'results' },
+  { icon: BookOpen, label: 'Practice', page: 'practice' },
+  { icon: Trophy, label: 'Results', page: 'results' },
   { icon: Settings, label: 'Profile', page: 'settings' },
 ]
 
-export default function Sidebar({ activePage, onNavigate, onStartTest, mobileOpen: controlledOpen, onCloseMobile }: SidebarProps) {
-  const [internalMobileOpen, setInternalMobileOpen] = useState(false)
-  const isMobileOpen = controlledOpen !== undefined ? controlledOpen : internalMobileOpen
+interface NavItemListProps {
+  items: NavItem[]
+  activePage: Page
+  onSelect: (page: Page) => void
+}
 
-  const closeDrawer = () => {
-    if (onCloseMobile) onCloseMobile()
-    setInternalMobileOpen(false)
-  }
+function NavItemList({ items, activePage, onSelect }: NavItemListProps) {
+  return items.map(({ icon: Icon, label, page }) => {
+    const isActive = page === activePage
+    return (
+      <button
+        key={page}
+        type="button"
+        className={`db-nav-item${isActive ? ' db-nav-item--active' : ''}`}
+        onClick={() => onSelect(page)}
+        aria-current={isActive ? 'page' : undefined}
+      >
+        <Icon size={18} aria-hidden="true" />
+        <span>{label}</span>
+      </button>
+    )
+  })
+}
+
+export default function Sidebar({
+  activePage,
+  onNavigate,
+  onStartTest,
+  mobileOpen,
+  onCloseMobile,
+}: SidebarProps) {
+  const [logoutError, setLogoutError] = useState('')
+  const [loggingOut, setLoggingOut] = useState(false)
+  const drawerRef = useRef<HTMLDivElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const user = session.get<{ role: string }>()
+  const navItems = user?.role === 'admin'
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter(item => item.page !== 'admin')
+
+  const closeDrawer = useCallback(() => {
+    onCloseMobile()
+  }, [onCloseMobile])
 
   useEffect(() => {
-    const handleToggle = () => setInternalMobileOpen(prev => !prev)
-    const handleOpen = () => setInternalMobileOpen(true)
-    const handleClose = () => setInternalMobileOpen(false)
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setInternalMobileOpen(false)
+    if (!mobileOpen) return
+
+    const drawer = drawerRef.current
+    const previouslyFocused = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+    const previousBodyOverflow = document.body.style.overflow
+    const getFocusableElements = () => drawer?.querySelectorAll<HTMLElement>(
+      'a[href], button:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    ) ?? []
+
+    document.body.style.overflow = 'hidden'
+    closeButtonRef.current?.focus()
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeDrawer()
+        return
+      }
+      if (event.key !== 'Tab') return
+
+      const focusableElements = getFocusableElements()
+      const first = focusableElements[0]
+      const last = focusableElements[focusableElements.length - 1]
+      if (drawer && !drawer.contains(document.activeElement)) {
+        event.preventDefault()
+        const target = event.shiftKey ? last : first
+        target?.focus()
+        return
+      }
+      if (!first || !last) {
+        event.preventDefault()
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
     }
 
-    window.addEventListener('cet:toggle-nav', handleToggle)
-    window.addEventListener('cet:open-nav', handleOpen)
-    window.addEventListener('cet:close-nav', handleClose)
-    window.addEventListener('keydown', handleKeyDown)
-
+    document.addEventListener('keydown', handleKeyDown)
     return () => {
-      window.removeEventListener('cet:toggle-nav', handleToggle)
-      window.removeEventListener('cet:open-nav', handleOpen)
-      window.removeEventListener('cet:close-nav', handleClose)
-      window.removeEventListener('keydown', handleKeyDown)
+      document.removeEventListener('keydown', handleKeyDown)
+      document.body.style.overflow = previousBodyOverflow
+      if (previouslyFocused?.isConnected) previouslyFocused.focus()
     }
-  }, [])
+  }, [mobileOpen, closeDrawer])
 
-  const user = session.get<{ role: string }>()
-  const isAdmin = user?.role === 'admin'
-  const navItems = isAdmin ? NAV_ITEMS : NAV_ITEMS.filter(item => item.page !== 'admin')
-
-  const handleNavClick = (page: Page) => {
+  const handleNavClick = (page: Page, options?: NavigationOptions) => {
     closeDrawer()
-    onNavigate?.(page)
+    if (options) onNavigate?.(page, options)
+    else onNavigate?.(page)
   }
 
   const handleStartTest = () => {
@@ -95,21 +168,35 @@ export default function Sidebar({ activePage, onNavigate, onStartTest, mobileOpe
   }
 
   const handleLogout = async () => {
-    closeDrawer()
+    if (loggingOut) return
+    setLoggingOut(true)
+    setLogoutError('')
     window.dispatchEvent(new CustomEvent('app:loading', { detail: true }))
     try {
       await authAPI.logout()
+      session.clear()
+      closeDrawer()
+      onNavigate?.('signin')
     } catch (error) {
-      console.warn('Logout failed, clearing local session anyway', error)
+      console.error('Logout request failed; the local session remains active.', error)
+      setLogoutError('Could not securely sign out. Check your connection and try again.')
+    } finally {
+      window.dispatchEvent(new CustomEvent('app:loading', { detail: false }))
+      setLoggingOut(false)
     }
-    session.clear()
-    window.dispatchEvent(new CustomEvent('app:loading', { detail: false }))
-    onNavigate?.('signin')
   }
+
+  const handleOpenQr = () => {
+    closeDrawer()
+    window.dispatchEvent(new CustomEvent('cet:open-qr'))
+  }
+
+  const logoutFeedback = logoutError && (
+    <p className="db-logout-error" role="alert">{logoutError}</p>
+  )
 
   return (
     <>
-      {/* ── Desktop Sidebar ──────────────────────────────── */}
       <aside className="db-sidebar">
         <a
           className="db-sidebar-brand"
@@ -127,87 +214,73 @@ export default function Sidebar({ activePage, onNavigate, onStartTest, mobileOpe
         </a>
 
         <nav className="db-sidebar-nav" aria-label="Main navigation">
-          {navItems.map(item => {
-            const Icon = item.icon
-            const isActive = !item.secondary && item.page === activePage
-            return (
-              <button
-                key={item.label}
-                type="button"
-                className={`db-nav-item${isActive ? ' db-nav-item--active' : ''}${item.disabled ? ' db-nav-item--disabled' : ''}`}
-                onClick={() => item.page && !item.disabled && onNavigate?.(item.page)}
-                disabled={item.disabled}
-                title={item.disabled ? 'Student leaderboard is not available yet.' : item.secondary ? 'Practice sets and previous-year papers' : undefined}
-                aria-current={isActive ? 'page' : undefined}
-              >
-                <Icon size={18} aria-hidden="true" />
-                <span>{item.label}</span>
-                {item.disabled && <small className="db-nav-soon">Soon</small>}
-              </button>
-            )
-          })}
+          <NavItemList
+            items={navItems}
+            activePage={activePage}
+            onSelect={page => onNavigate?.(page)}
+          />
         </nav>
 
         <div className="db-sidebar-bottom">
+          {logoutFeedback}
           <button
             type="button"
-            className="db-nav-item"
-            style={{ width: '100%', justifyContent: 'flex-start', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left', font: 'inherit', color: 'inherit', marginBottom: 4 }}
-            onClick={() => window.dispatchEvent(new CustomEvent('cet:open-qr'))}
+            className="db-nav-item db-sidebar-action"
+            onClick={handleOpenQr}
             title="Scan QR to open portal on your mobile phone or scan codes"
           >
             <QrCode size={18} aria-hidden="true" />
             <span>Phone QR</span>
           </button>
-          <button className="db-start-btn" onClick={handleStartTest}>
+          <button type="button" className="db-start-btn" onClick={handleStartTest}>
             <Plus size={17} aria-hidden="true" />
             Start New Test
           </button>
-          <a
-            href="#"
+          <button
+            type="button"
             className="db-nav-item db-logout"
-            onClick={async e => {
-              e.preventDefault()
-              await handleLogout()
-            }}
+            onClick={() => void handleLogout()}
+            disabled={loggingOut}
+            aria-busy={loggingOut}
           >
             <LogOut size={17} aria-hidden="true" />
-            <span>Logout</span>
-          </a>
+            <span>{loggingOut ? 'Signing out…' : 'Logout'}</span>
+          </button>
         </div>
       </aside>
 
-      {/* ── Mobile Overlay & Drawer ──────────────────────── */}
-      {isMobileOpen && (
+      {mobileOpen && (
         <div
           className="db-mobile-overlay"
           onClick={closeDrawer}
           role="presentation"
         >
           <div
+            ref={drawerRef}
+            id="student-navigation-drawer"
             className="db-mobile-nav"
-            onClick={e => e.stopPropagation()}
+            onClick={event => event.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            aria-label="Student Navigation Menu"
+            aria-label="Student navigation menu"
           >
             <div className="db-mobile-drawer-header">
               <a
                 className="db-sidebar-brand"
                 href="/"
                 aria-label="CET Nova home"
-                style={{ marginBottom: 0, padding: 0, textDecoration: 'none' }}
                 onClick={event => {
                   event.preventDefault()
                   handleNavClick('landing')
                 }}
               >
-                <div className="db-sidebar-logo" style={{ width: 42, height: 42 }}>
-                  <img src="/logo.png" alt="CET NOVA" style={{ width: 32, height: 32 }} />
+                <div className="db-sidebar-logo">
+                  <img src="/logo.png" alt="CET NOVA" />
                 </div>
-                <span className="db-sidebar-title" style={{ fontSize: 18 }}>CET NOVA</span>
+                <span className="db-sidebar-title">CET NOVA</span>
               </a>
               <button
+                ref={closeButtonRef}
                 type="button"
                 className="db-drawer-close-btn"
                 onClick={closeDrawer}
@@ -217,37 +290,20 @@ export default function Sidebar({ activePage, onNavigate, onStartTest, mobileOpe
               </button>
             </div>
 
-            <nav className="db-mobile-drawer-items">
-              {navItems.map(item => {
-                const Icon = item.icon
-                const isActive = !item.secondary && item.page === activePage
-                return (
-                  <button
-                    key={item.label}
-                    type="button"
-                    className={`db-nav-item${isActive ? ' db-nav-item--active' : ''}${item.disabled ? ' db-nav-item--disabled' : ''}`}
-                    onClick={() => item.page && !item.disabled && handleNavClick(item.page)}
-                    disabled={item.disabled}
-                    title={item.disabled ? 'Student leaderboard is not available yet.' : item.secondary ? 'Practice sets and previous-year papers' : undefined}
-                    aria-current={isActive ? 'page' : undefined}
-                  >
-                    <Icon size={18} aria-hidden="true" />
-                    <span>{item.label}</span>
-                    {item.disabled && <small className="db-nav-soon">Soon</small>}
-                  </button>
-                )
-              })}
+            <nav className="db-mobile-drawer-items" aria-label="Mobile navigation">
+              <NavItemList
+                items={navItems}
+                activePage={activePage}
+                onSelect={page => handleNavClick(page)}
+              />
             </nav>
 
             <div className="db-mobile-drawer-footer">
+              {logoutFeedback}
               <button
                 type="button"
-                className="db-nav-item"
-                style={{ width: '100%', justifyContent: 'flex-start', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left', font: 'inherit', color: 'inherit', marginBottom: 4 }}
-                onClick={() => {
-                  closeDrawer()
-                  window.dispatchEvent(new CustomEvent('cet:open-qr'))
-                }}
+                className="db-nav-item db-sidebar-action"
+                onClick={handleOpenQr}
               >
                 <QrCode size={18} aria-hidden="true" />
                 <span>Phone QR / Scanner</span>
@@ -263,32 +319,32 @@ export default function Sidebar({ activePage, onNavigate, onStartTest, mobileOpe
               <button
                 type="button"
                 className="db-nav-item db-logout"
-                style={{ width: '100%', justifyContent: 'flex-start' }}
-                onClick={handleLogout}
+                onClick={() => void handleLogout()}
+                disabled={loggingOut}
+                aria-busy={loggingOut}
               >
                 <LogOut size={17} aria-hidden="true" />
-                <span>Logout</span>
+                <span>{loggingOut ? 'Signing out…' : 'Logout'}</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* ── Mobile Bottom Navigation Bar ─────────────────── */}
-      <nav className="db-mobile-nav-bar" aria-label="Quick Navigation">
-        {BOTTOM_NAV_ITEMS.map(item => {
-          const isActive = activePage === item.page
-          const Icon = item.icon
+      <nav className="db-mobile-nav-bar" aria-label="Quick navigation">
+        {BOTTOM_NAV_ITEMS.map(({ icon: Icon, label, page }) => {
+          const isActive = activePage === page
           return (
             <button
-              key={item.label}
+              key={page}
               type="button"
               className={`db-mobile-nav-item${isActive ? ' db-mobile-nav-item--active' : ''}`}
-              onClick={() => onNavigate?.(item.page)}
+              onClick={() => handleNavClick(page)}
               aria-current={isActive ? 'page' : undefined}
+              aria-label={label}
             >
               <Icon size={19} aria-hidden="true" />
-              <span className="db-mobile-nav-label">{item.label}</span>
+              <span className="db-mobile-nav-label">{label}</span>
               {isActive && <span className="db-mobile-nav-dot" />}
             </button>
           )

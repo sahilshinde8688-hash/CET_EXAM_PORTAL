@@ -80,6 +80,7 @@ require.cache[dbModulePath] = dbModule
 const {
   createAdminMfaChallenge,
   getAdminMfaChallenge,
+  verifyAdminSecondFactor,
   verifyAdminMfaChallenge,
 } = require('../services/adminMfaService')
 
@@ -130,6 +131,25 @@ test('student accounts must enroll an authenticator before receiving a session',
   const result = await verifyAdminMfaChallenge(challenge.challengeToken, nextCode(challenge.manualSecret))
   assert.equal(result.valid, true)
   assert.equal(result.user.role, 'student')
+  assert.equal(result.backupCodes.length, 10)
+  assert.equal(state.user.totpEnabled, true)
+})
+
+test('teacher accounts can enroll and verify an authenticator', async () => {
+  resetState()
+  state.user = {
+    ...user,
+    id: 'teacher-1',
+    email: 'teacher@example.test',
+    role: 'teacher',
+  }
+
+  const challenge = await createAdminMfaChallenge(state.user)
+  assert.equal(challenge.setupRequired, true)
+
+  const result = await verifyAdminMfaChallenge(challenge.challengeToken, nextCode(challenge.manualSecret))
+  assert.equal(result.valid, true)
+  assert.equal(result.user.role, 'teacher')
   assert.equal(result.backupCodes.length, 10)
   assert.equal(state.user.totpEnabled, true)
 })
@@ -185,6 +205,29 @@ test('login rejects expired and replayed authenticator codes and consumes recove
   const storedChallenge = state.challenges.get(hashOpaqueToken(expiredChallenge.challengeToken))
   storedChallenge.expires_at = new Date(Date.now() - 1000).toISOString()
   assert.equal(await verifyAdminMfaChallenge(expiredChallenge.challengeToken, '000000'), null)
+})
+
+test('MFA disable accepts the current code already consumed during sign-in', async () => {
+  resetState()
+  const secret = 'JBSWY3DPEHPK3PXP'
+  const counter = Math.floor(Date.now() / 1000 / 30)
+  state.user.totpEnabled = true
+  state.user.totpSecretEncrypted = encryptTotpSecret(secret)
+  state.user.totpLastCounter = counter
+
+  assert.equal(await verifyAdminSecondFactor(state.user, getTotpCode(secret, counter)), true)
+  assert.equal(state.user.totpLastCounter, counter)
+})
+
+test('MFA disable still rejects a code from a different counter that was already used', async () => {
+  resetState()
+  const secret = 'JBSWY3DPEHPK3PXP'
+  const counter = Math.floor(Date.now() / 1000 / 30)
+  state.user.totpEnabled = true
+  state.user.totpSecretEncrypted = encryptTotpSecret(secret)
+  state.user.totpLastCounter = counter
+
+  assert.equal(await verifyAdminSecondFactor(state.user, getTotpCode(secret, counter - 1)), false)
 })
 
 test('locked administrator accounts cannot complete MFA', async () => {

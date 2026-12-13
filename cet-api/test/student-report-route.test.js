@@ -4,6 +4,7 @@ const Module = require('node:module')
 
 const db = {
   findUserById: async () => null,
+  getAllUsers: async () => [],
   updateUser: async () => null,
   getTestResultsByUserId: async () => [],
   getUsersPage: async () => ({ users: [], total: 0 }),
@@ -46,6 +47,8 @@ const temporaryPasswordStatusRoute = userRoutes.stack.find(layer => layer.route?
 const temporaryPasswordRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/temporary-password')
 const resetTemporaryPasswordRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/temporary-password/reset').route
 const resetTemporaryPasswordHandler = resetTemporaryPasswordRoute.stack[resetTemporaryPasswordRoute.stack.length - 1].handle
+const approveStudentRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/approve').route
+const approveStudentHandler = approveStudentRoute.stack[approveStudentRoute.stack.length - 1].handle
 const reviewRoute = testRoutes.stack.find(layer => layer.route?.path === '/:id/review').route
 const reviewHandler = reviewRoute.stack[reviewRoute.stack.length - 1].handle
 const myResultsRoute = testRoutes.stack.find(layer => layer.route?.path === '/my' && layer.route.methods.get).route
@@ -190,7 +193,7 @@ test('temporary-password reset requires explicit confirmation', async t => {
   assert.equal(lookupCalled, false)
 })
 
-test('admin reset generates a hashed temporary password and returns it without caching', async t => {
+test('admin reset uses the assigned MHT-CET ID as the hashed temporary password', async t => {
   t.after(() => {
     restoreDb()
     restoreEmailNotifications()
@@ -209,9 +212,9 @@ test('admin reset generates a hashed temporary password and returns it without c
     update = { id, values }
     return { ...approvedStudent, ...values }
   }
-  emailNotifications.createInitialTemporaryPassword = () => ({
-    password: 'new-temporary-password',
-    ciphertext: 'encrypted-temporary-password',
+  emailNotifications.createInitialTemporaryPassword = password => ({
+    password,
+    ciphertext: `encrypted:${password}`,
   })
   emailNotifications.sendInitialTemporaryPassword = async (...args) => {
     notification = args
@@ -227,14 +230,55 @@ test('admin reset generates a hashed temporary password and returns it without c
   assert.equal(response.statusCode, 200)
   assert.equal(response.headers['Cache-Control'], 'no-store')
   assert.equal(update.id, approvedStudent.id)
-  assert.equal(await require('bcryptjs').compare('new-temporary-password', update.values.password), true)
+  assert.equal(await require('bcryptjs').compare(approvedStudent.mhcetId, update.values.password), true)
   assert.equal(update.values.mustResetPassword, true)
-  assert.equal(update.values.initialPasswordCiphertext, 'encrypted-temporary-password')
+  assert.equal(update.values.initialPasswordCiphertext, `encrypted:${approvedStudent.mhcetId}`)
   assert.equal(update.values.mhcetPassword, null)
-  assert.equal(response.body.password, 'new-temporary-password')
+  assert.equal(response.body.password, approvedStudent.mhcetId)
   assert.equal(response.body.emailStatus, 'accepted')
-  assert.equal(notification[1], 'encrypted-temporary-password')
+  assert.equal(notification[1], `encrypted:${approvedStudent.mhcetId}`)
   assert.match(notification[2].idempotencyKey, /^student-welcome-reset:student-1:/)
+})
+
+test('student approval uses the newly assigned MHT-CET ID as the temporary password', async t => {
+  t.after(() => {
+    restoreDb()
+    restoreEmailNotifications()
+  })
+  const pendingStudent = {
+    id: 'student-2',
+    role: 'student',
+    status: 'pending',
+    name: 'Aarav',
+    email: 'aarav@example.com',
+  }
+  let update
+  let notification
+  db.findUserById = async () => pendingStudent
+  db.getAllUsers = async () => []
+  db.updateUser = async (id, values) => {
+    update = { id, values }
+    return { ...pendingStudent, ...values }
+  }
+  emailNotifications.createInitialTemporaryPassword = password => ({
+    password,
+    ciphertext: `encrypted:${password}`,
+  })
+  emailNotifications.sendInitialTemporaryPassword = async (...args) => {
+    notification = args
+    return { status: 'accepted' }
+  }
+  const response = createResponse()
+
+  await approveStudentHandler({ params: { id: pendingStudent.id } }, response)
+
+  assert.equal(response.statusCode, 200)
+  assert.match(update.values.mhcetId, /^MHC-\d{4}-\d{5}$/)
+  assert.equal(await require('bcryptjs').compare(update.values.mhcetId, update.values.password), true)
+  assert.equal(update.values.mustResetPassword, true)
+  assert.equal(update.values.initialPasswordCiphertext, `encrypted:${update.values.mhcetId}`)
+  assert.equal(response.body.mhcetId, update.values.mhcetId)
+  assert.equal(notification[1], `encrypted:${update.values.mhcetId}`)
 })
 
 test('student report is scoped to the requested student and retains assigned attempt data', async t => {

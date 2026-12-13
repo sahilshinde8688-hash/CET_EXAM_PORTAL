@@ -17,7 +17,6 @@ import {
   LogOut,
   Menu,
   Moon,
-  MoreHorizontal,
   RefreshCw,
   Search,
   Server,

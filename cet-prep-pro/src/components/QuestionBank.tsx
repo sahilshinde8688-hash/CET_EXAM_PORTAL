@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, ChangeEvent } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef, ChangeEvent } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   LayoutDashboard, PlusCircle, Upload, Search, RefreshCcw,
@@ -11,12 +11,13 @@ import { exportQuestionBankHTML } from '../lib/exportUtils'
 import { questionsAPI, questionAIToolsAPI, Question, PdfExtractResponse, PdfImportQuestion, SpreadsheetImportPreview, CetTaxonomySubject } from '../lib/api'
 import { sanitizeQuestionContent } from '../lib/questionContent'
 import RichQuestionContent from './RichQuestionContent'
-import RichQuestionEditor from './RichQuestionEditor'
 import FormattedSolution from './FormattedSolution'
-import PdfImportReview from './PdfImportReview'
-import AiNotesQuestionGenerator from './AiNotesQuestionGenerator'
 import LoadingIndicator from './LoadingIndicator'
 import '../question-bank.css'
+
+const RichQuestionEditor = lazy(() => import('./RichQuestionEditor'))
+const PdfImportReview = lazy(() => import('./PdfImportReview'))
+const AiNotesQuestionGenerator = lazy(() => import('./AiNotesQuestionGenerator'))
 
 type Tab = 'dashboard' | 'list' | 'add' | 'bulk'
 type QuestionBankProps = {
@@ -984,11 +985,13 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                       <div style={{marginTop: 8, fontSize: 12, color: 'var(--text-muted)'}}>Attached image ready to be saved with the question.</div>
                     </div>
                   )}
-                  <RichQuestionEditor
-                    value={form.text}
-                    onChange={text => setForm(current => ({ ...current, text }))}
-                    onPasteImage={uploadQuestionImage}
-                  />
+                  <Suspense fallback={<div role="status">Loading editor…</div>}>
+                    <RichQuestionEditor
+                      value={form.text}
+                      onChange={text => setForm(current => ({ ...current, text }))}
+                      onPasteImage={uploadQuestionImage}
+                    />
+                  </Suspense>
 
                   <div className="qb-live-preview">
                     <div style={{fontSize: 12, fontWeight: 700, marginBottom: 10, color: 'var(--text-muted)'}}>Live Preview</div>
@@ -1013,13 +1016,15 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                       <div className="qb-option-handle"><GripVertical size={18}/></div>
                       <div className="qb-option-input-wrap">
                         <label className="qb-label">Option {String.fromCharCode(65+i)} {form.correctIndex === i && '(Correct Answer)'}</label>
-                        <RichQuestionEditor compact value={opt} onChange={value => {
-                          setForm(current => {
-                            const options = [...current.options]
-                            options[i] = value
-                            return { ...current, options }
-                          })
-                        }} onPasteImage={uploadOptionImage} />
+                        <Suspense fallback={<div role="status">Loading editor…</div>}>
+                          <RichQuestionEditor compact value={opt} onChange={value => {
+                            setForm(current => {
+                              const options = [...current.options]
+                              options[i] = value
+                              return { ...current, options }
+                            })
+                          }} onPasteImage={uploadOptionImage} />
+                        </Suspense>
                       </div>
                       <div style={{display:'flex', flexDirection:'column', gap: 8, marginTop: 24}}>
                         <button className="qb-btn-icon" title="Mark as Correct" onClick={() => setForm({...form, correctIndex: i})}>
@@ -1041,13 +1046,15 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                 {/* Section 4: Solution */}
                 <div className="qb-card">
                   <h3 className="qb-card-title"><MessageSquare size={20}/> Detailed Solution</h3>
-                  <RichQuestionEditor
-                    value={form.solution}
-                    editorLabel="Detailed solution"
-                    placeholder="Paste or write the step-by-step solution here…"
-                    onChange={solution => setForm(current => ({ ...current, solution }))}
-                    onPasteImage={uploadSolutionImage}
-                  />
+                  <Suspense fallback={<div role="status">Loading editor…</div>}>
+                    <RichQuestionEditor
+                      value={form.solution}
+                      editorLabel="Detailed solution"
+                      placeholder="Paste or write the step-by-step solution here…"
+                      onChange={solution => setForm(current => ({ ...current, solution }))}
+                      onPasteImage={uploadSolutionImage}
+                    />
+                  </Suspense>
                   {uploadingSolutionImage && (
                     <div className="qb-image-upload-loader" style={{marginTop: 10}}>
                       <div className="qb-image-loader-spinner" />
@@ -1136,10 +1143,12 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
         {activeTab === 'bulk' && (
           <motion.div key="bulk" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.2 }}>
             {showNotesGenerator ? (
-              <AiNotesQuestionGenerator
-                onClose={() => setShowNotesGenerator(false)}
-                onCreateTest={onCreateTest}
-              />
+              <Suspense fallback={<div role="status">Loading notes generator…</div>}>
+                <AiNotesQuestionGenerator
+                  onClose={() => setShowNotesGenerator(false)}
+                  onCreateTest={onCreateTest}
+                />
+              </Suspense>
             ) : spreadsheetReview ? (
               <div className="qb-card" style={{maxWidth: 1000, margin: '0 auto', padding: 28}}>
                 <h2 style={{fontSize: 22, marginBottom: 8}}>Review spreadsheet import</h2>
@@ -1224,14 +1233,16 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                 </div>
               </div>
             ) : pdfStage === 'review' ? (
-              <PdfImportReview
-                questions={pdfQuestions}
-                meta={pdfMeta}
-                importing={importingPdf}
-                onChange={setPdfQuestions}
-                onImport={handlePdfImport}
-                onCancel={resetPdfReview}
-              />
+              <Suspense fallback={<div role="status">Loading PDF review…</div>}>
+                <PdfImportReview
+                  questions={pdfQuestions}
+                  meta={pdfMeta}
+                  importing={importingPdf}
+                  onChange={setPdfQuestions}
+                  onImport={handlePdfImport}
+                  onCancel={resetPdfReview}
+                />
+              </Suspense>
             ) : (
             <div className="qb-card" style={{maxWidth: 800, margin: '0 auto', textAlign: 'center', padding: '60px 40px'}}>
               <div style={{width: 80, height: 80, borderRadius: '50%', background: 'var(--primary-light)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px'}}>

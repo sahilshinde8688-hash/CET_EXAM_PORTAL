@@ -330,6 +330,221 @@
 .analysis-footer > span svg { color: #e8796c; }
 .analysis-footer button { border: 0; color: #dd6357; background: none; font: 650 9px 'Public Sans', Inter, sans-serif; cursor: pointer; }
 
+:root[data-theme='dark'] .analysis-page {
+  --analysis-ink: #f1f5f9;
+  --analysis-muted: #94a3b8;
+  --analysis-line: #334155;
+  --analysis-surface: #151f32;
+  --analysis-bg: #0b1120;
+  --analysis-green: #34d399;
+  --analysis-red: #f87171;
+  color-scheme: dark;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-header,
+:root[data-theme='dark'] .analysis-page .analysis-hero,
+:root[data-theme='dark'] .analysis-page .analysis-metric,
+:root[data-theme='dark'] .analysis-page .analysis-card,
+:root[data-theme='dark'] .analysis-page .analysis-subject-card,
+:root[data-theme='dark'] .analysis-page .analysis-question,
+:root[data-theme='dark'] .analysis-page .analysis-question-summary,
+:root[data-theme='dark'] .analysis-page .analysis-booklet-banner,
+:root[data-theme='dark'] .analysis-page .analysis-ai-loading,
+:root[data-theme='dark'] .analysis-page .analysis-coach-verdict {
+  background: var(--analysis-surface);
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-tabs {
+  background: rgba(11, 17, 32, .96);
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-result-picker select,
+:root[data-theme='dark'] .analysis-page .analysis-button:not(.analysis-button--primary),
+:root[data-theme='dark'] .analysis-page .analysis-score-ring > div,
+:root[data-theme='dark'] .analysis-page .analysis-filter-tabs button:hover {
+  border-color: var(--analysis-line);
+  color: var(--analysis-ink);
+  background: #1e293b;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-coach-preview {
+  background: linear-gradient(105deg, var(--analysis-surface), #1b2435);
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-coach-banner {
+  border-color: #493536;
+  background: linear-gradient(110deg, var(--analysis-surface), #28212a);
+}
+
+:root[data-theme='dark'] .analysis-page :is(
+  .analysis-breadcrumb,
+  .analysis-breadcrumb button,
+  .analysis-student-chip,
+  .analysis-subtitle,
+  .analysis-score-line > span,
+  .analysis-score-caption,
+  .analysis-percentile,
+  .analysis-score-ring span,
+  .analysis-hero-stats > div > span,
+  .analysis-hero-stats strong small,
+  .analysis-hero-stats > div > small,
+  .analysis-metric-label,
+  .analysis-metric > small,
+  .analysis-subject-bar > div:first-child span,
+  .analysis-subject-bar small,
+  .analysis-pacing-total,
+  .analysis-coach-preview p:last-child,
+  .analysis-section-title > div > p:last-child,
+  .analysis-subject-card-name,
+  .analysis-subject-card-meta,
+  .analysis-subject-card-counts,
+  .analysis-sort-note,
+  .analysis-chapter-name small,
+  .analysis-chapter-value small,
+  .analysis-chapter-detail,
+  .analysis-coach-banner p:last-child,
+  .analysis-ai-loading,
+  .analysis-ai-metrics article > span,
+  .analysis-ai-metrics article > small,
+  .analysis-ai-columns ul,
+  .analysis-action-plan article > p,
+  .analysis-coach-verdict,
+  .analysis-question-heading p:last-child,
+  .analysis-question-count,
+  .analysis-booklet-banner p:last-child,
+  .analysis-filter-tabs button,
+  .analysis-question-label small,
+  .analysis-question-marks,
+  .analysis-question-prompt,
+  .analysis-option,
+  .analysis-option-letter,
+  .analysis-answer-row small,
+  .analysis-reference-solution,
+  .analysis-ai-solution,
+  .analysis-solution-note,
+  .analysis-inline-empty,
+  .analysis-empty-inline,
+  .analysis-empty p,
+  .analysis-footer
+) {
+  color: var(--analysis-muted);
+}
+
+:root[data-theme='dark'] .analysis-page :is(.analysis-breadcrumb strong, .analysis-percentile strong, .analysis-question-count strong, .analysis-empty-inline strong) {
+  color: var(--analysis-ink);
+}
+
+:root[data-theme='dark'] .analysis-page :is(
+  .analysis-tab > span,
+  .analysis-performance-badge,
+  .analysis-percentile,
+  .analysis-metric-icon,
+  .analysis-question-number,
+  .analysis-option-letter,
+  .analysis-status--unattempted
+) {
+  border-color: var(--analysis-line);
+  color: var(--analysis-muted);
+  background: #1e293b;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-tab { color: var(--analysis-muted); }
+:root[data-theme='dark'] .analysis-page .analysis-progress { background: #334155; }
+:root[data-theme='dark'] .analysis-page .analysis-score-ring { background: conic-gradient(var(--analysis-accent) var(--score-percent), #334155 var(--score-percent)); }
+
+:root[data-theme='dark'] .analysis-page :is(.analysis-coach-mark, .analysis-booklet-icon, .analysis-heading-icon, .analysis-subject-card-icon) {
+  background: #38282d;
+}
+
+:root[data-theme='dark'] .analysis-page :is(.analysis-performance-badge.is-strong, .analysis-status--correct, .analysis-chapter:has(.is-strong) .analysis-chapter-badge, .analysis-option.is-correct) {
+  border-color: #285447;
+  color: #6ee7b7;
+  background: #16352f;
+}
+
+:root[data-theme='dark'] .analysis-page :is(.analysis-performance-badge.is-steady, .analysis-chapter:has(.is-average) .analysis-chapter-badge) {
+  border-color: #55452d;
+  color: #fbbf69;
+  background: #332b20;
+}
+
+:root[data-theme='dark'] .analysis-page :is(.analysis-performance-badge.is-focus, .analysis-status--incorrect, .analysis-option.is-selected:not(.is-correct), .analysis-ai-error) {
+  border-color: #57383b;
+  color: #fca5a5;
+  background: #352327;
+}
+
+:root[data-theme='dark'] .analysis-page :is(.analysis-metric--accent .analysis-metric-icon, .analysis-filter-tabs button.is-active, .analysis-chapter:has(.is-low) .analysis-chapter-badge, .analysis-option.is-selected:not(.is-correct) .analysis-option-letter) {
+  border-color: #57383b;
+  color: #ff8b7b;
+  background: #352327;
+}
+
+:root[data-theme='dark'] .analysis-page :is(.analysis-metric--success .analysis-metric-icon, .analysis-option.is-correct .analysis-option-letter) {
+  background: #16352f;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-metric--error .analysis-metric-icon {
+  background: #352327;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-review-warning {
+  border-color: #55452d;
+  color: #fbbf69;
+  background: #332b20;
+}
+
+:root[data-theme='dark'] .analysis-page :is(.analysis-inline-empty, .analysis-empty-inline) {
+  border-color: var(--analysis-line);
+  background: #1e293b;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-empty-icon {
+  background: #38282d;
+}
+
+:root[data-theme='dark'] .analysis-page :is(.analysis-pacing-card > p, .analysis-diagnosis-card > p:last-child, .analysis-filter-tabs button > span) {
+  color: var(--analysis-muted);
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-option.is-correct .analysis-option-note {
+  color: #6ee7b7;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-option.is-selected:not(.is-correct) .analysis-option-note {
+  color: #fca5a5;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-ai-solution h4 {
+  color: #fbbf69;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-answer-row,
+:root[data-theme='dark'] .analysis-page .analysis-action-plan article {
+  border-color: var(--analysis-line);
+  background: #1e293b;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-reference-solution,
+:root[data-theme='dark'] .analysis-page .analysis-ai-solution {
+  border-color: #493b36;
+  color: #cbd5e1;
+  background: #282721;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-chapter,
+:root[data-theme='dark'] .analysis-page .analysis-chapter:last-child {
+  border-color: var(--analysis-line);
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-skeleton {
+  background: #1e293b;
+}
+
+:root[data-theme='dark'] .analysis-page .analysis-skeleton::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .08), transparent);
+}
+
 @media (max-width: 1100px) {
   .analysis-hero { grid-template-columns: minmax(0, 1fr) auto; gap: 22px; }
   .analysis-hero-stats { grid-column: 1 / -1; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 16px 0 0; border-top: 1px solid #edf0f2; }

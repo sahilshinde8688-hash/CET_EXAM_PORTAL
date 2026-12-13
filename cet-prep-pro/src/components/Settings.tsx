@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent } from 'react'
-import { type Page } from './Sidebar'
+import type { MobileNavigationProps, Page } from './Sidebar'
 import ImageCropModal from './ImageCropModal'
-import { authAPI, session, testsAPI, usersAPI, type AuthUser, type TestResult } from '../lib/api'
+import { authAPI, session, testsAPI, usersAPI, type AuthenticatorSetup, type AuthUser, type TestResult } from '../lib/api'
+import { getAchievementBadges, getQuestionCount } from '../lib/achievementBadges'
 import '../settings.css'
 
-interface SettingsProps { onNavigate?: (page: Page) => void }
+interface SettingsProps extends MobileNavigationProps { onNavigate?: (page: Page) => void }
 
 interface ProfileForm {
   name: string
@@ -44,15 +45,6 @@ const formatAttemptDate = (value: string) => {
     : date.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
-const getQuestionCount = (result: TestResult) => {
-  const correct = finiteNumber(result.correct)
-  const incorrect = finiteNumber(result.incorrect)
-  if (correct !== null && incorrect !== null) return Math.max(0, correct + incorrect)
-
-  const total = finiteNumber(result.totalQuestions) ?? result.questionIds?.length ?? Object.keys(result.answers || {}).length
-  return Math.max(0, total - (finiteNumber(result.unanswered) ?? 0))
-}
-
 const getAttemptDay = (value: string) => {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return null
@@ -76,7 +68,7 @@ const getCurrentStreak = (results: TestResult[]) => {
 
 const getInitials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase() || 'S'
 
-export default function Settings({ onNavigate }: SettingsProps) {
+export default function Settings({ onNavigate, mobileNavOpen, onOpenMobileNav }: SettingsProps) {
   const [user, setUser] = useState<AuthUser | null>(() => session.get<AuthUser>())
   const [results, setResults] = useState<TestResult[]>([])
   const [query, setQuery] = useState('')
@@ -94,6 +86,13 @@ export default function Settings({ onNavigate }: SettingsProps) {
   const [passwordSaving, setPasswordSaving] = useState(false)
   const [passwordError, setPasswordError] = useState('')
   const [passwordMessage, setPasswordMessage] = useState('')
+  const [authenticatorMode, setAuthenticatorMode] = useState<'enable' | 'disable' | null>(null)
+  const [authenticatorSetup, setAuthenticatorSetup] = useState<AuthenticatorSetup | null>(null)
+  const [authenticatorPassword, setAuthenticatorPassword] = useState('')
+  const [authenticatorCode, setAuthenticatorCode] = useState('')
+  const [authenticatorError, setAuthenticatorError] = useState('')
+  const [authenticatorBusy, setAuthenticatorBusy] = useState(false)
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
   const [loggingOut, setLoggingOut] = useState(false)
   const heroPatternRef = useRef<HTMLDivElement>(null)
 
@@ -176,20 +175,7 @@ export default function Settings({ onNavigate }: SettingsProps) {
     .filter(result => `${result.testName} ${result.subject}`.toLowerCase().includes(query.trim().toLowerCase()))
     .slice(0, 5)
 
-  const achievements = [
-    { icon: 'flag', title: 'First test', detail: 'Complete your first mock test', tone: 'blue', earned: results.length >= 1 },
-    { icon: 'task_alt', title: '5 tests', detail: 'Complete 5 mock tests', tone: 'purple', earned: results.length >= 5 },
-    { icon: 'workspace_premium', title: '10 tests', detail: 'Complete 10 mock tests', tone: 'amber', earned: results.length >= 10 },
-    { icon: 'emoji_events', title: '25 tests', detail: 'Complete 25 mock tests', tone: 'blue', earned: results.length >= 25 },
-    { icon: 'quiz', title: '100 solved', detail: 'Solve 100 questions', tone: 'green', earned: questionsSolved >= 100 },
-    { icon: 'military_tech', title: '500 solved', detail: 'Solve 500 questions', tone: 'purple', earned: questionsSolved >= 500 },
-    { icon: 'school', title: '1,000 solved', detail: 'Solve 1,000 questions', tone: 'blue', earned: questionsSolved >= 1000 },
-    { icon: 'workspace_premium', title: '2,500 solved', detail: 'Solve 2,500 questions', tone: 'amber', earned: questionsSolved >= 2500 },
-    { icon: 'verified', title: '80% accuracy', detail: 'Reach 80% recorded answer accuracy', tone: 'green', earned: overallAccuracy !== null && overallAccuracy >= 80 },
-    { icon: 'target', title: '90% accuracy', detail: 'Reach 90% recorded answer accuracy', tone: 'cyan', earned: overallAccuracy !== null && overallAccuracy >= 90 },
-    { icon: 'local_fire_department', title: '7-day streak', detail: 'Complete tests on 7 consecutive days', tone: 'amber', earned: studyStreak >= 7 },
-    { icon: 'military_tech', title: 'Top performer', detail: 'Reach the 90th percentile in a test', tone: 'purple', earned: results.some(result => (finiteNumber(result.percentile) ?? 0) >= 90) },
-  ]
+  const achievements = getAchievementBadges(results)
   const earnedAchievementCount = achievements.filter(achievement => achievement.earned).length
 
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
@@ -311,6 +297,93 @@ export default function Settings({ onNavigate }: SettingsProps) {
     }
   }
 
+  const startAuthenticatorSetup = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setAuthenticatorError('')
+    setAuthenticatorBusy(true)
+    try {
+      setAuthenticatorSetup(await authAPI.startAuthenticatorSetup(authenticatorPassword))
+      setAuthenticatorPassword('')
+    } catch (error) {
+      setAuthenticatorError(error instanceof Error ? error.message : 'Unable to start authenticator setup.')
+    } finally {
+      setAuthenticatorBusy(false)
+    }
+  }
+
+  const enableAuthenticator = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!authenticatorSetup) return
+    setAuthenticatorError('')
+    setAuthenticatorBusy(true)
+    try {
+      const result = await authAPI.verifyAuthenticatorSetup(authenticatorSetup.challengeToken, authenticatorCode)
+      setUser(current => {
+        if (!current) return current
+        const updated = { ...current, totpEnabled: true }
+        session.save(updated)
+        return updated
+      })
+      setRecoveryCodes(result.backupCodes)
+      setAuthenticatorSetup(null)
+      setAuthenticatorMode(null)
+      setAuthenticatorCode('')
+    } catch (error) {
+      setAuthenticatorError(error instanceof Error ? error.message : 'Unable to verify the authenticator code.')
+    } finally {
+      setAuthenticatorBusy(false)
+    }
+  }
+
+  const disableAuthenticator = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setAuthenticatorError('')
+    setAuthenticatorBusy(true)
+    try {
+      await authAPI.disableAuthenticator(authenticatorPassword, authenticatorCode)
+      setUser(current => {
+        if (!current) return current
+        const updated = { ...current, totpEnabled: false }
+        session.save(updated)
+        return updated
+      })
+      setAuthenticatorPassword('')
+      setAuthenticatorCode('')
+      setAuthenticatorMode(null)
+    } catch (error) {
+      setAuthenticatorError(error instanceof Error ? error.message : 'Unable to disable authenticator protection.')
+    } finally {
+      setAuthenticatorBusy(false)
+    }
+  }
+
+  const cancelAuthenticatorSetup = async () => {
+    if (authenticatorSetup) {
+      setAuthenticatorBusy(true)
+      try {
+        await authAPI.cancelAuthenticatorSetup(authenticatorSetup.challengeToken)
+      } catch (error) {
+        setAuthenticatorError(error instanceof Error ? error.message : 'Unable to cancel authenticator setup.')
+        setAuthenticatorBusy(false)
+        return
+      }
+      setAuthenticatorBusy(false)
+    }
+    setAuthenticatorSetup(null)
+    setAuthenticatorPassword('')
+    setAuthenticatorCode('')
+    setAuthenticatorError('')
+    setAuthenticatorMode(null)
+  }
+
+  const openAuthenticatorSettings = () => {
+    setAuthenticatorMode(user?.totpEnabled ? 'disable' : 'enable')
+    setAuthenticatorPassword('')
+    setAuthenticatorCode('')
+    setAuthenticatorError('')
+    setRecoveryCodes([])
+  }
+
   const logout = async () => {
     setLoggingOut(true)
     window.dispatchEvent(new CustomEvent('app:loading', { detail: true }))
@@ -369,8 +442,10 @@ export default function Settings({ onNavigate }: SettingsProps) {
           <button
             type="button"
             className="profile-mobile-menu-btn"
-            onClick={() => window.dispatchEvent(new CustomEvent('cet:toggle-nav'))}
-            aria-label="Toggle navigation menu"
+            onClick={onOpenMobileNav}
+            aria-label="Open navigation menu"
+            aria-expanded={mobileNavOpen}
+            aria-controls="student-navigation-drawer"
           >
             <span className="material-symbols-outlined">menu</span>
           </button>
@@ -505,6 +580,120 @@ export default function Settings({ onNavigate }: SettingsProps) {
                   <span className="profile-neutral-status">Not tracked</span>
                 </div>
                 <div className="profile-security-row">
+                  <span className="material-symbols-outlined" aria-hidden="true">phonelink_lock</span>
+                  <div>
+                    <strong>Google Authenticator</strong>
+                    <small>{user?.role === 'admin'
+                      ? 'Authenticator protection is required for administrator accounts.'
+                      : 'Use a time-based code when signing in. You can turn this protection on or off.'}</small>
+                  </div>
+                  {user?.role === 'admin' ? (
+                    <span className="profile-neutral-status">Required</span>
+                  ) : (
+                    <div className="profile-authenticator-controls">
+                      <span className={`profile-neutral-status${user?.totpEnabled ? ' profile-authenticator-on' : ''}`}>
+                        {loading ? 'Checking…' : user?.totpEnabled ? 'On' : 'Off'}
+                      </span>
+                      <button
+                        type="button"
+                        className="profile-text-button"
+                        onClick={openAuthenticatorSettings}
+                        disabled={loading || authenticatorBusy}
+                      >
+                        {user?.totpEnabled ? 'Turn off' : 'Turn on'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {authenticatorMode === 'enable' && !authenticatorSetup && (
+                  <form className="profile-mfa-form" onSubmit={startAuthenticatorSetup}>
+                    <label htmlFor="profile-authenticator-password">Current password</label>
+                    <input
+                      id="profile-authenticator-password"
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      value={authenticatorPassword}
+                      onChange={event => setAuthenticatorPassword(event.target.value)}
+                    />
+                    <p>Confirm your password to generate a QR code. The code expires after five minutes.</p>
+                    {authenticatorError && <p className="profile-form-error" role="alert">{authenticatorError}</p>}
+                    <div className="profile-mfa-actions">
+                      <button type="button" className="profile-secondary-btn" onClick={cancelAuthenticatorSetup} disabled={authenticatorBusy}>Cancel</button>
+                      <button className="profile-primary-btn" type="submit" disabled={authenticatorBusy}>
+                        {authenticatorBusy ? 'Preparing…' : 'Continue'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+                {authenticatorMode === 'enable' && authenticatorSetup && (
+                  <div className="profile-mfa-form">
+                    <p>Scan this QR code with Google Authenticator, then enter the six-digit code it displays.</p>
+                    <img className="profile-authenticator-qr" src={authenticatorSetup.qrCodeDataUrl} alt="Authenticator setup QR code" />
+                    <p className="profile-authenticator-secret">Can’t scan it? Enter this key manually: <strong>{authenticatorSetup.manualSecret}</strong></p>
+                    <form onSubmit={enableAuthenticator}>
+                      <label htmlFor="profile-authenticator-setup-code">Authenticator code</label>
+                      <input
+                        id="profile-authenticator-setup-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        pattern="[0-9]{6}"
+                        maxLength={6}
+                        required
+                        value={authenticatorCode}
+                        onChange={event => setAuthenticatorCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                      />
+                      {authenticatorError && <p className="profile-form-error" role="alert">{authenticatorError}</p>}
+                      <div className="profile-mfa-actions">
+                        <button type="button" className="profile-secondary-btn" onClick={cancelAuthenticatorSetup} disabled={authenticatorBusy}>Cancel setup</button>
+                        <button className="profile-primary-btn" type="submit" disabled={authenticatorBusy || authenticatorCode.length !== 6}>
+                          {authenticatorBusy ? 'Verifying…' : 'Verify and turn on'}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+                {authenticatorMode === 'disable' && (
+                  <form className="profile-mfa-form" onSubmit={disableAuthenticator}>
+                    <label htmlFor="profile-authenticator-disable-password">Current password</label>
+                    <input
+                      id="profile-authenticator-disable-password"
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      value={authenticatorPassword}
+                      onChange={event => setAuthenticatorPassword(event.target.value)}
+                    />
+                    <label htmlFor="profile-authenticator-disable-code">Authenticator or recovery code</label>
+                    <input
+                      id="profile-authenticator-disable-code"
+                      type="text"
+                      autoComplete="one-time-code"
+                      maxLength={64}
+                      required
+                      value={authenticatorCode}
+                      onChange={event => setAuthenticatorCode(event.target.value)}
+                    />
+                    <p>Confirm your password and a current authenticator code to turn off two-step sign-in.</p>
+                    {authenticatorError && <p className="profile-form-error" role="alert">{authenticatorError}</p>}
+                    <div className="profile-mfa-actions">
+                      <button type="button" className="profile-secondary-btn" onClick={cancelAuthenticatorSetup} disabled={authenticatorBusy}>Cancel</button>
+                      <button className="profile-primary-btn" type="submit" disabled={authenticatorBusy}>
+                        {authenticatorBusy ? 'Turning off…' : 'Turn off authenticator'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+                {recoveryCodes.length > 0 && (
+                  <div className="profile-recovery-codes" role="status">
+                    <strong>Save your recovery codes now</strong>
+                    <p>Each code can be used once if you lose access to your authenticator. They won’t be shown again.</p>
+                    <ul>{recoveryCodes.map(code => <li key={code}>{code}</li>)}</ul>
+                    <button type="button" className="profile-secondary-btn" onClick={() => setRecoveryCodes([])}>Done</button>
+                  </div>
+                )}
+                <div className="profile-security-row">
                   <span className="material-symbols-outlined" aria-hidden="true">lock</span>
                   <div><strong>Password</strong><small>Choose a new password for your CET NOVA account.</small></div>
                   <button type="button" className="profile-text-button" onClick={() => { setPasswordError(''); setPasswordMessage(''); setPasswordOpen(open => !open) }}>
@@ -617,26 +806,36 @@ export default function Settings({ onNavigate }: SettingsProps) {
           <section className="profile-card profile-achievements-card">
             <div className="profile-card-heading">
               <div><p className="profile-section-kicker">Milestones</p><h2>Achievement badges</h2></div>
-              <span className="profile-badge-count" aria-label={`${loading ? 'Loading' : earnedAchievementCount} of 12 badges earned`}>
-                {loading ? '—' : earnedAchievementCount}<span> / 12 earned</span>
+              <span className="profile-badge-count" aria-label={`${loading ? 'Loading' : earnedAchievementCount} of 25 badges earned`}>
+                {loading ? '—' : earnedAchievementCount}<span> / 25 earned</span>
               </span>
             </div>
-            <p className="profile-badge-caption">Unlocked from your recorded CET NOVA test activity</p>
+            <p className="profile-badge-caption">Badges use your recorded activity. Rank and cross-batch awards need verified data.</p>
             <div className="profile-achievement-grid">
               {achievements.map(achievement => (
                 <article
-                  className={`profile-achievement${achievement.earned ? ' is-earned' : ' is-locked'}`}
-                  key={achievement.title}
-                  aria-label={`${achievement.title}: ${achievement.earned ? 'earned' : 'locked'}. ${achievement.detail}`}
+                  className={`profile-achievement${achievement.earned ? ' is-earned' : ' is-locked'}${achievement.requiresLeaderboard ? ' is-leaderboard-pending' : ''}`}
+                  key={achievement.id}
                 >
-                  <span className={`profile-achievement-emblem profile-achievement-emblem--${achievement.tone}`} aria-hidden="true">
-                    <span className="material-symbols-outlined">{achievement.icon}</span>
-                    {!achievement.earned && <span className="material-symbols-outlined profile-achievement-lock">lock</span>}
+                  <span className="profile-achievement-art">
+                    <img
+                      src={`${import.meta.env.BASE_URL}achievement-badges/${achievement.id}.webp`}
+                      alt={`${achievement.title}: ${achievement.detail}`}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    {!achievement.earned && <span className="material-symbols-outlined profile-achievement-lock" aria-hidden="true">lock</span>}
                   </span>
-                  <strong>{achievement.title}</strong>
-                  <small>{achievement.detail}</small>
                   <span className={`profile-achievement-status${achievement.earned ? ' is-earned' : ''}`}>
-                    {achievement.earned ? 'Earned' : 'Locked'}
+                    {achievement.earned
+                      ? 'Earned'
+                      : achievement.requiresLeaderboard
+                        ? 'Rankings pending'
+                        : achievement.pendingReason === 'batch-history'
+                          ? 'Batch data pending'
+                          : achievement.pendingReason === 'other-badges'
+                            ? 'Other badges required'
+                            : 'Locked'}
                   </span>
                 </article>
               ))}
