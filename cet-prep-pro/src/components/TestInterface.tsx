@@ -9,6 +9,7 @@ import FullscreenWarningModal from './FullscreenWarningModal'
 import SubmissionAnimation from './SubmissionAnimation'
 import { useFullscreenGuard } from '../lib/useFullscreenGuard'
 import { selectConfiguredQuestions } from '../lib/mockTestQuestionSet'
+import { getQuestionMarks } from '../lib/questionMarks'
 import '../mocktests.css'
 import '../results.css'
 import '../testInterface.css'
@@ -58,7 +59,7 @@ const normalizeQuestion = (question: Partial<Question> & { [key: string]: any })
   options: Array.isArray(question.options) ? question.options : [],
   solution: question.solution,
   correctIndex: Number(question.correctIndex ?? 0),
-  marks: Number(question.marks ?? 2),
+  marks: getQuestionMarks(question.subject, Number(question.marks ?? 2)),
   negativeMarks: Number(question.negativeMarks ?? 0),
   difficulty: (question.difficulty as Question['difficulty']) || 'Easy',
   isActive: question.isActive !== false,
@@ -192,7 +193,6 @@ export default function TestInterface({
 
   const [submitted, setSubmitted] = useState(reviewMode)
   const [assignedResult, setAssignedResult] = useState<TestResult | null>(null)
-  const [savedResult, setSavedResult] = useState<TestResult | null>(null)
   const [savedResultId, setSavedResultId] = useState<string | undefined>(reviewResultId)
   const [assignedReviewLoaded, setAssignedReviewLoaded] = useState(false)
   const [assignedReviewError, setAssignedReviewError] = useState<string | null>(null)
@@ -292,9 +292,11 @@ export default function TestInterface({
   const [lightboxImage, setLightboxImage] = useState<string | null>(null)
   const [showSuccessPage, setShowSuccessPage] = useState(false)
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false)
-  const [showSubmissionAnimation, setShowSubmissionAnimation] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [reviewQuestionsLoaded, setReviewQuestionsLoaded] = useState(false)
+  const [reviewQuestionsError, setReviewQuestionsError] = useState('')
+  const reviewRequestIdRef = useRef(0)
   const [expiryNoticeVisible, setExpiryNoticeVisible] = useState(false)
   const autoExpirySubmitStartedRef = useRef(false)
   const [showResultPage, setShowResultPage] = useState(reviewMode)
@@ -310,21 +312,12 @@ export default function TestInterface({
   const [reportNote, setReportNote] = useState('')
   const [reportSuccess, setReportSuccess] = useState(false)
   const assignedReviewMode = Boolean(assignedAttempt && submitted && assignedReviewLoaded && !showResultPage && !showSuccessPage)
-  const isReviewMode = reviewMode || assignedReviewMode
+  const isReviewMode = reviewMode || submitted || assignedReviewMode
 
   // Full-screen guard — active only during the live exam (not review/result/loading)
   const examActive = !reviewMode && !submitted && !loading && !showResultPage && !showSuccessPage
   const { warningType, fullscreenSupported, timerPaused: guardTimerPaused, requestFullscreen, dismissFocusWarning } = useFullscreenGuard(examActive)
   const timerPaused = guardTimerPaused && !assignedMode
-
-  useEffect(() => {
-    if (!showSubmissionAnimation) return
-    const successTimer = window.setTimeout(() => {
-      setShowSubmissionAnimation(false)
-      setShowSuccessPage(true)
-    }, 5000)
-    return () => window.clearTimeout(successTimer)
-  }, [showSubmissionAnimation])
 
   // Load user data on mount
   useEffect(() => {
@@ -427,8 +420,33 @@ export default function TestInterface({
     }
   }
 
+  const loadSubmittedReview = (resultId: string) => {
+    const requestId = ++reviewRequestIdRef.current
+    setReviewQuestionsLoaded(false)
+    setReviewQuestionsError('')
+    void testsAPI.getReview(resultId).then(review => {
+      if (requestId !== reviewRequestIdRef.current) return
+      if (!Array.isArray(review.questions) || review.questions.length === 0) {
+        throw new Error('No question review is available for this submitted test.')
+      }
+      setQuestions(review.questions.map(normalizeQuestion))
+      setAnswers(review.result.answers || {})
+      setReviewQuestionsLoaded(true)
+    }).catch(reviewError => {
+      if (requestId !== reviewRequestIdRef.current) return
+      console.error('Failed to load submitted test review:', reviewError)
+      setReviewQuestionsError(reviewError instanceof Error
+        ? reviewError.message
+        : 'Question-by-question review is temporarily unavailable.')
+    })
+  }
+
+  useEffect(() => () => {
+    reviewRequestIdRef.current += 1
+  }, [])
+
   const submitTest = async () => {
-    if (isSubmitting) return
+    if (isSubmitting || submitted || reviewMode) return
     setIsSubmitting(true)
     setSubmitError(null)
     if (assignedAttempt) {
@@ -438,7 +456,6 @@ export default function TestInterface({
         const submittedResult = response.result || null
         setAssignedResult(submittedResult)
         if (submittedResult) {
-          setSavedResult(submittedResult)
           setSavedResultId(submittedResult._id)
           setResult({
             total: Number(submittedResult.totalQuestions ?? assignedAttempt.questions.length),
@@ -451,8 +468,14 @@ export default function TestInterface({
             maxScore: Number(submittedResult.totalMarks ?? assignedAttempt.attempt.totalMarks),
             duration: Number(submittedResult.duration ?? getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt)),
           })
-          try {
-            const review = await testsAPI.getReview(submittedResult._id)
+          const reviewRequestId = ++reviewRequestIdRef.current
+          setAssignedReviewLoaded(false)
+          setAssignedReviewError('')
+          void testsAPI.getReview(submittedResult._id).then(review => {
+            if (reviewRequestId !== reviewRequestIdRef.current) return
+            if (!Array.isArray(review.questions) || review.questions.length === 0) {
+              throw new Error('No question review is available for this submitted test.')
+            }
             setQuestions(review.questions.map(normalizeQuestion))
             setAnswers(review.result.answers || {})
             setAssignedResult(review.result)
@@ -468,23 +491,26 @@ export default function TestInterface({
               maxScore: Number(review.result.totalMarks ?? assignedAttempt.attempt.totalMarks),
               duration: Number(review.result.duration ?? getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt)),
             })
-          } catch (reviewError) {
+          }).catch(reviewError => {
+            if (reviewRequestId !== reviewRequestIdRef.current) return
             console.error('Failed to load assigned test review:', reviewError)
             setAssignedReviewError(reviewError instanceof Error ? reviewError.message : 'Question-by-question review is temporarily unavailable.')
-          }
+          })
         }
         setSubmitted(true)
         sessionStorage.removeItem(`cet_assigned_marked_${assignedAttempt.attempt._id}`)
         sessionStorage.removeItem(`cet_assigned_question_${assignedAttempt.attempt._id}`)
-        await onAssignedSubmitted?.()
+        void Promise.resolve().then(() => onAssignedSubmitted?.()).catch(refreshError => {
+          console.error('Failed to refresh assigned tests after submission:', refreshError)
+        })
         if (document.fullscreenElement && document.exitFullscreen) {
-          await document.exitFullscreen().catch(() => {})
+          void document.exitFullscreen().catch(fullscreenError => {
+            console.error('Failed to exit fullscreen after test submission:', fullscreenError)
+          })
         }
         if (submittedResult) {
           setConfirmationId(`CONF-${Date.now()}-${Math.random().toString(36).slice(2, 11).toUpperCase()}`)
-        }
-        if (submittedResult || autoExpirySubmitStartedRef.current) {
-          setShowSubmissionAnimation(true)
+          setShowSuccessPage(true)
         }
       } catch (error) {
         console.error('Failed to submit assigned mock test:', error)
@@ -555,7 +581,6 @@ export default function TestInterface({
         totalQuestions: resultData.total,
       })
       sessionStorage.removeItem(submissionStorageKey)
-      setSavedResult(savedResult)
       setSavedResultId(savedResult._id)
       setSubmitted(true)
 
@@ -583,14 +608,7 @@ export default function TestInterface({
         maxScore: Number(savedResult.totalMarks ?? resultData.maxScore),
         duration: Number(savedResult.duration ?? resultData.duration),
       })
-      try {
-        const review = await testsAPI.getReview(savedResult._id)
-        if (Array.isArray(review.questions)) {
-          setQuestions(review.questions.map(normalizeQuestion))
-        }
-      } catch (reviewError) {
-        console.error('Failed to load submitted test review:', reviewError)
-      }
+      loadSubmittedReview(savedResult._id)
       onResultSaved?.(savedResult)
     } catch (error) {
       console.error('Failed to save test result:', error)
@@ -605,12 +623,14 @@ export default function TestInterface({
     
     // Exit fullscreen when test is submitted
     if (document.fullscreenElement && document.exitFullscreen) {
-      await document.exitFullscreen().catch(() => {})
+      void document.exitFullscreen().catch(fullscreenError => {
+        console.error('Failed to exit fullscreen after test submission:', fullscreenError)
+      })
     }
     
     const newConfirmationId = `CONF-${Date.now()}-${Math.random().toString(36).slice(2, 11).toUpperCase()}`
     setConfirmationId(newConfirmationId)
-    setShowSubmissionAnimation(true)
+    setShowSuccessPage(true)
     setIsSubmitting(false)
   }
 
@@ -627,10 +647,13 @@ export default function TestInterface({
   const handleRetakeExam = () => {
     // Reset all state for retake
     autoExpirySubmitStartedRef.current = false
+    reviewRequestIdRef.current += 1
     setExpiryNoticeVisible(false)
     setAnswers({})
     setMarked({})
     setVisitedQuestionIds(new Set())
+    setReviewQuestionsLoaded(false)
+    setReviewQuestionsError('')
     setTimeRemaining(durationMinutes * 60)
     setTimeElapsed(0)
     setSubmitted(false)
@@ -682,7 +705,10 @@ export default function TestInterface({
         }
         const normalizedQuestions = data.map(normalizeQuestion)
         if (reviewMode) {
-          if (!cancelled) setQuestions(normalizedQuestions)
+          if (!cancelled) {
+            setQuestions(normalizedQuestions)
+            setReviewQuestionsLoaded(true)
+          }
         } else {
           let nextQuestions: Question[]
           if (configuredQuestionIds.length > 0) {
@@ -824,12 +850,12 @@ export default function TestInterface({
   const currentQuestion = questions[currentIndex]
 
   const selectOption = (index: number) => {
-    if (!currentQuestion) return
+    if (isReviewMode || !currentQuestion) return
     setAnswers(prev => ({ ...prev, [currentQuestion._id]: index }))
   }
 
   const toggleMarked = () => {
-    if (!currentQuestion) return
+    if (isReviewMode || !currentQuestion) return
     setMarked(prev => ({ ...prev, [currentQuestion._id]: !prev[currentQuestion._id] }))
   }
 
@@ -993,10 +1019,12 @@ export default function TestInterface({
     )
   }
 
-  if (assignedAttempt && submitted && showSubmissionAnimation) {
+  if (isSubmitting) {
     return (
       <SubmissionAnimation
-        message={autoExpirySubmitStartedRef.current ? 'Your assigned time is over. Your test has been submitted.' : undefined}
+        message={autoExpirySubmitStartedRef.current
+          ? 'Your assigned time is over. Submitting your test...'
+          : 'Submitting your answers...'}
       />
     )
   }
@@ -1046,10 +1074,15 @@ export default function TestInterface({
           })}
         </div>
       </div>
-    ) : undefined
+    ) : assignedReviewError ? (
+      <p role="alert" style={{ color: 'var(--color-error)' }}>
+        Your score is available, but question review could not be loaded: {assignedReviewError}
+      </p>
+    ) : (
+      <p role="status">Loading question review...</p>
+    )
     return (
       <>
-        {assignedReviewError && <p role="alert" style={{ margin: '12px 24px', color: 'var(--color-error)' }}>Your score is available, but question review could not be loaded: {assignedReviewError}</p>}
         <ExamResultDashboard
           onClose={onClose}
           onRetakeExam={() => onAssignedRetake?.()}
@@ -1074,8 +1107,6 @@ export default function TestInterface({
           questions={assignedReviewLoaded ? questions : []}
           answers={assignedReviewLoaded ? answers : {}}
           resultId={assignedResult?._id || savedResultId}
-          resultData={assignedResult || savedResult}
-          testId={assignedAttempt.assignment.mockTestId}
           onSelectQuestion={(index) => {
             setCurrentIndex(index)
             setShowResultPage(false)
@@ -1211,7 +1242,7 @@ export default function TestInterface({
           </div>
         </div>
         <div className="test-qgrid">
-          {questions.map((q, i) => {
+          {reviewQuestionsLoaded ? questions.map((q, i) => {
             const state = getQuestionResultState(i)
             return (
               <button
@@ -1226,7 +1257,18 @@ export default function TestInterface({
                 {i + 1}
               </button>
             )
-          })}
+          }) : reviewQuestionsError ? (
+            <div role="alert" style={{ gridColumn: '1 / -1' }}>
+              <p>Question review could not be loaded: {reviewQuestionsError}</p>
+              {savedResultId && (
+                <button type="button" className="test-submit-btn" onClick={() => loadSubmittedReview(savedResultId)}>
+                  Retry question review
+                </button>
+              )}
+            </div>
+          ) : (
+            <p role="status" style={{ gridColumn: '1 / -1' }}>Loading question review...</p>
+          )}
         </div>
       </div>
     )
@@ -1254,11 +1296,9 @@ export default function TestInterface({
         canRetake={true}
         hasPassed={hasPassed}
         analyticsGrid={analyticsGridContent}
-        questions={questions}
-        answers={answers}
+        questions={reviewQuestionsLoaded ? questions : []}
+        answers={reviewQuestionsLoaded ? answers : {}}
         resultId={savedResultId}
-        resultData={assignedResult || savedResult}
-        testId={mockTestId}
         onSelectQuestion={(idx) => {
           setCurrentIndex(idx)
           setShowResultPage(false)
@@ -1474,7 +1514,9 @@ export default function TestInterface({
                     return (
                       <button
                         key={i}
+                        type="button"
                         className={`test-option ${optionClass}`}
+                        disabled={isReviewMode}
                         onClick={() => !isReviewMode && selectOption(i)}
                       >
                         <div className="test-option-letter">
@@ -1683,8 +1725,6 @@ export default function TestInterface({
         </div>
       )}
 
-      {showSubmissionAnimation && <SubmissionAnimation />}
-
       <footer className="test-footer">
         <div className="test-footer-left">
           <button
@@ -1696,14 +1736,16 @@ export default function TestInterface({
             <span className="btn-label-desktop">Previous</span>
             <span className="btn-label-mobile">Prev</span>
           </button>
-          <button 
-            className={`test-nav-btn test-nav-btn--mark ${isCurrentMarked ? 'test-nav-btn--mark-active' : ''}`} 
-            onClick={toggleMarked}
-          >
-            <span className="material-symbols-outlined">{isCurrentMarked ? 'bookmark' : 'bookmark_add'}</span>
-            <span className="btn-label-desktop">{isCurrentMarked ? 'Marked for Review' : 'Mark for Review'}</span>
-            <span className="btn-label-mobile">{isCurrentMarked ? 'Marked' : 'Mark'}</span>
-          </button>
+          {!isReviewMode && (
+            <button
+              className={`test-nav-btn test-nav-btn--mark ${isCurrentMarked ? 'test-nav-btn--mark-active' : ''}`}
+              onClick={toggleMarked}
+            >
+              <span className="material-symbols-outlined">{isCurrentMarked ? 'bookmark' : 'bookmark_add'}</span>
+              <span className="btn-label-desktop">{isCurrentMarked ? 'Marked for Review' : 'Mark for Review'}</span>
+              <span className="btn-label-mobile">{isCurrentMarked ? 'Marked' : 'Mark'}</span>
+            </button>
+          )}
         </div>
         <div className="test-footer-right">
           {!isReviewMode && (

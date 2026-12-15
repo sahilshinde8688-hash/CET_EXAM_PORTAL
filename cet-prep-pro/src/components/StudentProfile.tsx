@@ -13,11 +13,6 @@ export default function StudentProfile({ studentId, onBack }: Props) {
   const [results, setResults] = useState<StudentReportResult[]>([])
   const [loading, setLoading] = useState(true)
   const [profileError, setProfileError] = useState('')
-  const [reportLoading, setReportLoading] = useState(false)
-  const [reportError, setReportError] = useState('')
-  const [reportSuccess, setReportSuccess] = useState('')
-  const [reportFrom, setReportFrom] = useState('')
-  const [reportTo, setReportTo] = useState('')
   const [sendingSetupEmail, setSendingSetupEmail] = useState(false)
   const [loadingTemporaryPassword, setLoadingTemporaryPassword] = useState(false)
   const [resettingTemporaryPassword, setResettingTemporaryPassword] = useState(false)
@@ -254,30 +249,6 @@ export default function StudentProfile({ studentId, onBack }: Props) {
     }
   }
 
-  const handleDownloadReport = async () => {
-    if (!student || (reportFrom && reportTo && reportFrom > reportTo)) {
-      setReportError(reportFrom && reportTo ? 'The report start date must be before the end date.' : '')
-      return
-    }
-    setReportLoading(true)
-    setReportError('')
-    setReportSuccess('')
-    try {
-      const id = student._id || student.id || studentId
-      const report = await usersAPI.getStudentReport(id, reportFrom || undefined, reportTo || undefined)
-      if (!report.results.length && !report.attempts.length && !report.assignments.length) {
-        throw new Error('No test or assignment data is available for this student in the selected period.')
-      }
-      const { downloadStudentReportPdf } = await import('../lib/studentReportPdf')
-      await downloadStudentReportPdf(report)
-      setReportSuccess('Student report downloaded.')
-    } catch (error) {
-      console.error('Failed to generate student report:', error)
-      setReportError(error instanceof Error ? error.message : 'Could not generate the student report. Please try again.')
-    } finally {
-      setReportLoading(false)
-    }
-  }
 
   if (loading) return <GlobalLoader message="Loading student details" />
 
@@ -332,32 +303,13 @@ export default function StudentProfile({ studentId, onBack }: Props) {
         </button>
         {credentialMessage && <p className="sp-credential-message" role="status">{credentialMessage}</p>}
       </div>
-      <div className="sp-sidebar-actions"><button className="sp-sidebar-btn sp-sidebar-btn--primary" onClick={openEditModal}><span className="material-symbols-outlined">edit</span> Edit Profile</button><button className="sp-sidebar-btn" onClick={() => void handleDownloadReport()} disabled={reportLoading}><span className="material-symbols-outlined">{reportLoading ? 'hourglass_top' : 'download'}</span> {reportLoading ? 'Generating Report…' : 'Download Report'}</button><button className="sp-sidebar-btn" onClick={() => window.print()}><span className="material-symbols-outlined">print</span> Print Profile</button></div>
-      <div className="sp-report-range">
-        <label>Report period (optional)</label>
-        <div>
-          <input type="date" aria-label="Report start date" value={reportFrom} max={reportTo || undefined} onChange={event => setReportFrom(event.target.value)} />
-          <input type="date" aria-label="Report end date" value={reportTo} min={reportFrom || undefined} onChange={event => setReportTo(event.target.value)} />
-        </div>
-        {reportError && <p role="alert">{reportError}</p>}
-        {reportSuccess && <p role="status">{reportSuccess}</p>}
-      </div>
+      <div className="sp-sidebar-actions"><button className="sp-sidebar-btn sp-sidebar-btn--primary" onClick={openEditModal}><span className="material-symbols-outlined">edit</span> Edit Profile</button><button className="sp-sidebar-btn" onClick={() => window.print()}><span className="material-symbols-outlined">print</span> Print Profile</button></div>
       <div className="sp-sidebar-bottom"><div className="sp-mentor"><div className="sp-mentor-icon"><span className="material-symbols-outlined">support_agent</span></div><div><p className="sp-mentor-label">Assigned Mentor</p><p className="sp-mentor-name">Not assigned</p></div></div></div>
     </aside>
 
     <main className="sp-main">
       <header className="sp-header"><div className="sp-header-left"><button className="sp-back-btn" onClick={onBack}><span className="material-symbols-outlined">arrow_back</span></button><div className="sp-search"><span className="material-symbols-outlined sp-search-icon">search</span><input className="sp-search-input" placeholder="Search tests, subjects, or logs…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} /></div><div className="sp-filter-chip" style={{ cursor: 'pointer', position: 'relative' }} onClick={() => setShowTimeDropdown(!showTimeDropdown)}><span className="material-symbols-outlined">calendar_today</span><span>{timeFilterLabel}</span>{showTimeDropdown && <div className="sp-time-dropdown" style={{ position: 'absolute', top: '100%', left: 0, background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)', zIndex: 50, minWidth: '140px', marginTop: '4px' }}>{(['all', '30d', '7d'] as const).map(opt =>       <div key={opt} onClick={e => { e.stopPropagation(); setTimeFilter(opt); setShowTimeDropdown(false) }} style={{ padding: '8px 14px', cursor: 'pointer', fontSize: '13px', fontWeight: timeFilter === opt ? 700 : 400, color: timeFilter === opt ? 'var(--color-primary)' : 'var(--color-text-primary)', background: timeFilter === opt ? 'var(--color-surface)' : 'transparent' }}>{opt === 'all' ? 'All Time' : opt === '30d' ? 'Last 30 Days' : 'Last 7 Days'}</div>)}</div>}</div></div><div className="sp-header-right"><button className="sp-export-btn" onClick={() => downloadTestHistoryCSV(results, student.name)}><span className="material-symbols-outlined">table_view</span> Export</button></div></header>
       <div className="sp-content">
-        <div className="sp-report-mobile">
-          <label>Report period (optional)</label>
-          <div>
-            <input type="date" aria-label="Report start date" value={reportFrom} max={reportTo || undefined} onChange={event => setReportFrom(event.target.value)} />
-            <input type="date" aria-label="Report end date" value={reportTo} min={reportFrom || undefined} onChange={event => setReportTo(event.target.value)} />
-          </div>
-          <button className="sp-sidebar-btn sp-sidebar-btn--primary" onClick={() => void handleDownloadReport()} disabled={reportLoading}><span className="material-symbols-outlined">{reportLoading ? 'hourglass_top' : 'download'}</span> {reportLoading ? 'Generating Report…' : 'Download Report'}</button>
-          {reportError && <p role="alert">{reportError}</p>}
-          {reportSuccess && <p role="status">{reportSuccess}</p>}
-        </div>
         <div className="sp-grid sp-grid--overview"><div className="sp-card sp-card--bio"><h3 className="sp-card-title"><span className="material-symbols-outlined sp-title-icon">person</span> Detailed Bio</h3><div className="sp-bio-grid"><div className="sp-bio-col"><div className="sp-bio-item"><p className="sp-bio-label">Registration Date</p><p className="sp-bio-value">{formatDate(student.createdAt)}</p></div><div className="sp-bio-item"><p className="sp-bio-label">Email Address</p><p className="sp-bio-value sp-link">{student.email}</p></div><div className="sp-bio-item"><p className="sp-bio-label">Contact Number</p><p className="sp-bio-value">{student.phone || '—'}</p></div></div><div className="sp-bio-col"><div className="sp-bio-item"><p className="sp-bio-label">MHT-CET ID</p><p className="sp-bio-value">{student.mhcetId || '—'}</p></div><div className="sp-bio-item"><p className="sp-bio-label">Branch</p><p className="sp-bio-value">{student.branch || '—'}</p></div><div className="sp-bio-item"><p className="sp-bio-label">Status</p><p className="sp-bio-value">{student.status?.toUpperCase() || '—'}</p></div></div></div></div><div className="sp-kpi-col"><div className="sp-kpi-card sp-kpi--primary"><span className="sp-kpi-label">Average Percentile</span><h4 className="sp-kpi-value">{averagePercentile.toFixed(1)}%</h4><div className="sp-kpi-badge">{results.length} completed test{results.length === 1 ? '' : 's'}</div></div><div className="sp-grid-2"><div className="sp-card sp-card--stat"><p className="sp-stat-label">Tests Done</p><p className="sp-stat-value">{results.length}</p></div><div className="sp-card sp-card--stat"><p className="sp-stat-label">Average Score</p><p className="sp-stat-value">{averageScore.toFixed(0)}<span className="sp-stat-sub">/{results[0]?.totalMarks || 0}</span></p></div></div></div></div>
 
         <div className="sp-grid sp-grid--analytics"><div className="sp-card"><div className="sp-card-header"><div><h3 className="sp-card-title">Score Trends</h3><p className="sp-card-sub">Based on completed tests</p></div></div>{results.length ? <div className="sp-bars">{results.slice(0, 7).reverse().map(result => <div className="sp-bar sp-bar--primary" key={result.id} style={{ height: `${Math.max(8, result.score / Math.max(1, result.totalMarks) * 100)}%` }} title={`${result.testName}: ${result.score}/${result.totalMarks}`} />)}</div> : <div className="sp-profile-empty">No test scores recorded yet.</div>}</div><div className="sp-card"><h3 className="sp-card-title">Subject-wise Proficiency</h3>{subjectScores.length ? <div className="sp-progress-list">{subjectScores.map(item => <div className="sp-progress-item" key={item.subject}><div className="sp-progress-header"><span>{item.subject}</span><span className="sp-progress-pct sp-progress-pct--primary">{item.percentage}%</span></div><div className="sp-progress-track"><div className="sp-progress-fill sp-progress-fill--primary" style={{ width: `${item.percentage}%` }} /></div></div>)}<div className="sp-stats-2"><div className="sp-stat-box"><p className="sp-stat-box-label">Accuracy</p><p className="sp-stat-box-value">{accuracy}%</p></div><div className="sp-stat-box"><p className="sp-stat-box-label">Time/Ques</p><p className="sp-stat-box-value">{averageTime}s</p></div></div></div> : <div className="sp-profile-empty">No subject scores recorded yet.</div>}</div></div>

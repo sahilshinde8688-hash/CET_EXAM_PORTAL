@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { AlertTriangle, BookOpenCheck, FileText, Plus, RefreshCw, ShieldCheck, Trash2, Upload, X } from 'lucide-react'
-import type { MobileNavigationProps } from './Sidebar'
+import type { MobileNavigationProps, Page } from './Sidebar'
+import StudentTopbar from './StudentTopbar'
 import {
   integrityAPI,
   session,
@@ -12,7 +13,9 @@ import {
 } from '../lib/api'
 import '../integrity.css'
 
-type IntegrityPortalProps = MobileNavigationProps
+interface IntegrityPortalProps extends MobileNavigationProps {
+  onNavigate?: (page: Page) => void
+}
 
 type IntegrityTab = 'assignments' | 'submissions' | 'review' | 'scopes'
 
@@ -25,7 +28,7 @@ const dateTime = (value: string) => {
     : '—'
 }
 
-export default function IntegrityPortal({ mobileNavOpen, onOpenMobileNav }: IntegrityPortalProps) {
+export default function IntegrityPortal({ onNavigate, mobileNavOpen, onOpenMobileNav }: IntegrityPortalProps) {
   const currentUser = session.get<AuthUser>()
   const role = currentUser?.role || 'student'
   const isStudent = role === 'student'
@@ -310,14 +313,13 @@ export default function IntegrityPortal({ mobileNavOpen, onOpenMobileNav }: Inte
   return (
     <div className="db-root ip-root">
       <main className="db-main ip-main">
+        <StudentTopbar
+          pageTitle="Academic integrity"
+          onNavigate={onNavigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={onOpenMobileNav}
+        />
         <div className="db-content ip-content">
-          <div className="ip-mobile-bar">
-            <button type="button" className="ip-menu-button" onClick={onOpenMobileNav} aria-expanded={mobileNavOpen}>
-              <span className="material-symbols-outlined">menu</span>
-              Menu
-            </button>
-            <span>CET NOVA</span>
-          </div>
           <header className="ip-header">
             <div className="ip-header-mark"><ShieldCheck size={23} /></div>
             <div>

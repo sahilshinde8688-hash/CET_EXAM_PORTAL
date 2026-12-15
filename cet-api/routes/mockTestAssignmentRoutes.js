@@ -319,6 +319,36 @@ const publicAssignmentForStudent = assignment => {
   const { studentIds, createdBy, ...publicAssignment } = assignment
   return publicAssignment
 }
+const getMockTestChapterNames = (test, questions) => {
+  const chapters = new Map()
+  const addChapter = value => {
+    if (typeof value !== 'string' || !value.trim()) return
+    const name = value.trim()
+    const key = name.toLocaleLowerCase()
+    if (!chapters.has(key)) chapters.set(key, name)
+  }
+  const addChapters = value => {
+    if (Array.isArray(value)) value.forEach(addChapter)
+    else addChapter(value)
+  }
+
+  const config = test?.config
+  if (config && typeof config === 'object' && !Array.isArray(config)) {
+    addChapter(config.chapter)
+    addChapters(config.chapters)
+    if (Array.isArray(config.sections)) {
+      for (const section of config.sections) {
+        if (!section || typeof section !== 'object' || Array.isArray(section)) continue
+        addChapter(section.chapter)
+        addChapters(section.chapters)
+      }
+    }
+  }
+
+  questions.forEach(question => addChapter(question.chapter))
+  if (chapters.size === 0) questions.forEach(question => addChapter(question.topic))
+  return Array.from(chapters.values())
+}
 const attemptForResultVisibility = (attempt, canViewResult) => {
   if (canViewResult) return attempt
   const { score, resultId, ...safeAttempt } = attempt
@@ -395,6 +425,7 @@ studentRouter.get('/assigned', apiLimiter, async (req, res) => {
         ...publicAssignmentForStudent(assignment),
         subject: test?.subject || '',
         examType: test?.examType || assignment.examType,
+        chapters: getMockTestChapterNames(test, assignedQuestions),
         questionCount: assignedQuestions.length,
         totalMarks: assignedQuestions.reduce((total, question) => total + (Number(question.marks) || 0), 0),
         status,

@@ -589,8 +589,10 @@ export default function App() {
   const studentPages: Page[] = ['dashboard', 'mocktests', 'practice', 'results', 'analytics', 'settings', 'integrity']
   return (
     <>
-    {page !== 'landing' && page !== 'signin' && page !== 'dashboard' && (
-      <ThemeToggle className={page === 'mocktests' ? 'mt-theme-toggle' : undefined} />
+    {!studentPages.includes(page) && page !== 'landing' && page !== 'signin' && (
+      <ThemeToggle
+        className={page === 'admin' ? 'app-theme-toggle' : undefined}
+      />
     )}
     {studentPages.includes(page) && (
       <Sidebar
@@ -647,6 +649,7 @@ export default function App() {
       )}
       {page === 'integrity' && (
         <IntegrityPortal
+          onNavigate={navigate}
           mobileNavOpen={mobileNavOpen}
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />

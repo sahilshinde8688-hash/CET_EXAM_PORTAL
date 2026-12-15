@@ -4,10 +4,10 @@ import {
   CalendarDays,
   ClipboardList,
   Layers3,
-  Menu,
   Sparkles,
 } from 'lucide-react'
 import type { MobileNavigationProps, NavigationOptions, Page } from './Sidebar'
+import StudentTopbar from './StudentTopbar'
 import './practicePapers.css'
 
 interface PracticePapersPageProps extends MobileNavigationProps {
@@ -49,20 +49,17 @@ export default function PracticePapersPage({ onNavigate, mobileNavOpen, onOpenMo
   return (
     <div className="db-root practice-hub-root">
       <main className="db-main practice-hub-main">
+        <StudentTopbar
+          pageTitle="Practice & Papers"
+          onNavigate={onNavigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={onOpenMobileNav}
+        />
+
         <div className="practice-hub-content">
-          <button
-            type="button"
-            className="practice-hub-menu"
-            onClick={onOpenMobileNav}
-            aria-label="Open navigation menu"
-            aria-expanded={mobileNavOpen}
-            aria-controls="student-navigation-drawer"
-          >
-            <Menu size={20} aria-hidden="true" />
-          </button>
           <header className="practice-hub-header">
             <p className="practice-hub-eyebrow">YOUR PREPARATION, YOUR PACE</p>
-            <h1>Practice &amp; Papers</h1>
+            <h2>Practice with purpose</h2>
             <p>Choose a format that fits what you want to work on today.</p>
           </header>
 

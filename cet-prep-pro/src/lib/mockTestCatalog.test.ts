@@ -4,6 +4,8 @@ import type { MockTest, Question } from './api'
 import {
   getMockTestCategory,
   getMockTestMaximumMarks,
+  getMockTestSearchMetadata,
+  getMockTestSubjectCoverage,
   normalizeMockTestSubject,
   selectCustomPracticeQuestionIds,
 } from './mockTestCatalog'
@@ -55,16 +57,41 @@ describe('mock test catalog metadata', () => {
     expect(normalizeMockTestSubject('Maths')).toBe('Mathematics')
   })
 
+  it('filters mixed tests using each section subject, not just its display name', () => {
+    expect(getMockTestSubjectCoverage(makeTest({
+      subject: 'Mixed',
+      config: {
+        sections: [
+          { name: 'Section A', subject: 'Physics' },
+          { name: 'Section B', subject: 'Maths' },
+        ],
+      },
+    }))).toEqual(['Physics', 'Mathematics'])
+  })
+
+  it('includes chapter and topic metadata in searchable test text', () => {
+    expect(getMockTestSearchMetadata(makeTest({
+      config: {
+        chapters: ['Mechanics'],
+        sections: [{ name: 'Section A', chapter: 'Optics', topics: ['Wave motion'] }],
+      },
+    }))).toBe('Mechanics Section A Optics Wave motion')
+  })
+
   it('computes a maximum only when section marking data exists', () => {
     expect(getMockTestMaximumMarks(makeTest({
       config: {
         sections: [
-          { questionIds: ['q1', 'q2'], positiveMarks: 2 },
-          { questionIds: ['q3'], positiveMarks: 4 },
+          { subject: 'Physics', questionIds: ['q1', 'q2'], positiveMarks: 4 },
+          { subject: 'Mathematics', questionIds: ['q3'], positiveMarks: 4 },
         ],
       },
-    }))).toBe(8)
+    }))).toBe(4)
     expect(getMockTestMaximumMarks(makeTest({ config: {} }))).toBeNull()
+    expect(getMockTestMaximumMarks(makeTest({
+      subject: 'Mixed',
+      config: { sections: [{ questionIds: ['q1'], positiveMarks: 4 }] },
+    }))).toBeNull()
   })
 })
 

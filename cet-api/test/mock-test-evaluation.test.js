@@ -39,10 +39,42 @@ test('scores answers against the randomized option order and stores canonical an
     timeSpent: 20,
   }, { mockTestName: 'CET practice' })
 
-  assert.equal(result.score, 3)
+  assert.equal(result.score, 2)
+  assert.equal(result.totalMarks, 2)
   assert.equal(result.correct, 1)
   assert.equal(result.incorrect, 0)
   assert.deepEqual(result.answers, { 'question-1': 2 })
+})
+
+test('uses fixed one-mark science questions and two-mark mathematics questions', async () => {
+  questions = [
+    { _id: 'physics', subject: 'Physics', marks: 4, negativeMarks: 0, correctIndex: 0, options: ['A', 'B'] },
+    { _id: 'chemistry', subject: 'Chemistry', marks: 4, negativeMarks: 0, correctIndex: 0, options: ['A', 'B'] },
+    { _id: 'biology', subject: 'Biology', marks: 4, negativeMarks: 0, correctIndex: 0, options: ['A', 'B'] },
+    { _id: 'mathematics', subject: 'Mathematics', marks: 4, negativeMarks: 0, correctIndex: 0, options: ['A', 'B'] },
+  ]
+
+  const result = await evaluateMockTestAttempt({
+    _id: 'attempt-science-math',
+    studentId: 'student-1',
+    questionIds: ['physics', 'chemistry', 'biology', 'mathematics'],
+    optionOrders: {
+      physics: [0, 1],
+      chemistry: [0, 1],
+      biology: [0, 1],
+      mathematics: [0, 1],
+    },
+    answers: {
+      physics: 0,
+      chemistry: 0,
+      biology: 0,
+      mathematics: 0,
+    },
+    timeSpent: 30,
+  }, { mockTestName: 'CET practice' })
+
+  assert.equal(result.score, 5)
+  assert.equal(result.totalMarks, 5)
 })
 
 test('negative marking never reduces total or subject scores below zero', async () => {
@@ -66,7 +98,7 @@ test('negative marking never reduces total or subject scores below zero', async 
   assert.deepEqual(result.subjectWiseScores, [{
     subject: 'Physics',
     score: 0,
-    maxScore: 4,
+    maxScore: 2,
     percentage: 0,
   }])
 })

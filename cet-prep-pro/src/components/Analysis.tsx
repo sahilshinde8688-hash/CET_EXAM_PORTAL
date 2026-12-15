@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import type { MobileNavigationProps, Page } from './Sidebar'
+import StudentTopbar from './StudentTopbar'
 import FormattedSolution from './FormattedSolution'
 import RichQuestionContent from './RichQuestionContent'
 import {
@@ -362,16 +363,9 @@ export default function Analysis({ onNavigate, mobileNavOpen, onOpenMobileNav }:
       const review = await testsAPI.getReview(result._id)
       if (review.result._id !== result._id) throw new Error('The returned review does not match this result.')
       if (!review.questions.length) throw new Error('There are no questions available for this result yet.')
-      const { downloadSolutionsBookletPdf } = await import('../lib/solutionsBookletPdfDocument')
-      await downloadSolutionsBookletPdf({
-        testName: result.testName,
-        testId: result.mockTestId || result._id,
-        candidateName: user?.name || 'Student',
-        rollNumber: user?.mhcetId || '',
-        result: review.result,
-        questions: review.questions,
-      })
-      setActionMessage('Your solutions booklet has been downloaded.')
+      const { downloadStudentSolutionsBookletHtml } = await import('../lib/studentSolutionsBookletHtml')
+      await downloadStudentSolutionsBookletHtml(review.result, user, review.questions)
+      setActionMessage('Your HTML solutions booklet has been downloaded.')
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'The booklet could not be generated. Please try again.')
     } finally {
@@ -536,43 +530,23 @@ export default function Analysis({ onNavigate, mobileNavOpen, onOpenMobileNav }:
 
   return (
     <div className="analysis-page">
-      <header className="analysis-header">
-        <button
-          type="button"
-          className="analysis-menu-button"
-          onClick={onOpenMobileNav}
-          aria-label="Open navigation menu"
-          aria-expanded={mobileNavOpen}
-          aria-controls="student-navigation-drawer"
-        >
-          <span className="material-symbols-outlined">menu</span>
-        </button>
-        <a className="analysis-brand" href="/" onClick={event => {
-          event.preventDefault()
-          onNavigate?.('landing')
-        }}>
-          <img src="/logo.png" alt="CET NOVA" />
-          <span>CET NOVA</span>
-        </a>
-        <nav className="analysis-breadcrumb" aria-label="Breadcrumb">
-          <button type="button" onClick={() => onNavigate?.('dashboard')}>Dashboard</button>
-          <span>/</span>
-          <button type="button" onClick={() => onNavigate?.('results')}>My Results</button>
-          <span>/</span>
-          <strong>Test Analysis</strong>
-        </nav>
-        <div className="analysis-header-actions">
+      <StudentTopbar
+        pageTitle="Test Analysis"
+        eyebrow="CET NOVA · RESULTS"
+        onNavigate={onNavigate}
+        mobileNavOpen={mobileNavOpen}
+        onOpenMobileNav={onOpenMobileNav}
+      />
+
+      <main className="analysis-main">
+        <div className="analysis-header-actions analysis-page-actions">
           <button type="button" className="analysis-button analysis-button--quiet" onClick={() => onNavigate?.('results')}>
             <ArrowLeft size={16} /> Back to results
           </button>
           <button type="button" className="analysis-button analysis-button--quiet analysis-print" onClick={() => window.print()}>
-            <FileText size={16} /> Print / Save PDF
+            <FileText size={16} /> Print Report
           </button>
-          {user?.name && <span className="analysis-student-chip">{user.name}</span>}
         </div>
-      </header>
-
-      <main className="analysis-main">
         {loadingResults ? (
           <section className="analysis-loading" aria-label="Loading test results" aria-busy="true">
             <div className="analysis-skeleton analysis-skeleton--title" />
@@ -856,7 +830,7 @@ export default function Analysis({ onNavigate, mobileNavOpen, onOpenMobileNav }:
                 {activeTab === 'solutions' ? (
                   <div className="analysis-booklet-banner">
                     <div className="analysis-booklet-icon"><BookOpen size={22} /></div>
-                    <div><p className="analysis-eyebrow">SOLUTION BOOKLET</p><h2>Complete solutions for {result.testName}</h2><p>Download a branded PDF with your result summary, questions, verified answers, and available explanations.</p></div>
+                    <div><p className="analysis-eyebrow">SOLUTION BOOKLET</p><h2>Complete solutions for {result.testName}</h2><p>Download an HTML booklet with your result summary, questions, verified answers, and available explanations.</p></div>
                     <button type="button" className="analysis-button analysis-button--primary" onClick={() => void downloadBooklet()} disabled={bookletLoading || loadingReview || !totalQuestions}>
                       {bookletLoading ? <LoaderCircle size={17} className="analysis-spin" /> : <ArrowDownToLine size={17} />}
                       {bookletLoading ? 'Preparing booklet…' : 'Download booklet'}

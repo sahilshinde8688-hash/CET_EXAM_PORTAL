@@ -1,6 +1,4 @@
-import { useEffect, useRef } from 'react'
-import lottie from 'lottie-web'
-import successAnimation from '../assets/success.json'
+import { Check } from 'lucide-react'
 
 interface ExamSuccessProps {
   onClose: () => void
@@ -29,26 +27,12 @@ export default function ExamSuccessPage({
   timeTaken,
   confirmationId,
 }: ExamSuccessProps) {
-  const animationContainer = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!animationContainer.current) return
-    const animation = lottie.loadAnimation({
-      container: animationContainer.current,
-      renderer: 'svg',
-      loop: true,
-      autoplay: true,
-      animationData: successAnimation,
-    })
-
-    return () => animation.destroy()
-  }, [])
-
   return (
     <div className="test-success-root">
       <div className="test-success-container">
         <div className="test-success-card">
-          <div ref={animationContainer} className="test-success-animation" aria-hidden="true" />
+          <div className="test-success-mark" aria-hidden="true"><Check size={38} strokeWidth={2.5} /></div>
+          <span className="test-success-status">Submission confirmed</span>
           <h1 className="test-success-title">Exam Submitted Successfully!</h1>
           <p className="test-success-message">
             Your answers have been securely submitted. You can view your result under the Results section.
@@ -70,7 +54,10 @@ export default function ExamSuccessPage({
               </div>
             ))}
           </div>
-          <p className="test-success-confirmation">Confirmation ID: {confirmationId}</p>
+          <div className="test-success-confirmation">
+            <span>Confirmation ID</span>
+            <strong>{confirmationId}</strong>
+          </div>
           <div className="test-success-actions">
             <button type="button" className="test-success-btn test-success-btn--primary" onClick={onViewDashboard}>
               <span className="material-symbols-outlined">analytics</span>

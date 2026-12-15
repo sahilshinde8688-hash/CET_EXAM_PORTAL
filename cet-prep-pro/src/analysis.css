@@ -63,6 +63,7 @@
 .analysis-breadcrumb button:hover { color: var(--analysis-accent); }
 .analysis-breadcrumb strong { overflow: hidden; color: var(--analysis-ink); font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .analysis-header-actions { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 9px; }
+.analysis-page-actions { margin-bottom: 16px; }
 .analysis-student-chip { max-width: 150px; overflow: hidden; margin-left: 7px; color: #647082; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 
 .analysis-main { width: min(100%, 1440px); margin: 0 auto; padding: 30px clamp(18px, 4vw, 54px) 42px; }

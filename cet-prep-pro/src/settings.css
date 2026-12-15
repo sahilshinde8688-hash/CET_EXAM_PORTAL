@@ -1692,6 +1692,12 @@
   margin: 24px auto 54px;
 }
 
+.profile-page-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
 .profile-stat-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -352,6 +352,7 @@ export default function AiNotesQuestionGenerator({ onClose, onCreateTest }: Gene
         </button>
       </div>
 
+
       {!questions.length && (
         <div className="qb-ai-config">
           <div className="qb-ai-drop" onClick={() => fileInputRef.current?.click()} onDragOver={event => event.preventDefault()}

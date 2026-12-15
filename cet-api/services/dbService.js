@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs')
 const supabase = require('../config/supabase')
 const { createQuestionHash } = require('../utils/questionHash')
 const { sanitizeQuestionContent } = require('../utils/questionContent')
+const { getFixedMarksForSubject } = require('../utils/questionMarks')
 const { getEffectiveAdminRole } = require('../utils/adminRoles')
 const {
   DEFAULT_SESSION_INACTIVITY_TIMEOUT_SECONDS,
@@ -796,7 +797,10 @@ const getQuestions = async (filters = {}, { isAdmin = false } = {}) => {
 
   const { data, error } = await query
   if (error) throw error
-  const rawList = (data || []).map(questionToCamel)
+  const rawList = (data || []).map(questionToCamel).map(question => {
+    const marks = getFixedMarksForSubject(question.subject)
+    return marks === undefined ? question : { ...question, marks }
+  })
   if (isAdmin) {
     return rawList
   }
@@ -814,7 +818,9 @@ const getQuestionById = async (id, { isAdmin = false } = {}) => {
   const { data, error } = await supabase.from('questions').select(fields).eq(column, lookupId).single()
   if (error || !data) return null
   const q = questionToCamel(data)
-  return isAdmin ? q : sanitizeQuestion(q)
+  const marks = getFixedMarksForSubject(q.subject)
+  const normalizedQuestion = marks === undefined ? q : { ...q, marks }
+  return isAdmin ? normalizedQuestion : sanitizeQuestion(normalizedQuestion)
 }
 
 const createQuestion = async (qData, { includeClassificationMetadata = true } = {}) => {
@@ -830,7 +836,7 @@ const createQuestion = async (qData, { includeClassificationMetadata = true } = 
     options: (qData.options || []).map(sanitizeQuestionContent),
     correct_index: Number(qData.correctIndex),
     solution: sanitizeQuestionContent(qData.solution),
-    marks: qData.marks !== undefined ? Number(qData.marks) : 2,
+    marks: getFixedMarksForSubject(qData.subject) ?? (qData.marks !== undefined ? Number(qData.marks) : 2),
     negative_marks: qData.negativeMarks !== undefined ? Number(qData.negativeMarks) : 0.5,
     difficulty: qData.difficulty || 'Medium',
     is_active: qData.isActive !== undefined ? qData.isActive : true,
@@ -852,13 +858,16 @@ const createQuestion = async (qData, { includeClassificationMetadata = true } = 
   }
   const { data, error } = await supabase.from('questions').insert(payload).select().single()
   if (error) throw error
-  return questionToCamel(data)
+  const question = questionToCamel(data)
+  const marks = getFixedMarksForSubject(question.subject)
+  return marks === undefined ? question : { ...question, marks }
 }
 
 const updateQuestion = async (id, updates) => {
   const payload = {}
   const identityFields = ['subject', 'chapter', 'topic', 'subTopic', 'text', 'imageUrl', 'options', 'correctIndex', 'solution']
   const identityChanged = identityFields.some((field) => updates[field] !== undefined)
+  let subjectForMarks = updates.subject
   let currentQuestion
   if (identityChanged) {
     const { data, error } = await supabase
@@ -885,6 +894,11 @@ const updateQuestion = async (id, updates) => {
     currentQuestion.options = (currentQuestion.options || []).map(sanitizeQuestionContent)
     currentQuestion.solution = sanitizeQuestionContent(currentQuestion.solution)
     payload.normalized_question_hash = createQuestionHash(currentQuestion)
+    subjectForMarks = currentQuestion.subject
+  } else if (updates.marks !== undefined && subjectForMarks === undefined) {
+    const { data, error } = await supabase.from('questions').select('subject').eq('id', id).single()
+    if (error) throw error
+    subjectForMarks = data.subject
   }
   if (updates.classLevel !== undefined) payload.class_level = updates.classLevel
   if (updates.subject !== undefined) payload.subject = updates.subject
@@ -897,7 +911,9 @@ const updateQuestion = async (id, updates) => {
   if (updates.options !== undefined) payload.options = updates.options.map(sanitizeQuestionContent)
   if (updates.correctIndex !== undefined) payload.correct_index = Number(updates.correctIndex)
   if (updates.solution !== undefined) payload.solution = sanitizeQuestionContent(updates.solution)
-  if (updates.marks !== undefined) payload.marks = Number(updates.marks)
+  const fixedMarks = getFixedMarksForSubject(subjectForMarks)
+  if (fixedMarks !== undefined) payload.marks = fixedMarks
+  else if (updates.marks !== undefined) payload.marks = Number(updates.marks)
   if (updates.negativeMarks !== undefined) payload.negative_marks = Number(updates.negativeMarks)
   if (updates.difficulty !== undefined) payload.difficulty = updates.difficulty
   if (updates.questionType !== undefined) payload.question_type = updates.questionType
@@ -914,7 +930,9 @@ const updateQuestion = async (id, updates) => {
 
   const { data, error } = await supabase.from('questions').update(payload).eq('id', id).select().single()
   if (error) throw error
-  return questionToCamel(data)
+  const question = questionToCamel(data)
+  const marks = getFixedMarksForSubject(question.subject)
+  return marks === undefined ? question : { ...question, marks }
 }
 
 const deleteQuestion = async (id) => {

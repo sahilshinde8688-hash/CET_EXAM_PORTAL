@@ -1043,10 +1043,13 @@ router.post('/import/batch', protect, adminOnly, validateCsrfToken, apiLimiter, 
   let imported = 0
   let replaced = 0
   let failed = 0
+  const importedIds = []
+  const replacedIds = []
 
   for (const data of toCreate) {
     try {
-      await db.createQuestion(data)
+      const created = await db.createQuestion(data)
+      if (created?._id) importedIds.push(created._id)
       imported += 1
     } catch (e) {
       failed += 1
@@ -1055,7 +1058,7 @@ router.post('/import/batch', protect, adminOnly, validateCsrfToken, apiLimiter, 
   }
   for (const data of toReplace) {
     try {
-      await db.updateQuestion(data.duplicateOfId, {
+      const updated = await db.updateQuestion(data.duplicateOfId, {
         subject: data.subject,
         chapter: data.chapter,
         topic: data.topic,
@@ -1079,6 +1082,7 @@ router.post('/import/batch', protect, adminOnly, validateCsrfToken, apiLimiter, 
         sourcePage: data.sourcePage,
         sourceQuestionNumber: data.sourceQuestionNumber,
       })
+      if (updated?._id) replacedIds.push(updated._id)
       replaced += 1
     } catch (e) {
       failed += 1
@@ -1094,6 +1098,8 @@ router.post('/import/batch', protect, adminOnly, validateCsrfToken, apiLimiter, 
     failed,
     total: selected.length,
     errors,
+    importedIds,
+    replacedIds,
   })
 })
 

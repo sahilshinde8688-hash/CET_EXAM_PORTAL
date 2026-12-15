@@ -4,14 +4,12 @@ import {
   ArrowUpNarrowWide,
   BookOpen,
   CalendarDays,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
   Clock3,
   FileDown,
   LoaderCircle,
-  Search,
   Target,
   Trophy,
 } from 'lucide-react'
@@ -21,6 +19,7 @@ import { downloadTestHistoryCSV } from '../lib/exportUtils'
 import { filterMyResults, getMyResultsSummary, getResultType, getResultTypeLabel, type ResultTypeFilter } from '../lib/myResults'
 import TestInterface from './TestInterface'
 import LoadingIndicator from './LoadingIndicator'
+import StudentTopbar from './StudentTopbar'
 import '../myResults.css'
 
 interface ResultsProps extends MobileNavigationProps {
@@ -49,16 +48,6 @@ const FILTERS: Array<{ value: ResultTypeFilter; label: string }> = [
 
 export default function Results({ onNavigate, mobileNavOpen, onOpenMobileNav }: ResultsProps) {
   const user = session.get<AuthUser>()
-  const profileName = user?.name?.trim() || 'Student'
-  const profileInitials = profileName
-    .split(/\s+/)
-    .map(part => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase()
-  const branchLabel = user?.branch
-    ? `${user.branch}${user.batch ? ` · Batch ${user.batch}` : ''}`
-    : user?.batch ? `Batch ${user.batch}` : 'MHT-CET student'
   const [results, setResults] = useState<TestResult[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -162,9 +151,9 @@ export default function Results({ onNavigate, mobileNavOpen, onOpenMobileNav }: 
         throw new Error('The returned review does not match this examination.')
       }
       if (!review.questions.length) throw new Error('No questions are available for this examination report.')
-      const { downloadStudentAttemptReportPdf } = await import('../lib/studentAttemptReportPdf')
-      await downloadStudentAttemptReportPdf(review.result, user, review.questions)
-      setActionNotice(`Report downloaded for ${result.testName}.`)
+      const { downloadStudentAttemptReportHtml } = await import('../lib/studentAttemptReportHtml')
+      await downloadStudentAttemptReportHtml(review.result, user, review.questions)
+      setActionNotice(`HTML report downloaded for ${result.testName}.`)
     } catch (error) {
       setActionErrors(previous => ({
         ...previous,
@@ -185,16 +174,9 @@ export default function Results({ onNavigate, mobileNavOpen, onOpenMobileNav }: 
       if (review.result._id !== result._id) {
         throw new Error('The returned review does not match this examination.')
       }
-      const { downloadSolutionsBookletPdf } = await import('../lib/solutionsBookletPdfDocument')
-      await downloadSolutionsBookletPdf({
-        testName: review.result.testName || result.testName,
-        testId: review.result._id,
-        candidateName: user?.name || 'Student',
-        rollNumber: user?.mhcetId || '',
-        result: review.result,
-        questions: review.questions,
-      })
-      setActionNotice(`Booklet downloaded for ${result.testName}.`)
+      const { downloadStudentSolutionsBookletHtml } = await import('../lib/studentSolutionsBookletHtml')
+      await downloadStudentSolutionsBookletHtml(review.result, user, review.questions)
+      setActionNotice(`HTML booklet downloaded for ${result.testName}.`)
     } catch (error) {
       setActionErrors(previous => ({
         ...previous,
@@ -233,43 +215,16 @@ export default function Results({ onNavigate, mobileNavOpen, onOpenMobileNav }: 
   return (
     <div className="mr-root">
       <main className="mr-main">
-        <header className="mr-topbar">
-          <div className="mr-topbar-title">
-            <button
-              type="button"
-              className="mr-menu-button"
-              onClick={onOpenMobileNav}
-              aria-label="Open navigation menu"
-              aria-expanded={mobileNavOpen}
-              aria-controls="student-navigation-drawer"
-            >
-              <span className="material-symbols-outlined">menu</span>
-            </button>
-            <div>
-              <p className="mr-eyebrow">CET NOVA · STUDENT PORTAL</p>
-              <h1>My Results</h1>
-            </div>
-          </div>
-          <div className="mr-topbar-account">
-            <button type="button" className="mr-link-button" onClick={() => onNavigate?.('analytics')}>
-              Performance analytics
-            </button>
-            <button
-              type="button"
-              className="mr-profile-trigger"
-              onClick={() => onNavigate?.('settings')}
-              aria-label={`Open ${profileName}'s account settings`}
-              title={`${profileName} · ${branchLabel}`}
-            >
-              <span className="mr-profile-avatar" aria-hidden="true">{profileInitials}</span>
-              <span className="mr-profile-copy">
-                <strong>{profileName}</strong>
-                <small>{branchLabel}</small>
-              </span>
-              <ChevronDown size={16} aria-hidden="true" />
-            </button>
-          </div>
-        </header>
+        <StudentTopbar
+          pageTitle="My Results"
+          eyebrow="CET NOVA · STUDENT PORTAL"
+          onNavigate={onNavigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={onOpenMobileNav}
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search examinations"
+        />
 
         <div className="mr-content">
           <section className="mr-intro">
@@ -277,15 +232,20 @@ export default function Results({ onNavigate, mobileNavOpen, onOpenMobileNav }: 
               <h2>Examination history</h2>
               <p>Track your examination history and download your performance reports.</p>
             </div>
-            <button
-              type="button"
-              className="mr-export-button"
-              onClick={() => downloadTestHistoryCSV(filteredResults, user?.name)}
-              disabled={!filteredResults.length}
-            >
-              <FileDown size={17} aria-hidden="true" />
-              Export history
-            </button>
+            <div className="mr-intro-actions">
+              <button type="button" className="mr-link-button" onClick={() => onNavigate?.('analytics')}>
+                Performance analytics
+              </button>
+              <button
+                type="button"
+                className="mr-export-button"
+                onClick={() => downloadTestHistoryCSV(filteredResults, user?.name)}
+                disabled={!filteredResults.length}
+              >
+                <FileDown size={17} aria-hidden="true" />
+                Export history
+              </button>
+            </div>
           </section>
 
           {loadError && (
@@ -334,16 +294,6 @@ export default function Results({ onNavigate, mobileNavOpen, onOpenMobileNav }: 
                 ))}
               </div>
               <div className="mr-controls">
-                <label className="mr-search">
-                  <Search size={17} aria-hidden="true" />
-                  <span className="sr-only">Search examination name</span>
-                  <input
-                    type="search"
-                    placeholder="Search examination"
-                    value={search}
-                    onChange={event => setSearch(event.target.value)}
-                  />
-                </label>
                 <button
                   type="button"
                   className="mr-sort-button"

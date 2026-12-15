@@ -39,6 +39,11 @@
   padding: 12px 40px;
 }
 .db-topbar-left { display: flex; align-items: center; gap: 16px; }
+.student-topbar-desktop-title {
+  color: var(--color-text-primary);
+  font-size: 15px;
+  font-weight: 700;
+}
 .db-mobile-menu-btn {
   display: none; background: none; border: none;
   cursor: pointer; color: var(--color-text-primary); padding: 6px;
@@ -454,11 +459,6 @@
   background: var(--color-primary);
   margin-top: 2px;
 }
-.db-mobile-spacer {
-  height: 72px;
-  display: none;
-}
-
 /* ── Responsive ──────────────────────────── */
 @media (max-width: 900px) {
   .db-main { margin-left: 0; width: 100%; min-width: 0; padding-bottom: 84px; box-sizing: border-box; }
@@ -475,7 +475,6 @@
   .db-resume-icon-wrap { display: none; }
   .db-lower-grid { grid-template-columns: 1fr; }
   .db-mobile-nav-bar { display: flex; }
-  .db-mobile-spacer { display: block; }
 }
 
 @media (max-width: 600px) {
@@ -945,44 +944,27 @@
 .db-profile-wrap { position: relative; }
 .db-profile-wrap { margin-left: 7px; }
 .db-profile-trigger {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  max-width: 220px;
-  padding: 4px 8px 4px 5px;
-  border: 1px solid var(--db-border);
-  border-radius: 999px;
-  background: var(--db-card);
+  justify-content: center;
+  flex: 0 0 60px;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   color: var(--db-secondary);
   cursor: pointer;
-  text-align: left;
-  transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+  transition: background 0.2s;
 }
 .db-profile-trigger:hover {
-  border-color: rgba(var(--color-primary-rgb), 0.28);
-  background: var(--db-red-soft);
-  box-shadow: 0 6px 18px rgba(23, 25, 35, 0.06);
+  background: transparent;
 }
 .db-profile-trigger:focus-visible {
   outline: 2px solid rgba(var(--color-primary-rgb), 0.35);
   outline-offset: 2px;
 }
-.db-profile-trigger > svg { color: var(--db-muted); flex: 0 0 auto; }
-.db-profile-copy {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-  max-width: 112px;
-}
-.db-profile-copy strong,
-.db-profile-copy small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.db-profile-copy strong { color: var(--db-text); font-size: 12px; font-weight: 650; }
-.db-profile-copy small { color: var(--db-muted); font-size: 10px; }
 .db-avatar,
 .db-profile-trigger .db-avatar {
   display: inline-flex;
@@ -998,6 +980,12 @@
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+}
+.db-profile-trigger .db-avatar {
+  flex-basis: 58px;
+  width: 58px;
+  height: 58px;
+  font-size: 17px;
 }
 .db-profile-menu,
 .db-help-popover {
@@ -1381,7 +1369,7 @@
 
 .db-activity-panel { padding: 0; overflow: hidden; }
 .db-activity-heading { padding: 17px 19px 14px; margin-bottom: 0; }
-.db-table-scroll { width: 100%; overflow-x: auto; }
+.db-table-scroll { width: 100%; overflow-x: auto; contain: paint; }
 .db-activity-table { width: 100%; border-collapse: collapse; text-align: left; }
 .db-activity-table th {
   padding: 10px 13px;
@@ -1457,14 +1445,14 @@
 .db-resume-copy { flex: 1; min-width: 0; }
 .db-resume-copy h2 { margin-top: 5px; color: var(--db-text); font-size: 12px; font-weight: 650; }
 .db-resume-copy p { margin-top: 3px; color: var(--db-secondary); font-size: 10px; }
-.db-resume-actions { display: flex; align-items: center; gap: 7px; }
+.db-resume-actions { display: flex; align-items: center; gap: 7px; margin-top: 0; }
+.db-resume-actions .db-button--primary { margin-top: 0; }
 .db-copy-message { position: absolute; right: 205px; top: -19px; color: var(--db-secondary); font-size: 9px; }
 .db-footer { display: flex; justify-content: space-between; align-items: center; padding: 1px 2px; color: var(--db-muted); font-size: 10px; }
 .db-footer button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--db-secondary); font-size: 10px; cursor: pointer; }
 
 .db-mobile-menu-btn { display: none; }
 .db-mobile-nav-bar { display: none; }
-.db-mobile-spacer { display: none; }
 .db-mobile-overlay {
   position: fixed;
   inset: 0;
@@ -1559,6 +1547,21 @@
   padding-top: 16px;
   border-top: 1px solid var(--db-border);
 }
+.db-drawer-theme-control {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  color: var(--db-secondary);
+  font-size: 13px;
+}
+.db-mobile-nav .db-drawer-theme-toggle {
+  position: static !important;
+  inset: auto !important;
+  z-index: auto !important;
+  box-shadow: none;
+}
 .db-mobile-nav-bar {
   border-color: var(--db-border);
   background: rgba(var(--color-surface-rgb), .96);
@@ -1575,6 +1578,8 @@
   .db-welcome-stats { justify-content: flex-start; }
 }
 @media (max-width: 900px) {
+  .app-theme-toggle { display: none !important; }
+  .student-topbar-desktop-title { display: none; }
   .db-sidebar { display: none; }
   .db-main { width: 100%; margin-left: 0; padding-bottom: 78px; }
   .db-topbar {
@@ -1586,9 +1591,6 @@
   }
   .db-mobile-menu-btn { display: flex; }
   .db-search-wrap { display: flex; width: min(400px, 45vw); }
-  .db-profile-copy { display: grid; max-width: 100px; }
-  .db-profile-trigger > svg { display: block; }
-  .db-profile-trigger { max-width: 190px; padding-left: 8px; }
   .db-topbar-right { gap: 5px; }
   .db-topbar-right > .db-theme-toggle { display: none; }
   .db-root .db-topbar .db-theme-toggle {
@@ -1611,19 +1613,28 @@
   .db-page-heading--desktop { display: none; }
   .db-content { gap: 20px; padding: 16px 18px 22px; }
   .db-mobile-nav-bar { display: flex; }
-  .db-mobile-spacer { display: block; }
   .db-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .db-subject-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  .db-topbar { padding: 9px 10px 11px; }
-  .db-topbar-left { gap: 4px; flex: 1; min-width: 0; }
-  .db-search-wrap { width: 100%; min-width: 0; padding-inline: 9px; }
+  .db-topbar {
+    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-areas:
+      "menu actions"
+      "search search"
+      "heading heading";
+    gap: 8px 0;
+    padding: 9px 10px 11px;
+  }
+  .db-topbar-left { display: contents; }
+  .db-mobile-menu-btn { grid-area: menu; }
+  .db-search-wrap { grid-area: search; box-sizing: border-box; width: 100%; min-width: 0; padding-inline: 9px; }
+  .db-topbar-right { grid-area: actions; width: 100%; justify-content: flex-end; min-width: 0; }
+  .db-mobile-page-heading { grid-area: heading; }
   .db-search-shortcut { display: none; }
   .db-topbar-right { gap: 2px; }
   .db-topbar-right > .db-icon-btn { width: 33px; height: 34px; }
   .db-profile-wrap { margin-left: 2px; }
-  .db-profile-trigger { padding-left: 5px; border-left: 1px solid var(--db-border); }
   .db-mobile-page-heading h1 { margin-top: 2px; font-size: 22px; line-height: 1.2; }
   .db-eyebrow { font-size: 10px; }
   .db-batch-chip { max-width: 48%; padding: 7px 9px; font-size: 12px; }
@@ -1663,7 +1674,7 @@
   .db-activity-table { min-width: 760px; }
   .db-assigned-item { align-items: flex-start; }
   .db-assigned-item > .db-status-pill { margin-top: 2px; }
-  .db-resume-card { flex-wrap: wrap; padding: 13px; }
+  .db-resume-card { flex-direction: row; flex-wrap: wrap; padding: 13px; }
   .db-resume-copy { min-width: calc(100% - 55px); }
   .db-resume-actions { width: 100%; justify-content: flex-end; }
   .db-copy-message { top: auto; bottom: -16px; right: auto; left: 0; }
@@ -1672,13 +1683,17 @@
 @media (max-width: 390px) {
   .db-topbar-right { gap: 0; }
   .db-topbar-right > .db-icon-btn { width: 29px; }
-  .db-profile-copy { max-width: 92px; }
+  .db-topbar-right > .db-icon-btn[aria-label="Open phone QR scanner"],
+  .db-topbar-right > .db-menu-wrap { display: none; }
   .db-search-wrap { gap: 6px; }
   .db-search-input { font-size: 12px; }
   .db-welcome-stat { padding: 7px; }
   .db-welcome-stat small { font-size: 9px; }
   .db-quick-grid { grid-template-columns: 1fr; }
   .db-quick-card { min-height: 63px; }
+  .db-section-heading { flex-wrap: wrap; gap: 8px; }
+  .db-section-heading > div { min-width: 0; }
+  .db-section-heading > .db-text-button { white-space: normal; }
 }
 @media (prefers-reduced-motion: reduce) {
   .db-root *,

@@ -2,15 +2,50 @@
   min-height: 100vh;
 }
 
+.practice-hub-topbar {
+  position: sticky;
+  z-index: 20;
+  top: 0;
+  display: flex;
+  min-height: 72px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 10px clamp(20px, 3vw, 46px);
+  border-bottom: 1px solid var(--db-border);
+  background: color-mix(in srgb, var(--color-surface, #fff) 92%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+.practice-hub-topbar-title,
+.practice-hub-topbar-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.practice-hub-topbar-title h1 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--db-text);
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -.025em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .practice-hub-content {
   position: relative;
   width: min(1120px, 100%);
   margin: 0 auto;
-  padding: 48px 40px 56px;
+  padding: 32px 40px 56px;
 }
 
 .practice-hub-menu {
   display: none;
+  flex: 0 0 40px;
   width: 40px;
   height: 40px;
   align-items: center;
@@ -20,6 +55,82 @@
   background: var(--db-card);
   color: var(--db-text);
   cursor: pointer;
+}
+
+.practice-hub-profile-trigger {
+  display: flex;
+  min-width: 0;
+  max-width: 230px;
+  min-height: 42px;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 5px;
+  border: 1px solid var(--db-border);
+  border-radius: 999px;
+  color: var(--db-text);
+  background: var(--db-card);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
+}
+
+.practice-hub-profile-trigger:hover {
+  border-color: color-mix(in srgb, var(--db-red) 28%, var(--db-border));
+  background: color-mix(in srgb, var(--db-red) 4%, var(--db-card));
+  box-shadow: 0 4px 12px rgba(var(--color-primary-rgb), .08);
+}
+
+.practice-hub-profile-trigger:focus-visible {
+  outline: 3px solid rgba(var(--color-primary-rgb), .2);
+  outline-offset: 2px;
+}
+
+.practice-hub-profile-avatar {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--db-red) 20%, var(--db-border));
+  border-radius: 50%;
+  color: var(--db-red);
+  background: color-mix(in srgb, var(--db-red) 8%, var(--db-card));
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.practice-hub-profile-copy {
+  display: none;
+  min-width: 0;
+  max-width: 112px;
+  gap: 1px;
+}
+
+.practice-hub-profile-copy strong,
+.practice-hub-profile-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.practice-hub-profile-copy strong {
+  color: var(--db-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.practice-hub-profile-copy small {
+  color: var(--db-secondary);
+  font-size: 11px;
+}
+
+.practice-hub-theme-toggle {
+  position: static !important;
+  inset: auto !important;
+  z-index: auto !important;
+  flex: 0 0 42px;
+  box-shadow: none;
 }
 
 .practice-hub-menu:focus-visible {
@@ -39,7 +150,7 @@
   letter-spacing: .12em;
 }
 
-.practice-hub-header h1 {
+.practice-hub-header h2 {
   color: var(--db-text);
   font-size: clamp(26px, 3vw, 36px);
   line-height: 1.15;
@@ -151,19 +262,51 @@
 }
 
 @media (max-width: 900px) {
-  .practice-hub-content {
-    padding: 34px 24px 30px;
+  .practice-hub-topbar {
+    min-height: 64px;
+    padding: 8px 14px;
+  }
+
+  .practice-hub-topbar-title {
+    gap: 8px;
+  }
+
+  .practice-hub-topbar-title h1 {
+    font-size: 18px;
+  }
+
+  .practice-hub-topbar-actions {
+    gap: 6px;
   }
 
   .practice-hub-menu {
-    display: flex;
-    margin-bottom: 20px;
+    display: inline-flex;
+  }
+
+  .practice-hub-theme-toggle {
+    display: none !important;
+  }
+
+  .practice-hub-profile-trigger {
+    max-width: 180px;
+  }
+
+  .practice-hub-profile-copy {
+    max-width: 100px;
+  }
+
+  .practice-hub-content {
+    padding: 23px 16px 30px;
   }
 }
 
 @media (max-width: 600px) {
   .practice-hub-content {
     padding: 24px 14px 28px;
+  }
+
+  .practice-hub-topbar-title h1 {
+    font-size: 16px;
   }
 
   .practice-hub-header {
@@ -193,6 +336,13 @@
 
   .practice-hub-custom button {
     margin-left: 56px;
+  }
+}
+
+@media (max-width: 380px) {
+  .practice-hub-profile-trigger {
+    gap: 6px;
+    padding-right: 7px;
   }
 }
 

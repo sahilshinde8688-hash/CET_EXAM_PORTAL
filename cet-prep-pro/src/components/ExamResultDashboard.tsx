@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react'
-import { testsAPI, type Question, type TestResult } from '../lib/api'
+import { testsAPI, type Question } from '../lib/api'
 import FormattedSolution from './FormattedSolution'
 import RichQuestionContent from './RichQuestionContent'
 import {
@@ -9,7 +9,7 @@ import {
   type SubjectScoreItem,
 } from '../lib/openrouter'
 import { shareTestReport } from '../lib/exportUtils'
-import { downloadSolutionsBookletPdf } from '../lib/solutionsBookletPdfDocument'
+import { downloadStudentSolutionsBookletHtml } from '../lib/studentSolutionsBookletHtml'
 import { getQuestionReviewData, paginateReviewedQuestions, type SolutionFilter } from '../lib/examResultReview'
 
 interface ExamResultProps {
@@ -38,8 +38,6 @@ interface ExamResultProps {
   questions?: Question[]
   answers?: Record<string, number | string>
   resultId?: string
-  resultData?: TestResult | null
-  testId?: string
   onSelectQuestion?: (index: number) => void
 }
 
@@ -70,8 +68,6 @@ export default function ExamResultDashboard({
   questions = [],
   answers = {},
   resultId,
-  resultData,
-  testId,
   onSelectQuestion,
 }: ExamResultProps) {
   const [activeTab, setActiveTab] = useState<TabKey>('overview')
@@ -204,15 +200,8 @@ export default function ExamResultDashboard({
       if (!resultId) throw new Error('This test result cannot be identified for secure booklet generation.')
       const review = await testsAPI.getReview(resultId)
       if (!review.questions.length) throw new Error('No questions are available for this test result.')
-      await downloadSolutionsBookletPdf({
-        testName: examName,
-        testId: testId || resultData?.mockTestId || resultId,
-        candidateName,
-        rollNumber,
-        result: review.result,
-        questions: review.questions,
-      })
-      setBookletMessage({ type: 'success', text: 'Solutions booklet downloaded successfully.' })
+      await downloadStudentSolutionsBookletHtml(review.result, null, review.questions)
+      setBookletMessage({ type: 'success', text: 'HTML solutions booklet downloaded successfully.' })
     } catch (error) {
       console.error('Failed to generate solutions booklet:', error)
       setBookletMessage({
@@ -281,7 +270,7 @@ export default function ExamResultDashboard({
             }}
           >
             <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>print</span>
-            Print / PDF
+            Print Report
           </button>
           <button
             className="compact-result-back"
@@ -754,7 +743,7 @@ export default function ExamResultDashboard({
                   }}
                 >
                   <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>{downloadingBooklet ? 'hourglass_top' : 'download'}</span>
-                  {downloadingBooklet ? 'Generating Solutions Booklet...' : 'Download Solutions Booklet'}
+                  {downloadingBooklet ? 'Generating HTML Solutions Booklet...' : 'Download HTML Solutions Booklet'}
                 </button>
                 <button
                   className="result-action-button"

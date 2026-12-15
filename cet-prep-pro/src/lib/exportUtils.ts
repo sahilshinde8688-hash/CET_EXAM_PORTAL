@@ -72,7 +72,7 @@ export function downloadTestHistoryCSV(history: TestHistoryCsvRecord[], candidat
 }
 
 /**
- * Generates an official printable PDF report window for a single test result
+ * Generates an official printable HTML report window for a single test result
  */
 export function downloadSingleTestReport(
   test: Partial<TestResult> & {
@@ -891,7 +891,7 @@ export function downloadCompleteSolutionBooklet(
     <h2 style="margin:0 0 6px; color:var(--color-text-primary);">${examName} - Complete Solutions Booklet</h2>
     <p style="margin:0; color:var(--color-text-primary); font-size:14px;">Total Questions: ${questions.length} • Generated on ${new Date().toLocaleDateString()}</p>
     <div style="margin-top:16px;">
-      <button onclick="window.print()" style="padding:8px 20px; background:var(--color-primary); color:#fff; border:none; border-radius:6px; cursor:pointer; font-weight:600;">Print to PDF</button>
+      <button onclick="window.print()" style="padding:8px 20px; background:var(--color-primary); color:#fff; border:none; border-radius:6px; cursor:pointer; font-weight:600;">Print Report</button>
     </div>
   </div>
   ${itemsHtml}
@@ -996,7 +996,7 @@ export function exportQuestionBankHTML(questions: Question[], title = 'CET Quest
     <h2 style="margin: 0 0 6px; color: var(--color-text-primary);">${title}</h2>
     <p style="margin: 0; color: var(--color-text-primary); font-size: 14px;">Total Questions: ${questions.length} • Generated on ${new Date().toLocaleDateString()}</p>
     <div style="margin-top: 16px;">
-      <button onclick="window.print()" style="padding: 9px 20px; background: var(--color-primary); color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">Print / Save as PDF</button>
+      <button onclick="window.print()" style="padding: 9px 20px; background: var(--color-primary); color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">Print Report</button>
     </div>
   </div>
   ${itemsHtml}

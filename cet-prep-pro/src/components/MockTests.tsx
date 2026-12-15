@@ -2,16 +2,17 @@ import { useState, useEffect, useRef } from 'react'
 import type { MobileNavigationProps, MockTestTab, Page } from './Sidebar'
 import TestInterface from './TestInterface'
 import ExamInstructions from './ExamInstructions'
-import { mockTestsAPI, testsAPI, questionsAPI, session, type MockTest, type TestResult, type AuthUser, type StudentNotification } from '../lib/api'
-import { ChevronDown } from 'lucide-react'
+import { mockTestsAPI, testsAPI, questionsAPI, session, type MockTest, type TestResult, type AuthUser } from '../lib/api'
 import {
   getMockTestCategory,
   getMockTestMaximumMarks,
+  getMockTestSearchMetadata,
+  getMockTestSubjectCoverage,
   normalizeMockTestSubject,
   selectCustomPracticeQuestionIds,
 } from '../lib/mockTestCatalog'
 import AssignedMockTests from './AssignedMockTests'
-import NotificationCenter from './NotificationCenter'
+import StudentTopbar from './StudentTopbar'
 import { supabase } from '../lib/supabaseClient'
 
 type TabType = MockTestTab
@@ -58,16 +59,6 @@ export default function MockTests({
   onOpenMobileNav,
 }: MockTestsProps) {
   const user = session.get<AuthUser>()
-  const profileName = user?.name?.trim() || 'Student'
-  const profileInitials = profileName
-    .split(/\s+/)
-    .map(part => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase()
-  const branchLabel = user?.branch
-    ? `${user.branch}${user.batch ? ` · Batch ${user.batch}` : ''}`
-    : user?.batch ? `Batch ${user.batch}` : 'MHT-CET student'
   const examType = String(user?.examType || '').toUpperCase()
   const streamSubjects = examType === 'PCM'
     ? ['Physics', 'Chemistry', 'Mathematics']
@@ -309,8 +300,8 @@ export default function MockTests({
       .filter((name): name is string => typeof name === 'string')
       .join(' ')
       .toLowerCase()
-    const subjectCoverage = SUBJECTS.filter(subject => subject !== 'All Subjects'
-      && (normalizedSubject === subject || sectionNames.includes(subject.toLowerCase())))
+    const subjectCoverage = getMockTestSubjectCoverage(test)
+    const searchMetadata = getMockTestSearchMetadata(test)
     const weakSubjectMatch = weakSubjects.find(subject =>
       normalizeMockTestSubject(test.subject) === normalizeMockTestSubject(subject.label)
       || sectionNames.includes(subject.label.toLowerCase()))
@@ -345,6 +336,7 @@ export default function MockTests({
       difficulty: test.difficulty,
       subject: normalizedSubject,
       subjectCoverage,
+      searchMetadata,
       category: getMockTestCategory(test),
       recommended: Boolean(weakSubjectMatch),
       recommendation: weakSubjectMatch?.label || '',
@@ -352,6 +344,15 @@ export default function MockTests({
       createdAt: test.createdAt,
     }
   })
+
+  const resetFilters = () => {
+    setDiff('All Levels')
+    setSubj('All Subjects')
+    setDurationFilter('Any duration')
+    setAttemptFilter('All tests')
+    setSearchQuery('')
+    setSortBy('Newest')
+  }
 
   const query = searchQuery.trim().toLowerCase()
   const filtered = testCards.filter(test => {
@@ -363,6 +364,7 @@ export default function MockTests({
       test.desc,
       test.subject,
       test.subjectCoverage.join(' '),
+      test.searchMetadata,
       test.category,
       test.source.examType || '',
     ].some(value => value.toLowerCase().includes(query))
@@ -423,17 +425,6 @@ export default function MockTests({
     localStorage.setItem(EXAM_STATE_KEY, 'instructions')
     localStorage.setItem('cet_exam_owner_id', currentUserId)
     setStartingTest(true)
-  }
-
-  const handleNotification = (notification: StudentNotification) => {
-    if (notification.targetType && notification.targetId) {
-      sessionStorage.setItem('cet:pending-notification-navigation', JSON.stringify({
-        targetPage: notification.targetPage,
-        targetType: notification.targetType,
-        targetId: notification.targetId,
-      }))
-    }
-    onNavigate?.(notification.targetPage)
   }
 
   const generateCustomPractice = async () => {
@@ -647,6 +638,15 @@ export default function MockTests({
     ) : notificationAssignmentId ? (
       <div className="db-root mt-page-content">
         <main className="db-main">
+          <StudentTopbar
+            pageTitle="Mock Tests"
+            onNavigate={onNavigate}
+            mobileNavOpen={mobileNavOpen}
+            onOpenMobileNav={onOpenMobileNav}
+            searchValue={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Search tests, subjects or chapters"
+          />
           <div className="db-content">
             <AssignedMockTests
               embedded
@@ -666,46 +666,12 @@ export default function MockTests({
 
       {/* ── Main ─────────────────────────────────── */}
       <main className="db-main">
-
-        {/* Topbar */}
-        <header className="mt-topbar">
-          <div className="mt-topbar-left">
-            <button
-              type="button"
-              className="mt-mobile-menu-btn"
-              onClick={onOpenMobileNav}
-              aria-label="Open navigation menu"
-              aria-expanded={mobileNavOpen}
-              aria-controls="student-navigation-drawer"
-            >
-              <span className="material-symbols-outlined">menu</span>
-            </button>
-            <h1 className="mt-topbar-title">MHT-CET Prep</h1>
-          </div>
-          <div className="mt-topbar-right">
-            <button
-              type="button"
-              className="mt-icon-btn mt-qr-btn"
-              onClick={() => window.dispatchEvent(new CustomEvent('cet:open-qr'))}
-              title="Open on Phone / QR Scanner"
-              aria-label="Open on Phone or scan QR code"
-            >
-              <span className="material-symbols-outlined">qr_code_2</span>
-            </button>
-            <NotificationCenter onOpenNotification={handleNotification} />
-            <button type="button" className="mt-icon-btn mt-help-btn" aria-label="Help">
-              <span className="material-symbols-outlined">help</span>
-            </button>
-            <button type="button" className="mt-profile-trigger" onClick={() => onNavigate?.('settings')} aria-label={`Open ${profileName}'s account settings`} title={`${profileName} · ${branchLabel}`}>
-              <span className="mt-profile-avatar" aria-hidden="true">{profileInitials}</span>
-              <span className="mt-profile-copy">
-                <strong>{profileName}</strong>
-                <small>{branchLabel}</small>
-              </span>
-              <ChevronDown size={16} aria-hidden="true" />
-            </button>
-          </div>
-        </header>
+        <StudentTopbar
+          pageTitle="Mock Tests"
+          onNavigate={onNavigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={onOpenMobileNav}
+        />
 
         <div className="mt-content">
 
@@ -744,84 +710,64 @@ export default function MockTests({
           />
 
           <div className="mt-grid">
-
-            {/* Left: Tests */}
             <div className="mt-left-col">
-
-              {/* Filter bar */}
               <div className="mt-filter-bar">
-                <div className="mt-tabs">
+                <div className="mt-tabs" role="group" aria-label="Test category">
                   {TABS.map(tab => (
                     <button
                       type="button"
                       key={tab}
                       className={`mt-tab${activeTab === tab ? ' mt-tab--active' : ''}`}
+                      aria-pressed={activeTab === tab}
                       onClick={() => setActiveTab(tab)}
                     >{tab}</button>
                   ))}
                 </div>
-                <div className="mt-filter-controls">
-                  <label className="mt-catalog-search">
-                    <span className="material-symbols-outlined">search</span>
-                    <input
-                      type="search"
-                      value={searchQuery}
-                      onChange={event => setSearchQuery(event.target.value)}
-                      placeholder="Search tests and subjects..."
-                      aria-label="Search available tests"
-                    />
-                  </label>
+                <div className="mt-filter-controls" aria-label="Filter tests">
                   <div className="mt-filter-group">
                     <label className="mt-filter-label" htmlFor="mt-difficulty">Difficulty</label>
-                    <select id="mt-difficulty" className="mt-select" value={diff} onChange={e => setDiff(e.target.value as DiffFilter)}>
+                    <select id="mt-difficulty" className="mt-select" value={diff} onChange={event => setDiff(event.target.value as DiffFilter)}>
                       {(['All Levels', 'Easy', 'Medium', 'Hard'] as DiffFilter[]).map(value => <option key={value}>{value}</option>)}
                     </select>
                   </div>
                   <div className="mt-filter-group">
                     <label className="mt-filter-label" htmlFor="mt-subject">Subject</label>
-                    <select id="mt-subject" className="mt-select" value={subj} onChange={e => setSubj(e.target.value as SubjFilter)}>
-                      {SUBJECTS.map(subject => <option key={subject}>{subject}</option>)}
+                    <select id="mt-subject" className="mt-select" value={subj} onChange={event => setSubj(event.target.value as SubjFilter)}>
+                      {SUBJECTS.map(value => <option key={value}>{value}</option>)}
                     </select>
                   </div>
                   <div className="mt-filter-group">
                     <label className="mt-filter-label" htmlFor="mt-duration">Duration</label>
-                    <select id="mt-duration" className="mt-select" value={durationFilter} onChange={e => setDurationFilter(e.target.value as DurationFilter)}>
-                      {(['Any duration', 'Under 60 min', '60–120 min', 'Over 120 min'] as DurationFilter[]).map(value => <option key={value}>{value}</option>)}
+                    <select id="mt-duration" className="mt-select" value={durationFilter} onChange={event => setDurationFilter(event.target.value as DurationFilter)}>
+                      <option value="Any duration">Any Duration</option>
+                      <option>Under 60 min</option>
+                      <option>60–120 min</option>
+                      <option>Over 120 min</option>
                     </select>
                   </div>
                   <div className="mt-filter-group">
                     <label className="mt-filter-label" htmlFor="mt-attempts">Attempts</label>
-                    <select id="mt-attempts" className="mt-select" value={attemptFilter} disabled={analyticsLoading || Boolean(analyticsError)} onChange={e => setAttemptFilter(e.target.value as AttemptFilter)}>
-                      {(['All tests', 'Not attempted', 'Attempted', 'Limit reached'] as AttemptFilter[]).map(value => <option key={value}>{value}</option>)}
+                    <select id="mt-attempts" className="mt-select" value={attemptFilter} disabled={analyticsLoading || Boolean(analyticsError)} onChange={event => setAttemptFilter(event.target.value as AttemptFilter)}>
+                      {(['All tests', 'Not attempted', 'Attempted', 'Limit reached'] as AttemptFilter[]).map(value => (
+                        <option key={value} value={value}>{value === 'All tests' ? 'All Tests' : value}</option>
+                      ))}
                     </select>
                   </div>
                   <div className="mt-filter-group">
                     <label className="mt-filter-label" htmlFor="mt-sort">Sort</label>
-                    <select id="mt-sort" className="mt-select" value={sortBy} onChange={e => setSortBy(e.target.value as TestSort)}>
+                    <select id="mt-sort" className="mt-select" value={sortBy} onChange={event => setSortBy(event.target.value as TestSort)}>
                       <option disabled={!weakSubjects.length}>Recommended first</option>
                       <option>Newest</option>
                       <option>Shortest</option>
                     </select>
                   </div>
-                  <button
-                    type="button"
-                    className="mt-reset-filters"
-                    onClick={() => {
-                      setSearchQuery('')
-                      setDiff('All Levels')
-                      setSubj('All Subjects')
-                      setAttemptFilter('All tests')
-                      setDurationFilter('Any duration')
-                      setSortBy('Newest')
-                    }}
-                  >Reset filters</button>
+                  <button type="button" className="mt-reset-filters" onClick={resetFilters}>Reset filters</button>
                 </div>
-                <p className="mt-result-count" aria-live="polite">
-                  {loading ? 'Loading tests…' : `Showing ${filtered.length} of ${testCards.length} available tests`}
-                </p>
               </div>
+              <p className="mt-result-count" aria-live="polite">
+                {loading ? 'Loading tests…' : `Showing ${filtered.length} of ${testCards.length} available tests`}
+              </p>
 
-              {/* Test Cards Grid */}
               <div className="mt-cards-grid">
                 {mockTestsError && (
                   <div className="mt-empty mt-empty--error" role="alert">
@@ -841,43 +787,44 @@ export default function MockTests({
                     <span className="material-symbols-outlined mt-empty-icon">search_off</span>
                     <h3>{testCards.length ? 'No tests match these filters' : 'No mock tests available yet'}</h3>
                     <p>{testCards.length ? 'Try changing your search or clearing one of the filters.' : 'Published tests will appear here when they are available for your account.'}</p>
-                    {testCards.length > 0 && <button type="button" className="mt-retry-btn" onClick={() => {
-                      setSearchQuery('')
-                      setDiff('All Levels')
-                      setSubj('All Subjects')
-                      setAttemptFilter('All tests')
-                      setDurationFilter('Any duration')
-                      setSortBy('Newest')
-                    }}>Clear filters</button>}
+                    {testCards.length > 0 && <button type="button" className="mt-retry-btn" onClick={resetFilters}>Clear filters</button>}
                   </div>
                 )}
                 {filtered.map(test => {
                   const attemptLimitReached = test.attemptsUsed >= test.maxAttempts
+                  const examLabel = typeof test.source.examType === 'string'
+                    ? test.source.examType.match(/\b(MHT-CET|CET|JEE|NEET)\b/i)?.[0] || 'CET'
+                    : 'CET'
                   return (
-                  <div key={test.id} className="mt-glass-card mt-test-card">
-                    {test.recommended && <div className="mt-recommended-badge">Focus: {test.recommendation}</div>}
-                    <div className={`mt-card-icon mt-icon--${test.iconColor}`}>
+                  <article key={test.id} className="mt-glass-card mt-test-card">
+                    <div className={`mt-card-icon mt-icon--${test.iconColor}`} aria-hidden="true">
                       <span className="material-symbols-outlined">{test.icon}</span>
                     </div>
-                    <span className="mt-test-category">{test.category}</span>
-                    <h3 className="mt-card-title">{test.title}</h3>
-                    <p className="mt-card-desc">{test.desc}</p>
-                    <div className="mt-card-meta">
-                      <span className="mt-meta-item">
-                        <span className="material-symbols-outlined">format_list_bulleted</span>
-                        {test.questions} questions
-                      </span>
-                      <span className="mt-meta-item">
-                        <span className="material-symbols-outlined">schedule</span>
-                        {test.mins} min
-                      </span>
-                      {test.maxMarks && <span className="mt-meta-item">{test.maxMarks} marks</span>}
-                      {test.negativeMarks.length > 0 && (
+                    <div className="mt-card-primary">
+                      <h3 className="mt-card-title"><span>{examLabel}</span><b aria-hidden="true">|</b>{test.title}</h3>
+                      <p className="mt-card-desc">{test.desc}</p>
+                    </div>
+                    <div className="mt-card-details">
+                      <div className="mt-card-meta">
                         <span className="mt-meta-item">
-                          Negative marking · {test.negativeMarks.map(value => `−${value}`).join(' / ')}
+                          <span className="material-symbols-outlined">format_list_bulleted</span>
+                          {test.questions} questions
                         </span>
-                      )}
-                      <span className={`mt-diff-badge ${diffColors[test.difficulty] || ''}`}>{test.difficulty}</span>
+                        <span className="mt-meta-item">
+                          <span className="material-symbols-outlined">schedule</span>
+                          {test.mins} min
+                        </span>
+                        {test.maxMarks && <span className="mt-meta-item">{test.maxMarks} marks</span>}
+                        {test.negativeMarks.length > 0 && (
+                          <span className="mt-meta-item">
+                            Negative marking: {test.negativeMarks.map(value => `−${value}`).join(' / ')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-test-tags">
+                        <span className={`mt-diff-badge ${diffColors[test.difficulty] || ''}`}>{test.difficulty}</span>
+                        {test.recommended && <span className="mt-recommended-badge">Focus: {test.recommendation}</span>}
+                      </div>
                     </div>
                     <div className="mt-test-footer">
                       <span className="mt-attempt-status">
@@ -886,8 +833,8 @@ export default function MockTests({
                           : analyticsError
                             ? 'Attempt history unavailable'
                             : test.available
-                          ? `${Math.max(0, test.maxAttempts - test.attemptsUsed)} of ${test.maxAttempts} attempts left`
-                          : 'Not available yet'}
+                              ? `${Math.max(0, test.maxAttempts - test.attemptsUsed)} of ${test.maxAttempts} attempts left`
+                              : 'Not available yet'}
                       </span>
                       <button
                         type="button"
@@ -899,13 +846,14 @@ export default function MockTests({
                         {test.available && !attemptLimitReached && <span className="material-symbols-outlined">arrow_forward</span>}
                       </button>
                     </div>
-                  </div>
+                  </article>
                   )
                 })}
               </div>
             </div>
+          </div>
 
-            {/* Right: Sidebar widgets */}
+            {/* Practice and performance widgets */}
             <div className="mt-right-col">
 
               <section className="mt-ai-card" id="mt-custom-practice">
@@ -1098,7 +1046,6 @@ export default function MockTests({
 
             </div>
           </div>
-        </div>
       </main>
     </div>
     )}

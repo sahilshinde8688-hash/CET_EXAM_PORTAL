@@ -38,7 +38,7 @@ describe('Practice & Papers hub', () => {
       />,
     )
 
-    const menuButton = screen.getByRole('button', { name: 'Open navigation menu' })
+    const menuButton = screen.getByRole('button', { name: 'Open navigation' })
     expect(menuButton.getAttribute('aria-expanded')).toBe('false')
     await userEvent.setup().click(menuButton)
     expect(onOpenMobileNav).toHaveBeenCalledOnce()

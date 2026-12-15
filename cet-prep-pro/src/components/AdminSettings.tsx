@@ -86,6 +86,7 @@ const toCsv = (rows: Record<string, unknown>[]) => {
   return [columns.map(escape).join(','), ...rows.map(row => columns.map(column => escape(row[column])).join(','))].join('\n')
 }
 
+
 const sections: Array<{ key: SectionKey; label: string; icon: string; description: string }> = [
   { key: 'general', label: 'Portal configuration', icon: 'tune', description: 'Core identity and operating mode' },
   { key: 'roles', label: 'Admin & roles', icon: 'admin_panel_settings', description: 'Administrators and permissions' },

@@ -4,6 +4,7 @@ const db = require('../services/dbService')
 const { apiLimiter } = require('../middleware/rateLimit')
 const { protect, adminOnly } = require('../middleware/auth')
 const { validateCsrfToken } = require('../middleware/csrf')
+const { MAX_MOCK_TEST_QUESTIONS, exceedsMockTestQuestionLimit } = require('../utils/mockTestQuestionLimit')
 
 const requireAdminQuery = (req, res, next) => {
   if (req.query.admin !== 'true') return next()
@@ -60,6 +61,12 @@ router.post('/', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, 
   try {
     const { title, subject, questions, duration, difficulty } = req.body
     const status = req.body.status || 'draft'
+    if (exceedsMockTestQuestionLimit(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: `A test can contain no more than ${MAX_MOCK_TEST_QUESTIONS} questions.`,
+      })
+    }
     if (
       typeof title !== 'string' || !title.trim()
       || typeof subject !== 'string' || !subject.trim()
@@ -94,6 +101,12 @@ router.post('/', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, 
 // UPDATE mock test — ADMIN ONLY
 router.put('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, res) => {
   try {
+    if (exceedsMockTestQuestionLimit(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: `A test can contain no more than ${MAX_MOCK_TEST_QUESTIONS} questions.`,
+      })
+    }
     if (req.body.maxAttempts !== undefined
       && (!Number.isInteger(Number(req.body.maxAttempts)) || Number(req.body.maxAttempts) < 1)) {
       return res.status(400).json({ success: false, message: 'Maximum attempts must be a whole number greater than zero.' })
@@ -101,6 +114,12 @@ router.put('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (req
     const updated = await db.updateMockTest(req.params.id, req.body)
     res.json(updated)
   } catch (err) {
+    if (err?.code === '23514') {
+      return res.status(400).json({
+        success: false,
+        message: `A test can contain no more than ${MAX_MOCK_TEST_QUESTIONS} questions.`,
+      })
+    }
     if (['PGRST204', '42703'].includes(err?.code)
       && /max_attempts|config/.test(String(err?.message || ''))) {
       return res.status(503).json({

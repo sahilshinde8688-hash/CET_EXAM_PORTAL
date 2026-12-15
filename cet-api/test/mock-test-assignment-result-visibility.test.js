@@ -13,12 +13,19 @@ let savedResult
 let emailNotificationsSent
 let recoveryCount
 let resultCreationError
+let assignmentsForStudent
+let testForStudentAssignment
+let questionsForStudentAssignment
+let attemptsForStudentAssignment
 
 const db = {
   getMockTestAttemptById: async () => ({ ...attempt }),
   getMockTestAssignmentById: async () => ({ ...assignment }),
+  getMockTestAssignments: async () => assignmentsForStudent,
+  getMockTestAttempts: async (_assignmentId, targetStudentId) => targetStudentId ? attemptsForStudentAssignment : [],
+  getMockTestById: async () => testForStudentAssignment,
   getTestResultById: async () => savedResult,
-  getQuestions: async () => [{
+  getQuestions: async () => questionsForStudentAssignment || [{
     _id: questionId,
     subject: 'Mathematics',
     marks: 2,
@@ -100,6 +107,9 @@ try {
 const submitHandler = studentRouter.stack
   .find(layer => layer.route?.path === '/attempts/:attemptId/submit' && layer.route.methods.post)
   .route.stack.at(-1).handle
+const assignedHandler = studentRouter.stack
+  .find(layer => layer.route?.path === '/assigned' && layer.route.methods.get)
+  .route.stack.at(-1).handle
 
 const resetState = ({ resultVisibility = 'hidden', attemptStatus = 'in_progress' } = {}) => {
   assignment = {
@@ -135,6 +145,10 @@ const resetState = ({ resultVisibility = 'hidden', attemptStatus = 'in_progress'
   emailNotificationsSent = 0
   recoveryCount = 0
   resultCreationError = null
+  assignmentsForStudent = []
+  testForStudentAssignment = null
+  questionsForStudentAssignment = null
+  attemptsForStudentAssignment = []
 }
 
 const submit = async () => {
@@ -157,6 +171,52 @@ const submit = async () => {
   }, response)
   return response
 }
+
+const listAssigned = async () => {
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code
+      return this
+    },
+    json(body) {
+      this.body = body
+      return this
+    },
+  }
+  await assignedHandler({ user: { id: studentId, role: 'student' } }, response)
+  return response
+}
+
+test('student assigned tests include chapter names, question count, and total marks', async () => {
+  resetState()
+  assignmentsForStudent = [{
+    ...assignment,
+    mockTestId: 'mock-test-1',
+    startDateTime: new Date(Date.now() - 60_000).toISOString(),
+    endDateTime: new Date(Date.now() + 60_000).toISOString(),
+    visibility: 'available',
+    attemptLimit: 2,
+  }]
+  testForStudentAssignment = {
+    subject: 'Chemistry',
+    examType: 'CET',
+    config: { chapters: ['Chemical Bonding'] },
+    questionIds: ['question-1', 'question-2'],
+  }
+  questionsForStudentAssignment = [
+    { _id: 'question-1', chapter: 'Chemical Bonding', marks: 1 },
+    { _id: 'question-2', chapter: 'Periodic Table', marks: 1 },
+  ]
+
+  const response = await listAssigned()
+
+  assert.equal(response.statusCode, 200)
+  assert.deepEqual(response.body.assignments[0].chapters, ['Chemical Bonding', 'Periodic Table'])
+  assert.equal(response.body.assignments[0].questionCount, 2)
+  assert.equal(response.body.assignments[0].totalMarks, 2)
+})
 
 test('hidden results stay hidden in the attempt response and result emails', async () => {
   resetState({ resultVisibility: 'hidden' })

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowDownRight,
   ArrowRight,
@@ -7,21 +7,15 @@ import {
   CalendarDays,
   ChartNoAxesCombined,
   CheckCircle2,
-  ChevronDown,
-  CircleHelp,
   ClipboardCheck,
   Clock3,
   Copy,
   FileText,
   Flame,
   ListChecks,
-  LogOut,
-  Menu,
   Minus,
   Play,
   QrCode,
-  Search,
-  Settings,
   Target,
   TrendingUp,
   type LucideIcon,
@@ -39,15 +33,11 @@ import {
 } from 'chart.js'
 import { Line } from 'react-chartjs-2'
 import type { MobileNavigationProps, Page } from './Sidebar'
-import NotificationCenter from './NotificationCenter'
-import ThemeToggle from './ThemeToggle'
+import StudentTopbar from './StudentTopbar'
 import { BRAND_COLORS, THEME_CHANGE_EVENT } from '../theme'
 import {
-  authAPI,
-  session,
   type AuthUser,
   type MockTestAssignment,
-  type StudentNotification,
   type TestResult,
 } from '../lib/api'
 
@@ -127,8 +117,6 @@ export default function StudentDashboardView({
   onOpenAssignedTests,
   onRetry,
 }: StudentDashboardViewProps) {
-  const [profileOpen, setProfileOpen] = useState(false)
-  const [helpOpen, setHelpOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedTrendSubject, setSelectedTrendSubject] = useState('all')
   const [copyMessage, setCopyMessage] = useState('')
@@ -144,24 +132,6 @@ export default function StudentDashboardView({
   const chartTextPrimary = BRAND_COLORS.textPrimary
   const chartTextSecondary = BRAND_COLORS.textSecondary
   const chartSurfaceSecondary = BRAND_COLORS.surfaceSecondary
-  const profileMenuRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!profileOpen) return
-    const closeOnOutsideClick = (event: MouseEvent) => {
-      if (!profileMenuRef.current?.contains(event.target as Node)) setProfileOpen(false)
-    }
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setProfileOpen(false)
-    }
-    document.addEventListener('mousedown', closeOnOutsideClick)
-    document.addEventListener('keydown', closeOnEscape)
-    return () => {
-      document.removeEventListener('mousedown', closeOnOutsideClick)
-      document.removeEventListener('keydown', closeOnEscape)
-    }
-  }, [profileOpen])
-
   const metrics = useMemo(() => {
     const percentileResults = testHistory.filter(result => Number.isFinite(result.percentile))
     const averagePercentile = percentileResults.length
@@ -424,35 +394,12 @@ export default function StudentDashboardView({
           }
 
   const firstName = user?.name?.trim().split(/\s+/)[0] || 'Student'
-  const initials = firstName.slice(0, 1).toUpperCase() + (user?.name?.trim().split(/\s+/)[1]?.slice(0, 1).toUpperCase() || '')
   const branchLabel = user?.branch
     ? `${user.branch}${user.batch ? ` · Batch ${user.batch}` : ''}`
     : user?.batch ? `Batch ${user.batch}` : 'MHT-CET student'
   const weeklyGoalPercent = Math.min(100, Math.round((weeklyTests / WEEKLY_TEST_TARGET) * 100))
   const greeting = greetingForHour(new Date().getHours())
   const RecommendationIcon = recommendation.icon
-
-  const handleNotification = (notification: StudentNotification) => {
-    if (notification.targetType && notification.targetId) {
-      sessionStorage.setItem('cet:pending-notification-navigation', JSON.stringify({
-        targetPage: notification.targetPage,
-        targetType: notification.targetType,
-        targetId: notification.targetId,
-      }))
-    }
-    onNavigate?.(notification.targetPage)
-  }
-
-  const handleLogout = async () => {
-    setProfileOpen(false)
-    try {
-      await authAPI.logout()
-    } catch (error) {
-      console.warn('Logout failed; clearing the local session.', error)
-    }
-    session.clear()
-    onNavigate?.('signin')
-  }
 
   const copyDashboardLink = async () => {
     try {
@@ -471,84 +418,15 @@ export default function StudentDashboardView({
     <div className="db-root">
 
       <main className="db-main">
-        <header className="db-topbar">
-          <div className="db-topbar-left">
-            <button
-              type="button"
-              className="db-mobile-menu-btn"
-              onClick={onOpenMobileNav}
-              aria-label="Open navigation"
-              aria-expanded={mobileNavOpen}
-              aria-controls="student-navigation-drawer"
-            >
-              <Menu size={20} />
-            </button>
-            <div className="db-search-wrap">
-              <Search size={17} className="db-search-icon" aria-hidden="true" />
-              <input
-                className="db-search-input"
-                placeholder="Search tests, resources, subjects..."
-                type="search"
-                value={searchTerm}
-                onChange={event => setSearchTerm(event.target.value)}
-                aria-label="Search tests, resources, and subjects"
-              />
-            </div>
-          </div>
-
-          <div className="db-topbar-right">
-            <ThemeToggle className="db-theme-toggle" />
-            <button type="button" className="db-icon-btn" onClick={openQr} title="Open phone QR" aria-label="Open phone QR scanner">
-              <QrCode size={18} />
-            </button>
-            <NotificationCenter onOpenNotification={handleNotification} />
-            <div className="db-menu-wrap">
-              <button type="button" className="db-icon-btn" onClick={() => setHelpOpen(open => !open)} aria-label="Help and support" aria-expanded={helpOpen}>
-                <CircleHelp size={18} />
-              </button>
-              {helpOpen && (
-                <div className="db-popover db-help-popover">
-                  <strong>How can we help?</strong>
-                  <p>Explore practice tests, subject sets, and previous-year papers.</p>
-                  <button type="button" onClick={() => { setHelpOpen(false); onNavigate?.('mocktests') }}>
-                    Browse practice <ArrowRight size={15} />
-                  </button>
-                </div>
-              )}
-            </div>
-            <div className="db-profile-wrap" ref={profileMenuRef}>
-              <button type="button" className="db-profile-trigger" onClick={() => setProfileOpen(open => !open)} aria-expanded={profileOpen} aria-label="Open profile menu">
-                <span className="db-avatar" aria-hidden="true">{initials}</span>
-                <span className="db-profile-copy">
-                  <strong>{user?.name || 'Student'}</strong>
-                  <small>{branchLabel}</small>
-                </span>
-                <ChevronDown size={15} aria-hidden="true" />
-              </button>
-              {profileOpen && (
-                <div className="db-profile-menu" role="menu">
-                  <div className="db-profile-menu-heading">
-                    <strong>{user?.name || 'Student'}</strong>
-                    <span>{user?.email || branchLabel}</span>
-                  </div>
-                  <button type="button" role="menuitem" onClick={() => { setProfileOpen(false); onNavigate?.('settings') }}>
-                    <Settings size={16} /> Account settings
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => void handleLogout()}>
-                    <LogOut size={16} /> Log out
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="db-mobile-page-heading">
-            <div>
-              <p className="db-eyebrow">YOUR PREPARATION</p>
-              <h1>Dashboard</h1>
-            </div>
-            <span className="db-batch-chip">{branchLabel}</span>
-          </div>
-        </header>
+        <StudentTopbar
+          pageTitle="Dashboard"
+          onNavigate={onNavigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={onOpenMobileNav}
+          searchValue={searchTerm}
+          onSearchChange={setSearchTerm}
+          searchPlaceholder="Search tests, resources, and subjects"
+        />
 
         <div className="db-content">
           <div className="db-page-heading db-page-heading--desktop">

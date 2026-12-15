@@ -10,6 +10,7 @@ import {
 import { exportQuestionBankHTML } from '../lib/exportUtils'
 import { questionsAPI, questionAIToolsAPI, Question, PdfExtractResponse, PdfImportQuestion, SpreadsheetImportPreview, CetTaxonomySubject } from '../lib/api'
 import { sanitizeQuestionContent } from '../lib/questionContent'
+import { getFixedMarksForSubject, getQuestionMarks } from '../lib/questionMarks'
 import RichQuestionContent from './RichQuestionContent'
 import FormattedSolution from './FormattedSolution'
 import LoadingIndicator from './LoadingIndicator'
@@ -420,7 +421,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
       options: form.options,
       solution: form.solution,
       correctIndex: form.correctIndex,
-      marks: form.marks,
+      marks: getQuestionMarks(subject, form.marks),
       negativeMarks: form.negativeMarks,
       difficulty: form.difficulty,
       isPreviousYear: form.isPreviousYear,
@@ -450,7 +451,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
       classLevel: q.classLevel || '',
       subject: q.subject || '', chapter: q.chapter || '', topic: q.topic || '', subTopic: q.subTopic || '', text: sanitizeQuestionContent(q.text || ''), imageUrl: q.imageUrl || '', imageAltText: q.imageAltText || '', options: (q.options || ['', '', '', '']).map(sanitizeQuestionContent),
       solution: sanitizeQuestionContent(q.solution || ''),
-      correctIndex: q.correctIndex || 0, marks: q.marks || 4, negativeMarks: q.negativeMarks || 1,
+      correctIndex: q.correctIndex || 0, marks: getQuestionMarks(q.subject, q.marks || 4), negativeMarks: q.negativeMarks || 1,
       difficulty: q.difficulty || 'Medium', status: q.isActive ? 'Published' : 'Draft',
       isPreviousYear: q.isPreviousYear ?? false
     })
@@ -464,7 +465,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
       classLevel: q.classLevel || '',
       subject: q.subject || '', chapter: q.chapter || '', topic: q.topic || '', subTopic: q.subTopic || '', text: q.text ? `${sanitizeQuestionContent(q.text)} (Copy)` : '', imageUrl: q.imageUrl || '', imageAltText: q.imageAltText || '', options: q.options ? q.options.map(sanitizeQuestionContent) : ['', '', '', ''],
       solution: sanitizeQuestionContent(q.solution || ''),
-      correctIndex: q.correctIndex || 0, marks: q.marks || 4, negativeMarks: q.negativeMarks || 1,
+      correctIndex: q.correctIndex || 0, marks: getQuestionMarks(q.subject, q.marks || 4), negativeMarks: q.negativeMarks || 1,
       difficulty: q.difficulty || 'Medium', status: 'Draft'
     })
     setActiveTab('add')
@@ -827,7 +828,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                         </td>
                         <td>
                           <span className={`qb-badge ${q.difficulty?.toLowerCase() || 'medium'}`}>{q.cetDifficulty || q.difficulty}</span>
-                          <div style={{fontSize: 12, marginTop: 4, color: 'var(--text-muted)'}}>+{q.marks} / -{q.negativeMarks}</div>
+                          <div style={{fontSize: 12, marginTop: 4, color: 'var(--text-muted)'}}>+{getQuestionMarks(q.subject, q.marks)} / -{q.negativeMarks}</div>
                         </td>
                         <td><span className="qb-badge easy">{q.isActive ? 'Published' : 'Draft'}</span></td>
                         <td style={{fontSize: 12, color: 'var(--text-muted)'}}>
@@ -1086,7 +1087,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                   <div className="qb-form-row">
                     <div className="qb-form-group">
                       <label className="qb-label">Marks (+)</label>
-                      <input type="number" className="qb-input" value={form.marks} onChange={e=>setForm({...form, marks: Number(e.target.value)})} />
+                      <input type="number" className="qb-input" value={getQuestionMarks(form.subject, form.marks)} readOnly={getFixedMarksForSubject(form.subject) !== undefined} onChange={e=>setForm({...form, marks: Number(e.target.value)})} />
                     </div>
                     <div className="qb-form-group">
                       <label className="qb-label">Negative (-)</label>
@@ -1218,7 +1219,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                         ))}
                       </div>
                       <div style={{marginTop: 8, fontSize: 13, color: 'var(--text-muted)'}}>
-                        Correct answer: {String.fromCharCode(65 + question.correctIndex)} · {question.marks} marks · −{question.negativeMarks} · {question.difficulty}
+                        Correct answer: {String.fromCharCode(65 + question.correctIndex)} · {getQuestionMarks(question.subject, question.marks)} marks · −{question.negativeMarks} · {question.difficulty}
                       </div>
                       {question.solution && <details style={{marginTop: 8}}><summary>Explanation</summary><FormattedSolution content={question.solution} /></details>}
                       {question.imageUrl && <img src={question.imageUrl} alt={question.imageAltText || 'Question diagram'} style={{maxWidth: '100%', maxHeight: 240, objectFit: 'contain', marginTop: 10}} />}

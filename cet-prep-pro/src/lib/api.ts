@@ -1120,6 +1120,7 @@ export type MockTestAssignment = {
   branch?: string | null
   examType?: string | null
   subject?: string
+  chapters?: string[]
   questionCount?: number
   totalMarks?: number
   startDateTime: string
@@ -2985,7 +2986,16 @@ export const questionsAPI = {
       body: JSON.stringify({ questions }),
     })
     const data = await handle(res).then(() => res.json())
-    return data as { imported: number; replaced: number; skipped: number; failed: number; total: number; errors: Array<{ questionNumber: number; message: string }> }
+    return data as {
+      imported: number
+      replaced: number
+      skipped: number
+      failed: number
+      total: number
+      errors: Array<{ questionNumber: number; message: string }>
+      importedIds?: string[]
+      replacedIds?: string[]
+    }
   },
   /**
    * AI-assisted refinement of classifications the rules engine could not

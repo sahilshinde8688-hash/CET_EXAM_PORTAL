@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { authAPI, session } from '../lib/api'
+import ThemeToggle from './ThemeToggle'
 import '../dashboard.css'
 
 export type Page = 'landing' | 'signin' | 'dashboard' | 'mocktests' | 'practice' | 'results' | 'analytics' | 'settings' | 'integrity' | 'admin' | 'unauthorized'
@@ -300,6 +301,10 @@ export default function Sidebar({
 
             <div className="db-mobile-drawer-footer">
               {logoutFeedback}
+              <div className="db-drawer-theme-control">
+                <span>Appearance</span>
+                <ThemeToggle className="db-drawer-theme-toggle" />
+              </div>
               <button
                 type="button"
                 className="db-nav-item db-sidebar-action"
@@ -350,7 +355,6 @@ export default function Sidebar({
           )
         })}
       </nav>
-      <div className="db-mobile-spacer" aria-hidden="true" />
     </>
   )
 }

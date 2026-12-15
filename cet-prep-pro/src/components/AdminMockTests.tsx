@@ -10,6 +10,8 @@ import { supabase } from '../lib/supabaseClient'
 import AdminMockTestAssignments from './AdminMockTestAssignments'
 import { dateTimeToUtc } from '../lib/timeZone'
 import CreateTestWizard from './CreateTestWizard'
+import { addQuestionIdsWithinLimit, MAX_TEST_QUESTIONS } from '../lib/mockTestQuestionLimit'
+import { applyMockTestAttemptMetrics } from '../lib/mockTestAttemptMetrics'
 
 type TabType = 'all' | 'active' | 'scheduled' | 'draft'
 
@@ -94,12 +96,6 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
     visibility: 'draft' as 'draft' | 'published' | 'private' | 'public' | 'assigned',
   })
 
-  const normalizeAttemptTitle = (value: string) => value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-
   const loadMockTests = async () => {
     try {
       const [data, resultData] = await Promise.all([
@@ -107,28 +103,7 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
         testsAPI.getAllAdmin(),
       ])
 
-      const resultMap = new Map<string, { count: number; totalScore: number }>()
-      resultData.forEach(result => {
-        const title = normalizeAttemptTitle(result.testName || '')
-        if (!title) return
-        const entry = resultMap.get(title) || { count: 0, totalScore: 0 }
-        const percent = result.totalMarks > 0 ? (result.score / result.totalMarks) * 100 : 0
-        entry.count += 1
-        entry.totalScore += percent
-        resultMap.set(title, entry)
-      })
-
-      const hydrated = data.map(test => {
-        const key = normalizeAttemptTitle(test.title || '')
-        const metrics = resultMap.get(key)
-        return {
-          ...test,
-          attempts: metrics ? metrics.count : (test.attempts || 0),
-          avgScore: metrics ? Number((metrics.totalScore / metrics.count).toFixed(1)) : (test.avgScore || 0),
-        }
-      })
-
-      setMockTests(hydrated)
+      setMockTests(applyMockTestAttemptMetrics(data, resultData))
     } catch (error) {
       console.error('Failed to load mock tests:', error)
     } finally {
@@ -154,6 +129,12 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
     return userMap.get(String(rawUserId)) || { _id: rawUserId, name: 'Student', email: 'No email available' }
   }
 
+  const normalizeAttemptTitle = (value: string) => value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+
   const viewTestAttempts = async (test: MockTest) => {
     setSelectedTest(test)
     setAttemptsLoading(true)
@@ -164,11 +145,15 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
       ])
 
       const targetTitle = normalizeAttemptTitle(test.title)
+      const hasUniqueTitle = mockTests.filter(item => normalizeAttemptTitle(item.title) === targetTitle).length === 1
       const userMap = new Map((allUsers || []).map(user => [String(user._id), user]))
 
       const filtered = (results || []).filter(result => {
         const candidate = normalizeAttemptTitle(result.testName || '')
-        return candidate === targetTitle || result.testName?.trim().toLowerCase() === test.title.trim().toLowerCase()
+        if (result.mockTestId) return result.mockTestId === test._id
+        return test.status !== 'draft'
+          && hasUniqueTitle
+          && (candidate === targetTitle || result.testName?.trim().toLowerCase() === test.title.trim().toLowerCase())
       })
 
       setTestAttempts(filtered.map(result => ({
@@ -226,6 +211,12 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
 
   const handleCreateTest = async () => {
     setCreateError('')
+    if (Number(formData.totalQuestions) > MAX_TEST_QUESTIONS
+      || formData.selectedQuestions.length > MAX_TEST_QUESTIONS) {
+      setCreateError(`A test can contain no more than ${MAX_TEST_QUESTIONS} questions.`)
+      setCurrentStep(2)
+      return
+    }
     if (!Number.isInteger(formData.maxAttempts) || formData.maxAttempts < 1) {
       setCreateError('Maximum attempts must be a whole number greater than zero.')
       return
@@ -347,6 +338,10 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
         setQuestionCountError('Enter at least 1 question.')
         return
       }
+      if (requestedQuestions > MAX_TEST_QUESTIONS) {
+        setQuestionCountError(`A test can contain no more than ${MAX_TEST_QUESTIONS} questions.`)
+        return
+      }
       if (requestedQuestions > availableQuestions) {
         setQuestionCountError(`Only ${availableQuestions} active question${availableQuestions === 1 ? '' : 's'} available in the selected category.`)
         return
@@ -427,13 +422,18 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
 
   const toggleQuestionSelection = (question: Question) => {
     const selected = formData.selectedQuestions.includes(question._id)
+    if (!selected && formData.selectedQuestions.length >= MAX_TEST_QUESTIONS) {
+      setQuestionCountError(`A test can contain no more than ${MAX_TEST_QUESTIONS} questions.`)
+      return
+    }
     const selectedQuestions = selected
       ? formData.selectedQuestions.filter(id => id !== question._id)
-      : [...formData.selectedQuestions, question._id]
+      : addQuestionIdsWithinLimit(formData.selectedQuestions, [question._id])
     const selectedItems = availableQuestions.filter(item => selectedQuestions.includes(item._id))
     updateFormData('selectedQuestions', selectedQuestions)
     updateFormData('totalQuestions', selectedQuestions.length)
     updateFormData('totalMarks', selectedItems.reduce((total, item) => total + marksForSubject(item.subject), 0))
+    setQuestionCountError('')
   }
 
   const toggleChapterSelection = (subject: string, chapter: string, checked: boolean) => {
@@ -495,9 +495,10 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
       : formData.category === 'PCB'
         ? ['Physics', 'Chemistry', 'Biology']
         : ['Physics', 'Chemistry', 'Mathematics', 'Biology']
-    const totalQuestions = questionSubjectFilter === 'Mixed'
+    const availableCount = questionSubjectFilter === 'Mixed'
       ? allowedSubjects.reduce((total, subject) => total + (questionCounts[subject] || 0), 0)
       : questionCounts[questionSubjectFilter] || 0
+    const totalQuestions = Math.min(availableCount, MAX_TEST_QUESTIONS)
     const totalMarks = questionSubjectFilter === 'Mixed'
       ? allowedSubjects.reduce((total, subject) => total + (questionCounts[subject] || 0) * marksForSubject(subject), 0)
       : totalQuestions * marksForSubject(questionSubjectFilter)
@@ -681,7 +682,8 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
             <div className="amt-form-row">
               <div className="amt-form-group">
                 <label className="amt-label">Total Questions *</label>
-                <input type="number" min="1" className="amt-input" value={formData.totalQuestions} onChange={e => { setQuestionCountError(''); updateFormData('totalQuestions', parseInt(e.target.value)) }} />
+                <input type="number" min="1" max={MAX_TEST_QUESTIONS} className="amt-input" value={formData.totalQuestions} onChange={e => { setQuestionCountError(''); updateFormData('totalQuestions', parseInt(e.target.value)) }} />
+                <small className="amt-availability-note">Maximum {MAX_TEST_QUESTIONS} questions per test.</small>
                 <small className="amt-availability-note">{categorySubjects.reduce((total, subject) => total + (questionCounts[subject] || 0), 0)} active questions available for {formData.category}</small>
                 {questionCountError && <p className="amt-validation-error">{questionCountError}</p>}
                 <div className="amt-category-total">
@@ -820,12 +822,18 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
                       type="button"
                       disabled={!filteredQuestionBank.length || visibleSelectedQuestionCount === filteredQuestionBank.length}
                       onClick={() => {
-                        const selectedQuestions = [...new Set([...formData.selectedQuestions, ...filteredQuestionBank.map(question => question._id)])]
+                        const selectedQuestions = addQuestionIdsWithinLimit(
+                          formData.selectedQuestions,
+                          filteredQuestionBank.map(question => question._id),
+                        )
                         const selectedItems = availableQuestions.filter(question => selectedQuestions.includes(question._id))
                         updateFormData('selectedQuestions', selectedQuestions)
                         updateFormData('totalQuestions', selectedQuestions.length)
                         updateFormData('totalMarks', selectedItems.reduce((total, question) => total + marksForSubject(question.subject), 0))
-                        setQuestionCountError('')
+                        setQuestionCountError(selectedQuestions.length
+                          < new Set([...formData.selectedQuestions, ...filteredQuestionBank.map(question => question._id)]).size
+                          ? `A test can contain no more than ${MAX_TEST_QUESTIONS} questions. The remaining available questions were not selected.`
+                          : '')
                       }}
                     >Select all results</button>
                     <button

@@ -4,8 +4,10 @@ import {
   CircleHelp, Clock3, Eye, FileSpreadsheet, FileUp, ImagePlus, LoaderCircle,
   Plus, Save, Search, Settings2, Trash2, Upload, X,
 } from 'lucide-react'
-import type { MockTest, Question } from '../lib/api'
-import { mockTestAssignmentsAPI, mockTestsAPI, questionsAPI } from '../lib/api'
+import type { AuthUser, MockTest, Question } from '../lib/api'
+import { mockTestAssignmentsAPI, mockTestsAPI, questionsAPI, usersAPI } from '../lib/api'
+import { addQuestionIdsWithinLimit, MAX_TEST_QUESTIONS } from '../lib/mockTestQuestionLimit'
+import { getFixedMarksForSubject, getQuestionMarks } from '../lib/questionMarks'
 import RichQuestionContent from './RichQuestionContent'
 import '../create-test.css'
 
@@ -50,8 +52,6 @@ type TestConfiguration = {
   description: string
   category: TestCategory
   targetClass: string
-  targetCourse: string
-  targetBatch: string
   instructions: string
   thumbnailUrl: string
   startsAt: string
@@ -121,8 +121,6 @@ const createEmptyForm = (): DraftForm => ({
     description: '',
     category: 'Full Length Mock Test',
     targetClass: '',
-    targetCourse: '',
-    targetBatch: '',
     instructions: '',
     thumbnailUrl: '',
     startsAt: '',
@@ -149,30 +147,14 @@ const getQuestionType = (question: Question): QuestionType => {
   return type || (question.imageUrl ? 'Image-Based Questions' : 'Single Correct MCQ')
 }
 
-const getSpreadsheetValue = (row: Record<string, unknown>, ...keys: string[]) => {
-  const normalized = new Map(Object.entries(row).map(([key, value]) => [key.toLowerCase().replace(/[^a-z0-9]/g, ''), value]))
-  for (const key of keys) {
-    const value = normalized.get(key.toLowerCase().replace(/[^a-z0-9]/g, ''))
-    if (value !== undefined && String(value).trim()) return String(value).trim()
-  }
-  return ''
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
-}
-
-function getSpreadsheetCellValue(value: unknown): unknown {
-  if (!isRecord(value)) return value ?? ''
-  if ('text' in value) return value.text ?? ''
-  if ('result' in value) return value.result ?? ''
-  return value
 }
 
 const formFromTest = (test: MockTest, duplicate: boolean): DraftForm => {
   const empty = createEmptyForm()
   const config = isRecord(test.config) ? test.config : {}
-  const sections: TestSection[] = Array.isArray(config.sections) ? config.sections.flatMap((item, index) => {
+  const parsedSections: TestSection[] = Array.isArray(config.sections) ? config.sections.flatMap((item, index) => {
     if (!isRecord(item)) return []
     return [{
       id: typeof item.id === 'string' ? item.id : createId(),
@@ -184,6 +166,14 @@ const formFromTest = (test: MockTest, duplicate: boolean): DraftForm => {
       negativeMarks: Number(item.negativeMarks) >= 0 ? Number(item.negativeMarks) : 1,
     }]
   }) : []
+  let duplicateQuestionLimit = MAX_TEST_QUESTIONS
+  const sections = duplicate
+    ? parsedSections.map(section => {
+      const questionIds = section.questionIds.slice(0, duplicateQuestionLimit)
+      duplicateQuestionLimit -= questionIds.length
+      return { ...section, questionIds }
+    })
+    : parsedSections
   const category = CATEGORIES.find(value => value === config.category) || empty.config.category
   const examinationType = EXAMINATIONS.find(value => value === test.examType) || 'MHT-CET'
   return {
@@ -212,11 +202,9 @@ const formFromTest = (test: MockTest, duplicate: boolean): DraftForm => {
       description: typeof config.description === 'string' ? config.description : '',
       category,
       targetClass: typeof config.targetClass === 'string' ? config.targetClass : '',
-      targetCourse: typeof config.targetCourse === 'string' ? config.targetCourse : '',
-      targetBatch: typeof config.targetBatch === 'string' ? config.targetBatch : '',
       instructions: typeof config.instructions === 'string' ? config.instructions : '',
       thumbnailUrl: typeof config.thumbnailUrl === 'string' ? config.thumbnailUrl : '',
-      availability: config.availability === 'assigned' ? 'assigned' : 'all',
+      availability: !duplicate && config.availability === 'assigned' ? 'assigned' : 'all',
       calculatorAllowed: config.calculatorAllowed === true,
       questionNavigation: config.questionNavigation !== false,
       randomizeQuestions: config.randomizeQuestions === true,
@@ -225,7 +213,12 @@ const formFromTest = (test: MockTest, duplicate: boolean): DraftForm => {
       allowReview: config.allowReview !== false,
       sections: sections.length
         ? sections
-        : [{ ...empty.config.sections[0], questionIds: test.questionIds || [] }],
+        : [{
+          ...empty.config.sections[0],
+          questionIds: duplicate
+            ? (test.questionIds || []).slice(0, MAX_TEST_QUESTIONS)
+            : test.questionIds || [],
+        }],
     },
   }
 }
@@ -255,6 +248,12 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
   const [examAnswers, setExamAnswers] = useState<Record<string, number>>({})
   const [examMarked, setExamMarked] = useState<Record<string, boolean>>({})
   const [examTimeRemaining, setExamTimeRemaining] = useState(form.duration * 60)
+  const [availableStudents, setAvailableStudents] = useState<AuthUser[]>([])
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([])
+  const [studentSearch, setStudentSearch] = useState('')
+  const [studentsLoading, setStudentsLoading] = useState(false)
+  const [studentsLoaded, setStudentsLoaded] = useState(false)
+  const [studentsLoadError, setStudentsLoadError] = useState('')
   const [manualQuestion, setManualQuestion] = useState({
     text: '',
     subject: '',
@@ -277,7 +276,16 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
   const selectedIds = useMemo(() => new Set(form.config.sections.flatMap(section => section.questionIds)), [form.config.sections])
   const selectedQuestions = useMemo(() => questions.filter(question => selectedIds.has(question._id)), [questions, selectedIds])
   const totalQuestions = selectedIds.size
-  const totalMarks = form.config.sections.reduce((sum, section) => sum + section.questionIds.length * section.positiveMarks, 0)
+  const configuredQuestionCount = form.config.sections.reduce((sum, section) => sum + section.questionIds.length, 0)
+  const questionsById = useMemo(() => new Map(questions.map(question => [question._id, question])), [questions])
+  const getSectionMarks = (section: TestSection) => section.questionIds.reduce((sum, questionId) => {
+    const question = questionsById.get(questionId)
+    return sum + getQuestionMarks(
+      question?.subject || section.subject || form.subject,
+      question?.marks ?? section.positiveMarks,
+    )
+  }, 0)
+  const totalMarks = form.config.sections.reduce((sum, section) => sum + getSectionMarks(section), 0)
   const currentSection = form.config.sections[0]
   const filteredQuestions = useMemo(() => questions.filter(question => {
     const query = search.trim().toLowerCase()
@@ -289,6 +297,13 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
       && (!typeFilter || getQuestionType(question) === typeFilter)
       && (!marksFilter || Number(question.marks) === Number(marksFilter))
   }), [questions, search, subjectFilter, chapterFilter, topicFilter, difficultyFilter, typeFilter, marksFilter])
+  const filteredStudents = useMemo(() => {
+    const query = studentSearch.trim().toLowerCase()
+    return availableStudents.filter(student =>
+      !query || [student.name, student.email, student.mhcetId, student._id, student.id]
+        .some(value => String(value || '').toLowerCase().includes(query)),
+    )
+  }, [availableStudents, studentSearch])
 
   const selectedBySubject = useMemo(() => selectedQuestions.reduce<Record<string, number>>((summary, question) => {
     summary[question.subject || 'Other'] = (summary[question.subject || 'Other'] || 0) + 1
@@ -318,13 +333,19 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
     questionsAPI.getAllAdmin({ isActive: true })
       .then(items => {
         if (!active) return
-        setQuestions(items)
+        setQuestions(items.map(question => ({
+          ...question,
+          marks: getQuestionMarks(question.subject, question.marks),
+        })))
         if (initialQuestionIds.length) {
           setForm(previous => ({
             ...previous,
             config: {
               ...previous.config,
-              sections: previous.config.sections.map(section => ({ ...section, questionIds: initialQuestionIds })),
+              sections: previous.config.sections.map((section, index) => ({
+                ...section,
+                questionIds: index === 0 ? addQuestionIdsWithinLimit([], initialQuestionIds) : [],
+              })),
             },
           }))
         }
@@ -355,11 +376,45 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
     if (step === 3 && previewStarted && examTimeRemaining === 0) setPreviewSubmitted(true)
   }, [step, previewStarted, examTimeRemaining])
 
+  useEffect(() => {
+    if (step !== 4 || form.config.availability !== 'assigned' || studentsLoaded) return
+    let active = true
+    setStudentsLoading(true)
+    setStudentsLoadError('')
+    usersAPI.getAll('approved')
+      .then(users => {
+        if (!Array.isArray(users)) throw new Error('The student list response was invalid.')
+        if (active) {
+          const approvedStudents = users.filter(user =>
+            String(user.role || '').toLowerCase() === 'student'
+            && String(user.status || '').toLowerCase() === 'approved')
+          const approvedIds = new Set(approvedStudents.map(student => String(student.id || student._id)))
+          setAvailableStudents(approvedStudents)
+          setSelectedStudentIds(current => current.filter(id => approvedIds.has(id)))
+        }
+      })
+      .catch(loadError => {
+        if (active) setStudentsLoadError(loadError instanceof Error ? loadError.message : 'Could not load approved students.')
+      })
+      .finally(() => {
+        if (active) {
+          setStudentsLoaded(true)
+          setStudentsLoading(false)
+        }
+      })
+    return () => { active = false }
+  }, [step, form.config.availability, studentsLoaded])
+
   const assignQuestion = (question: Question) => {
     if (!currentSection || selectedIds.has(question._id)) return
+    if (configuredQuestionCount >= MAX_TEST_QUESTIONS) {
+      setError(`A test can contain no more than ${MAX_TEST_QUESTIONS} questions.`)
+      return
+    }
     updateSection(currentSection.id, {
       questionIds: [...currentSection.questionIds, question._id],
     })
+    setError('')
   }
 
   const removeQuestion = (questionId: string) => updateConfig({
@@ -371,12 +426,24 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
 
   const selectFilteredQuestions = (selected: boolean) => {
     if (!currentSection) return
-    const ids = filteredQuestions.filter(question => !selectedIds.has(question._id)).map(question => question._id)
+    if (!selected) {
+      const ids = filteredQuestions.filter(question => !selectedIds.has(question._id)).map(question => question._id)
+      updateSection(currentSection.id, {
+        questionIds: currentSection.questionIds.filter(id => !ids.includes(id)),
+      })
+      return
+    }
+    const candidates = filteredQuestions.filter(question => !selectedIds.has(question._id)).map(question => question._id)
+    const remaining = Math.max(0, MAX_TEST_QUESTIONS - configuredQuestionCount)
+    const ids = addQuestionIdsWithinLimit([], candidates.slice(0, remaining))
     updateSection(currentSection.id, {
-      questionIds: selected
-        ? [...currentSection.questionIds, ...ids]
-        : currentSection.questionIds.filter(id => !ids.includes(id)),
+      questionIds: [...currentSection.questionIds, ...ids],
     })
+    if (ids.length < candidates.length) {
+      setError(`A test can contain no more than ${MAX_TEST_QUESTIONS} questions. The remaining available questions were not selected.`)
+    } else {
+      setError('')
+    }
   }
 
   const readImage = async (file: File, target: 'thumbnail' | 'question') => {
@@ -395,7 +462,11 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
   }
 
   const createBankQuestion = async (question: Omit<Question, '_id' | 'createdAt'>) => {
-    const created = await questionsAPI.create(question)
+    const normalizedQuestion = {
+      ...question,
+      marks: getQuestionMarks(question.subject, question.marks),
+    }
+    const created = await questionsAPI.create(normalizedQuestion)
     setQuestions(previous => [created, ...previous])
     assignQuestion(created)
   }
@@ -432,7 +503,7 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
         options,
         solution: manualQuestion.solution,
         correctIndex: manualQuestion.correctIndex,
-        marks: Number(manualQuestion.marks),
+        marks: getQuestionMarks(manualQuestion.subject || form.subject, manualQuestion.marks),
         negativeMarks: Number(manualQuestion.negativeMarks),
         difficulty: manualQuestion.difficulty,
         questionType: manualQuestion.type,
@@ -459,75 +530,52 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
     setError('')
     setNotice('')
     let imported = 0
+    let skipped = 0
+    let failed = 0
     const failures: string[] = []
     try {
-      const ExcelJS = await import('exceljs')
-      const workbook = new ExcelJS.Workbook()
-      await workbook.xlsx.load(await file.arrayBuffer())
-      const sheet = workbook.worksheets[0]
-      if (!sheet) throw new Error('No sheet found in the spreadsheet.')
-      const rows: Record<string, unknown>[] = []
-      const headers: string[] = []
-      sheet.eachRow((row, rowNumber) => {
-        if (rowNumber === 1) {
-          for (const value of Array.isArray(row.values) ? row.values.slice(1) : []) {
-            headers.push(String(getSpreadsheetCellValue(value)).trim())
-          }
-          return
-        }
-        const record: Record<string, unknown> = {}
-        for (const [index, value] of (Array.isArray(row.values) ? row.values.slice(1) : []).entries()) {
-          record[headers[index] || `Column ${index + 1}`] =
-            getSpreadsheetCellValue(value)
-        }
-        rows.push(record)
-      })
-      for (let index = 0; index < rows.length; index += 1) {
-        const row = rows[index]
-        const text = getSpreadsheetValue(row, 'question', 'question statement', 'text')
-        const options = [
-          getSpreadsheetValue(row, 'option a', 'option1', 'a'),
-          getSpreadsheetValue(row, 'option b', 'option2', 'b'),
-          getSpreadsheetValue(row, 'option c', 'option3', 'c'),
-          getSpreadsheetValue(row, 'option d', 'option4', 'd'),
-        ].filter(Boolean)
-        if (!text || options.length < 2) {
-          failures.push(`Row ${index + 2}: provide a question and at least two options.`)
-          continue
-        }
-        const answer = getSpreadsheetValue(row, 'correct answer', 'answer', 'correct option')
-        const answerLabel = /^([a-d])$/i.exec(answer)?.[1]?.toUpperCase()
-        const answerNumber = /^\d+$/.test(answer) ? Number(answer) - 1 : -1
-        const answerIndex = options.findIndex(option => option.toLowerCase() === answer.toLowerCase())
-        const resolvedAnswerIndex = answerIndex >= 0
-          ? answerIndex
-          : answerLabel ? answerLabel.charCodeAt(0) - 65
-            : answerNumber
-        if (resolvedAnswerIndex < 0 || resolvedAnswerIndex >= options.length) {
-          failures.push(`Row ${index + 2}: the correct answer must match one of the options.`)
-          continue
-        }
-        try {
-          await saveImportedQuestion({
-            subject: getSpreadsheetValue(row, 'subject') || form.subject || 'General',
-            chapter: getSpreadsheetValue(row, 'chapter'),
-            topic: getSpreadsheetValue(row, 'topic') || 'General',
-            text,
-            options,
-            correctIndex: resolvedAnswerIndex,
-            solution: getSpreadsheetValue(row, 'solution', 'explanation'),
-            marks: Number(getSpreadsheetValue(row, 'marks')) || 4,
-            negativeMarks: Number(getSpreadsheetValue(row, 'negative marks', 'negativeMarks')) || 0,
-            difficulty: (DIFFICULTIES.find(item => item.toLowerCase() === getSpreadsheetValue(row, 'difficulty').toLowerCase()) || 'Medium'),
-            questionType: getSpreadsheetValue(row, 'type', 'question type') || 'Single Correct MCQ',
-            isActive: true,
+      const preview = await questionsAPI.upload(file)
+      const candidates = preview.questions.filter(question =>
+        question.selected !== false && question.duplicateAction !== 'skip',
+      )
+      skipped = preview.questions.filter(question => question.duplicateAction === 'skip').length
+
+      if (!candidates.length) {
+        setNotice(preview.duplicateCount
+          ? 'No new questions were imported because duplicate questions were found.'
+          : 'No valid questions were found in the spreadsheet.')
+      }
+
+      const createdIds: string[] = []
+      for (let offset = 0; offset < candidates.length; offset += 300) {
+        const batch = await questionsAPI.importBatch(candidates.slice(offset, offset + 300))
+        imported += batch.imported
+        imported += batch.replaced
+        failed += batch.failed
+        skipped += batch.skipped
+        createdIds.push(...(batch.importedIds || []), ...(batch.replacedIds || []))
+        batch.errors.forEach(error => failures.push(`Row ${error.questionNumber}: ${error.message}`))
+      }
+
+      if (createdIds.length) {
+        const importedQuestions = await questionsAPI.getAllAdmin({ isActive: true })
+        const idSet = new Set(createdIds)
+        const newQuestions = importedQuestions.filter(question => idSet.has(question._id))
+        setQuestions(previous => {
+          const knownIds = new Set(previous.map(question => question._id))
+          return [...newQuestions.filter(question => !knownIds.has(question._id)), ...previous]
+        })
+        if (currentSection) {
+          updateSection(currentSection.id, {
+            questionIds: addQuestionIdsWithinLimit(currentSection.questionIds, createdIds),
           })
-          imported += 1
-        } catch (importError) {
-          failures.push(`Row ${index + 2}: ${importError instanceof Error ? importError.message : 'import failed'}`)
         }
       }
-      setNotice(`${imported} question${imported === 1 ? '' : 's'} imported and added to the active section.`)
+
+      const summary = [`${imported} question${imported === 1 ? '' : 's'} imported and added to the active section.`]
+      if (skipped) summary.push(`${skipped} duplicate${skipped === 1 ? '' : 's'} skipped.`)
+      if (failed) summary.push(`${failed} failed.`)
+      setNotice(summary.join(' '))
       if (failures.length) setError(failures.slice(0, 5).join(' '))
       setQuestionMode('bank')
     } catch (importError) {
@@ -622,14 +670,32 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
 
   const saveTest = async (status: MockTest['status']) => {
     setError('')
+    const assignToSelectedStudents = form.config.availability === 'assigned' && status !== 'draft'
     if (!form.title.trim() || !form.subject.trim()) {
       setStep(0)
       setError('A test title and subject are required before saving.')
       return
     }
+    if (configuredQuestionCount > MAX_TEST_QUESTIONS || totalQuestions > MAX_TEST_QUESTIONS) {
+      setStep(2)
+      setError(`A test can contain no more than ${MAX_TEST_QUESTIONS} questions.`)
+      return
+    }
     if (status !== 'draft' && totalQuestions < 1) {
       setStep(2)
       setError('Add at least one question before publishing or scheduling.')
+      return
+    }
+    if (assignToSelectedStudents && studentsLoading) {
+      setError('Wait for the student list to finish loading before publishing.')
+      return
+    }
+    if (assignToSelectedStudents && studentsLoadError) {
+      setError('Reload the approved student list before publishing.')
+      return
+    }
+    if (assignToSelectedStudents && !selectedStudentIds.length) {
+      setError('Select at least one student to assign this test to.')
       return
     }
     if (!Number.isInteger(form.duration) || form.duration < 1 || !Number.isInteger(form.maxAttempts) || form.maxAttempts < 1) {
@@ -654,23 +720,20 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
       setError('This test has a future start time. Use Schedule for later or clear the start date to publish now.')
       return
     }
-    if (form.config.availability === 'assigned'
-      && (!Number.isInteger(Number(form.config.targetBatch)) || !form.config.targetBatch.trim())) {
-      setStep(0)
-      setError('Enter a valid batch number to assign this test to a student group.')
-      return
-    }
-    const assignmentStartsAt = status === 'scheduled' ? new Date(form.config.startsAt) : new Date()
-    const assignmentEndsAt = form.config.endsAt
+    const assignmentStart = form.config.startsAt ? new Date(form.config.startsAt) : new Date()
+    const assignmentEnd = form.config.endsAt
       ? new Date(form.config.endsAt)
-      : new Date(assignmentStartsAt.getTime() + 365 * 24 * 60 * 60 * 1000)
-    if (form.config.availability === 'assigned' && status !== 'draft'
-      && (assignmentEndsAt.getTime() <= assignmentStartsAt.getTime() || assignmentEndsAt.getTime() <= Date.now())) {
+      : new Date(assignmentStart.getTime() + 365 * 24 * 60 * 60 * 1000)
+    if (assignToSelectedStudents && (
+      !Number.isFinite(assignmentStart.getTime())
+      || !Number.isFinite(assignmentEnd.getTime())
+      || assignmentStart >= assignmentEnd
+      || assignmentEnd.getTime() <= Date.now()
+    )) {
       setStep(1)
-      setError('The assignment end time must be in the future and later than the start time.')
+      setError('Set a valid assignment end date later than the start date.')
       return
     }
-
     setSaving(true)
     try {
       const savedConfig: TestConfiguration = {
@@ -695,7 +758,7 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
         duration: form.duration,
         maxAttempts: form.maxAttempts,
         questionIds: [...selectedIds],
-        status,
+        status: assignToSelectedStudents ? 'draft' : status,
         scheduledDate: status === 'scheduled' ? new Date(form.config.startsAt).toISOString() : undefined,
         createdBy: 'Administrator',
         config: savedConfig,
@@ -704,26 +767,41 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
         ? await mockTestsAPI.update(savedTestId, payload)
         : await mockTestsAPI.create(payload)
       setSavedTestId(savedTest._id)
-      setForm(previous => ({ ...previous, config: savedConfig }))
-      if (form.config.availability === 'assigned' && status !== 'draft') {
-        await mockTestAssignmentsAPI.create({
-          mockTestId: savedTest._id,
-          assignedTo: 'batch',
-          batchId: Number(form.config.targetBatch),
-          startDateTime: assignmentStartsAt.toISOString(),
-          endDateTime: assignmentEndsAt.toISOString(),
-          duration: form.duration,
-          attemptLimit: form.maxAttempts,
-          timeZone: 'Asia/Kolkata',
-          visibility: assignmentStartsAt.getTime() > Date.now() ? 'scheduled' : 'available',
-          resultVisibility: form.config.showResultsImmediately ? 'immediate' : 'after_close',
-          randomizeQuestions: form.config.randomizeQuestions,
-          randomizeOptions: form.config.randomizeOptions,
-          allowBackNavigation: form.config.questionNavigation,
-          allowResume: true,
-        })
+      if (assignToSelectedStudents) {
+        const { assignments } = await mockTestAssignmentsAPI.getAdminAssignments()
+        const existingAssignment = assignments.find(assignment =>
+          assignment.mockTestId === savedTest._id && assignment.status === 'active',
+        )
+        if (existingAssignment) {
+          const currentRecipients = [...existingAssignment.studentIds].map(String).sort()
+          const requestedRecipients = [...selectedStudentIds].map(String).sort()
+          if (currentRecipients.length !== requestedRecipients.length
+            || currentRecipients.some((id, index) => id !== requestedRecipients[index])) {
+            throw new Error('An assignment already exists for this test with different students. Manage recipients in Assignment Management.')
+          }
+        } else {
+          await mockTestAssignmentsAPI.create({
+            mockTestId: savedTest._id,
+            assignedTo: 'students',
+            studentIds: selectedStudentIds,
+            startDateTime: assignmentStart.toISOString(),
+            endDateTime: assignmentEnd.toISOString(),
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata',
+            visibility: assignmentStart.getTime() > Date.now() ? 'scheduled' : 'available',
+            resultVisibility: 'immediate',
+            attemptLimit: form.maxAttempts,
+            randomizeQuestions: form.config.randomizeQuestions,
+            randomizeOptions: form.config.randomizeOptions,
+            allowBackNavigation: true,
+            allowResume: true,
+          })
+        }
+        await mockTestsAPI.update(savedTest._id, { status: 'active' })
       }
-      setNotice(status === 'draft' ? 'Draft saved successfully.' : status === 'scheduled' ? 'Test scheduled successfully.' : 'Test published successfully.')
+      setForm(previous => ({ ...previous, config: savedConfig }))
+      setNotice(assignToSelectedStudents
+        ? 'Test assigned to the selected students successfully.'
+        : status === 'draft' ? 'Draft saved successfully.' : status === 'scheduled' ? 'Test scheduled successfully.' : 'Test published successfully.')
       await onSaved()
       onClose()
     } catch (saveError) {
@@ -755,14 +833,6 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
         <select value={form.config.targetClass} onChange={event => updateConfig({ targetClass: event.target.value })}>
           <option value="">All classes</option><option>11</option><option>12</option><option>11 &amp; 12</option>
         </select>
-      </label>
-      <label className="ctw-field">Target course
-        <select value={form.config.targetCourse} onChange={event => updateConfig({ targetCourse: event.target.value })}>
-          <option value="">All courses</option><option>Engineering</option><option>Medical</option><option>Pharmacy</option><option>Other</option>
-        </select>
-      </label>
-      <label className="ctw-field">Target batch
-        <input type="number" step={1} value={form.config.targetBatch} onChange={event => updateConfig({ targetBatch: event.target.value })} placeholder="e.g. 2026" />
       </label>
       <label className="ctw-field">Subject <span aria-hidden="true">*</span>
         <select value={form.subject} onChange={event => updateForm({ subject: event.target.value })}>
@@ -809,24 +879,14 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
       <div className="ctw-settings-list">
         <h3>Exam behavior</h3>
         {([
-          ['calculatorAllowed', 'Calculator available', 'Allow an on-screen calculator during the exam.'],
-          ['questionNavigation', 'Question navigation', 'Let students move between questions.'],
           ['randomizeQuestions', 'Randomize questions', 'Use a different question order for each student.'],
           ['randomizeOptions', 'Randomize answer options', 'Shuffle choices for each student.'],
-          ['showResultsImmediately', 'Show results immediately', 'Display the result after submission.'],
-          ['allowReview', 'Allow review after submission', 'Let students revisit submitted answers.'],
         ] as const).map(([key, label, description]) => (
           <label className="ctw-switch-row" key={key}>
             <span><strong>{label}</strong><small>{description}</small></span>
             <input type="checkbox" checked={form.config[key]} onChange={event => updateConfig({ [key]: event.target.checked })} />
           </label>
         ))}
-        <label className="ctw-field ctw-field--inline">Test availability
-          <select value={form.config.availability} onChange={event => updateConfig({ availability: event.target.value as TestConfiguration['availability'] })}>
-            <option value="all">All eligible students</option>
-            <option value="assigned">Assigned students only</option>
-          </select>
-        </label>
       </div>
     </div>
   )
@@ -856,7 +916,7 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
               <select aria-label="Filter by type" value={typeFilter} onChange={event => setTypeFilter(event.target.value)}><option value="">All types</option>{QUESTION_TYPES.map(value => <option key={value}>{value}</option>)}</select>
               <select aria-label="Filter by marks" value={marksFilter} onChange={event => setMarksFilter(event.target.value)}><option value="">Any marks</option>{[1, 2, 3, 4, 5, 6].map(value => <option key={value} value={value}>{value} marks</option>)}</select>
             </div>
-            <div className="ctw-selection-toolbar"><span>{filteredQuestions.length} questions · {currentSection?.questionIds.length || 0} in this section</span><button type="button" className="ctw-text-button" disabled={!filteredQuestions.length} onClick={() => selectFilteredQuestions(true)}>Select all filtered</button></div>
+            <div className="ctw-selection-toolbar"><span>{filteredQuestions.length} questions · {configuredQuestionCount}/{MAX_TEST_QUESTIONS} in this test</span><button type="button" className="ctw-text-button" disabled={!filteredQuestions.length || configuredQuestionCount >= MAX_TEST_QUESTIONS} onClick={() => selectFilteredQuestions(true)}>Select all filtered</button></div>
             {questionsLoading ? <div className="ctw-empty"><LoaderCircle className="ctw-spin" />Loading the active question bank…</div>
               : filteredQuestions.length ? <div className="ctw-question-list">
                 {filteredQuestions.map(question => {
@@ -864,7 +924,7 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
                   return <article className={`ctw-question-card${selected ? ' is-selected' : ''}`} key={question._id}>
                     <label className="ctw-question-check"><input type="checkbox" checked={selected} onChange={() => selected ? removeQuestion(question._id) : assignQuestion(question)} /><span>{question.subject} · {question.chapter || 'Unclassified'} · {question.difficulty}</span></label>
                     <div className="ctw-question-statement"><RichQuestionContent content={question.text} /></div>
-                    <div className="ctw-question-meta"><span>{getQuestionType(question)}</span><span>{question.marks} marks</span><button type="button" className="ctw-text-button" onClick={() => setPreviewQuestion(question)}><Eye size={14} />Preview</button>
+                    <div className="ctw-question-meta"><span>{getQuestionType(question)}</span><span>{getQuestionMarks(question.subject, question.marks)} marks</span><button type="button" className="ctw-text-button" onClick={() => setPreviewQuestion(question)}><Eye size={14} />Preview</button>
                       {!selected && <button type="button" className="ctw-text-button" onClick={() => assignQuestion(question)}>Add</button>}
                     </div>
                   </article>
@@ -881,7 +941,7 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
               <label className="ctw-field">Subject<input value={manualQuestion.subject} onChange={event => setManualQuestion(previous => ({ ...previous, subject: event.target.value }))} placeholder={form.subject || 'Physics'} /></label>
               <label className="ctw-field">Chapter<input value={manualQuestion.chapter} onChange={event => setManualQuestion(previous => ({ ...previous, chapter: event.target.value }))} /></label>
               <label className="ctw-field">Topic<input value={manualQuestion.topic} onChange={event => setManualQuestion(previous => ({ ...previous, topic: event.target.value }))} /></label>
-              <label className="ctw-field">Marks<input type="number" min={0.25} step={0.25} value={manualQuestion.marks} onChange={event => setManualQuestion(previous => ({ ...previous, marks: Number(event.target.value) }))} /></label>
+              <label className="ctw-field">Marks<input type="number" min={0.25} step={0.25} value={getQuestionMarks(manualQuestion.subject || form.subject, manualQuestion.marks)} readOnly={getFixedMarksForSubject(manualQuestion.subject || form.subject) !== undefined} onChange={event => setManualQuestion(previous => ({ ...previous, marks: Number(event.target.value) }))} /></label>
               <label className="ctw-field">Negative marks<input type="number" min={0} step={0.25} value={manualQuestion.negativeMarks} onChange={event => setManualQuestion(previous => ({ ...previous, negativeMarks: Number(event.target.value) }))} /></label>
             </div>
             {manualQuestion.type !== 'Numerical Answer' &&             <div className="ctw-options-editor"><strong>Answer options</strong>{manualQuestion.options.map((option, index) => <div key={index}><input value={option} onChange={event => setManualQuestion(previous => ({ ...previous, options: previous.options.map((item, itemIndex) => itemIndex === index ? event.target.value : item) }))} placeholder={`Option ${String.fromCharCode(65 + index)}`} /><label><input type="radio" name="ctw-correct-answer" checked={manualQuestion.correctIndex === index} onChange={() => setManualQuestion(previous => ({ ...previous, correctIndex: index }))} />Correct</label><button type="button" className="ctw-icon-button" aria-label="Remove option" disabled={manualQuestion.options.length <= 2} onClick={() => setManualQuestion(previous => ({ ...previous, options: previous.options.filter((_, optionIndex) => optionIndex !== index), correctIndex: previous.correctIndex > index ? previous.correctIndex - 1 : Math.min(previous.correctIndex, previous.options.length - 2) }))}><Trash2 size={14} /></button></div>)}<button type="button" className="ctw-text-button" onClick={() => setManualQuestion(previous => ({ ...previous, options: [...previous.options, ''] }))}><Plus size={14} />Add option</button></div>}
@@ -991,16 +1051,115 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
 
   const renderPublish = () => (
     <div className="ctw-publish">
-      <div className="ctw-publish-intro"><CheckCircle2 size={22} /><div><h3>Everything ready?</h3><p>Review the examination details before saving, publishing or scheduling it.</p></div></div>
+      <div className="ctw-publish-intro">
+        <CheckCircle2 size={22} />
+        <div><h3>Everything ready?</h3><p>Review the examination details before saving, publishing or scheduling it.</p></div>
+      </div>
+      <section className="ctw-publish-audience" aria-labelledby="ctw-audience-heading">
+        <div className="ctw-publish-section-heading">
+          <div><h3 id="ctw-audience-heading">Who can see this test?</h3><p>Choose whether it appears for everyone or only for selected students.</p></div>
+        </div>
+        <div className="ctw-publish-audience-options">
+          <label className={`ctw-publish-audience-card${form.config.availability === 'all' ? ' is-selected' : ''}`}>
+            <input
+              type="radio"
+              name="ctw-test-availability"
+              value="all"
+              checked={form.config.availability === 'all'}
+              onChange={() => { updateConfig({ availability: 'all' }); setError('') }}
+            />
+            <span><strong>Publish for all students</strong><small>Show the test in the Mock Tests list for all students.</small></span>
+          </label>
+          <label className={`ctw-publish-audience-card${form.config.availability === 'assigned' ? ' is-selected' : ''}`}>
+            <input
+              type="radio"
+              name="ctw-test-availability"
+              value="assigned"
+              checked={form.config.availability === 'assigned'}
+              onChange={() => { updateConfig({ availability: 'assigned' }); setError('') }}
+            />
+            <span><strong>Assign to selected students</strong><small>Only selected students will see this test in Assigned Tests.</small></span>
+          </label>
+        </div>
+        {form.config.availability === 'assigned' && (
+          <div className="ctw-student-picker">
+            <header className="ctw-student-picker-header">
+              <div><h4>Select students</h4><p>Choose the approved students who should have access.</p></div>
+              <strong>{selectedStudentIds.length} selected</strong>
+            </header>
+            <div className="ctw-student-picker-tools">
+              <input
+                type="search"
+                value={studentSearch}
+                onChange={event => setStudentSearch(event.target.value)}
+                placeholder="Search by name, email or student ID"
+                aria-label="Search students"
+              />
+              <button
+                type="button"
+                className="ctw-button ctw-button--subtle"
+                disabled={studentsLoading || !filteredStudents.length}
+                onClick={() => setSelectedStudentIds(current => [...new Set([
+                  ...current,
+                  ...filteredStudents.map(student => String(student.id || student._id)),
+                ])])}
+              >Select shown</button>
+              <button
+                type="button"
+                className="ctw-button ctw-button--subtle"
+                disabled={studentsLoading || !selectedStudentIds.length}
+                onClick={() => {
+                  const visibleIds = new Set(filteredStudents.map(student => String(student.id || student._id)))
+                  setSelectedStudentIds(current => current.filter(id => !visibleIds.has(id)))
+                }}
+              >Clear shown</button>
+              <button type="button" className="ctw-button ctw-button--subtle" disabled={studentsLoading} onClick={() => setStudentsLoaded(false)}>
+                Reload students
+              </button>
+            </div>
+            {studentsLoadError && <p className="ctw-student-picker-error" role="alert">{studentsLoadError}</p>}
+            <div className="ctw-student-picker-list" aria-label="Available students">
+              {studentsLoading ? <p className="ctw-student-picker-empty">Loading approved students…</p>
+                : studentsLoadError ? <p className="ctw-student-picker-empty">Reload the student list to try again.</p>
+                : !availableStudents.length ? <p className="ctw-student-picker-empty">No approved students are available.</p>
+                  : !filteredStudents.length ? <p className="ctw-student-picker-empty">No students match your search.</p>
+                    : filteredStudents.map(student => {
+                      const studentId = String(student.id || student._id)
+                      const selected = selectedStudentIds.includes(studentId)
+                      return (
+                        <label className="ctw-student-picker-row" key={studentId}>
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            onChange={() => setSelectedStudentIds(current =>
+                              selected ? current.filter(id => id !== studentId) : [...current, studentId],
+                            )}
+                          />
+                          <span><strong>{student.name}</strong><small>{student.email}{student.mhcetId ? ` · ID: ${student.mhcetId}` : ''}</small></span>
+                          {student.branch && <small>{student.branch}</small>}
+                        </label>
+                      )
+                    })}
+            </div>
+            {!studentsLoading && !studentsLoadError && !selectedStudentIds.length && (
+              <p className="ctw-student-picker-hint">Select at least one student before publishing this test.</p>
+            )}
+          </div>
+        )}
+      </section>
       <div className="ctw-publish-summary">
         <div><small>Test · Version {form.config.revision}</small><strong>{form.title || 'Untitled test'}</strong><span>{form.config.category} · {form.examinationType}</span></div>
         <div><small>Questions &amp; marks</small><strong>{totalQuestions} questions · {totalMarks} marks</strong><span>{form.config.sections.length} section{form.config.sections.length === 1 ? '' : 's'}</span></div>
         <div><small>Duration</small><strong>{form.duration} minutes</strong><span>{form.maxAttempts} attempt{form.maxAttempts === 1 ? '' : 's'}</span></div>
         <div><small>Schedule</small><strong>{form.config.startsAt ? formatDate(form.config.startsAt) : 'Available immediately'}</strong><span>{form.config.endsAt ? `Closes ${formatDate(form.config.endsAt)}` : 'No closing date'}</span></div>
-        <div><small>Target students</small><strong>{[form.config.targetClass && `Class ${form.config.targetClass}`, form.config.targetCourse, form.config.targetBatch && `Batch ${form.config.targetBatch}`].filter(Boolean).join(' · ') || 'All eligible students'}</strong><span>{form.config.availability === 'assigned' ? 'Assigned students only' : 'Open to eligible students'}</span></div>
-        <div className="ctw-publish-sections"><small>Sections</small>{form.config.sections.map(section => <span key={section.id}><strong>{section.name}</strong> · {section.subject || 'Mixed subject'} · {section.questionIds.length} questions · {section.questionIds.length * section.positiveMarks} marks</span>)}</div>
+        <div><small>Target students</small><strong>{form.config.targetClass ? `Class ${form.config.targetClass}` : 'All eligible students'}</strong><span>{form.config.availability === 'assigned' ? `${selectedStudentIds.length} selected student${selectedStudentIds.length === 1 ? '' : 's'}` : 'Open to all students'}</span></div>
+        <div className="ctw-publish-sections"><small>Sections</small>{form.config.sections.map(section => <span key={section.id}><strong>{section.name}</strong> · {section.subject || 'Mixed subject'} · {section.questionIds.length} questions · {getSectionMarks(section)} marks</span>)}</div>
       </div>
-      <div className="ctw-publish-actions"><button type="button" className="ctw-button ctw-button--subtle" disabled={saving} onClick={() => void saveTest('draft')}><Save size={16} />Save as draft</button><button type="button" className="ctw-button ctw-button--subtle" disabled={saving} onClick={() => void saveTest('scheduled')}><Clock3 size={16} />Schedule for later</button><button type="button" className="ctw-button ctw-button--primary" disabled={saving} onClick={() => void saveTest('active')}>{saving ? <LoaderCircle className="ctw-spin" size={16} /> : <Check size={16} />}Publish immediately</button></div>
+      <div className="ctw-publish-actions">
+        <button type="button" className="ctw-button ctw-button--subtle" disabled={saving} onClick={() => void saveTest('draft')}><Save size={16} />Save as draft</button>
+        <button type="button" className="ctw-button ctw-button--subtle" disabled={saving} onClick={() => void saveTest('scheduled')}><Clock3 size={16} />Schedule for later</button>
+        <button type="button" className="ctw-button ctw-button--primary" disabled={saving || form.config.availability === 'assigned' && (studentsLoading || Boolean(studentsLoadError) || !selectedStudentIds.length)} onClick={() => void saveTest('active')}>{saving ? <LoaderCircle className="ctw-spin" size={16} /> : <Check size={16} />}{form.config.availability === 'assigned' ? 'Assign test' : 'Publish immediately'}</button>
+      </div>
     </div>
   )
 
@@ -1011,14 +1170,35 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
       <section className="ctw-dialog" aria-labelledby="ctw-title">
         <header className="ctw-header"><div><span className="ctw-eyebrow">CETNova · EXAM BUILDER</span><h1 id="ctw-title">Create a test</h1></div><div className="ctw-header-actions"><button type="button" className="ctw-icon-button" aria-label="Close test builder" disabled={saving} onClick={onClose}><X size={20} /></button></div></header>
         <div className="ctw-stepper" aria-label="Test creation progress">{STEPS.map((label, index) => <button type="button" key={label} className={`ctw-step${step === index ? ' is-active' : ''}${step > index ? ' is-complete' : ''}`} onClick={() => { if (index < step) setStep(index); else if (index === step + 1) goNext() }}><span>{step > index ? <Check size={14} /> : index + 1}</span><small>{label}</small></button>)}</div>
-        <main className="ctw-main"><div className="ctw-content"><div className="ctw-step-heading"><span>STEP {step + 1} OF {STEPS.length} · VERSION {form.config.revision}</span><h2>{STEPS[step]}</h2><p>{['Name your test and decide who it is for.', 'Set timing, marking and the student experience.', 'Choose questions for your test.', 'See the configured experience before publishing.', 'Confirm test details and choose how to release it.'][step]}</p></div>
+        <main className="ctw-main"><div className="ctw-content"><div className="ctw-step-heading"><span>STEP {step + 1} OF {STEPS.length} · VERSION {form.config.revision}</span><h2>{STEPS[step]}</h2><p>{['Name your test and set its basic details.', 'Set timing, marking and the student experience.', 'Choose questions for your test.', 'See the configured experience before publishing.', 'Confirm test details and choose how to release it.'][step]}</p></div>
           {error && <div className="ctw-alert ctw-alert--error" role="alert">{error}</div>}
           {notice && !error && <div className="ctw-alert ctw-alert--success" role="status">{notice}</div>}
           {stepContent}
           <div className="ctw-mobile-summary"><strong>{totalQuestions} questions</strong><span>{totalMarks} marks</span><span>{form.duration} min</span></div>
           <div className="ctw-footer"><button type="button" className="ctw-button ctw-button--subtle" onClick={step ? () => setStep(previous => previous - 1) : onClose}>{step ? <><ArrowLeft size={16} />Back</> : 'Cancel'}</button><div className="ctw-footer-right">{step < STEPS.length - 1 && <button type="button" className="ctw-button ctw-button--primary" onClick={goNext}>Continue<ArrowRight size={16} /></button>}{step === STEPS.length - 1 && saving && <span className="ctw-saving"><LoaderCircle className="ctw-spin" size={16} />Saving test…</span>}</div></div>
         </div>
-        <aside className="ctw-summary"><div className="ctw-summary-card"><div className="ctw-summary-heading"><span><Settings2 size={16} />Live summary</span><span className="ctw-live-dot" /></div><h3>{form.title || 'Untitled test'}</h3><p>{form.subject || 'Choose a subject'} · {form.examinationType}</p><div className="ctw-summary-metrics"><span><strong>{totalQuestions}</strong>Questions</span><span><strong>{totalMarks}</strong>Marks</span><span><strong>{form.duration}</strong>Minutes</span></div><div className="ctw-summary-sections">{form.config.sections.map(section => <div key={section.id}><span>{section.name || 'Section'}</span><strong>{section.questionIds.length} Q · {section.questionIds.length * section.positiveMarks} marks</strong></div>)}</div><div className="ctw-summary-distribution"><strong>Subject distribution</strong>{Object.entries(selectedBySubject).map(([subject, count]) => <span key={subject}>{subject}<b>{count}</b></span>)}{!Object.keys(selectedBySubject).length && <small>Add questions to see the breakdown.</small>}</div><div className="ctw-summary-distribution"><strong>Difficulty</strong>{Object.entries(selectedByDifficulty).map(([difficulty, count]) => <span key={difficulty}>{difficulty}<b>{count}</b></span>)}{!Object.keys(selectedByDifficulty).length && <small>Difficulty breakdown appears as questions are added.</small>}</div><div className="ctw-summary-footer"><span><Clock3 size={14} />{form.config.startsAt ? formatDate(form.config.startsAt) : 'Available immediately'}</span><span>{form.maxAttempts} attempt{form.maxAttempts === 1 ? '' : 's'}</span></div></div></aside></main>
+        <aside className="ctw-summary">
+          <div className="ctw-summary-card">
+            <div className="ctw-summary-heading"><span><Settings2 size={16} />Live summary</span><span className="ctw-live-dot" /></div>
+            <h3>{form.title || 'Untitled test'}</h3>
+            <p>{form.subject || 'Choose a subject'} · {form.examinationType}</p>
+            <div className="ctw-summary-metrics">
+              <span><strong>{totalQuestions}</strong>Questions</span>
+              <span><strong>{totalMarks}</strong>Marks</span>
+              <span><strong>{form.duration}</strong>Minutes</span>
+            </div>
+            <div className="ctw-summary-sections">{form.config.sections.map(section => <div key={section.id}><span>{section.name || 'Section'}</span><strong>{section.questionIds.length} Q · {getSectionMarks(section)} marks</strong></div>)}</div>
+            <div className="ctw-summary-distribution"><strong>Subject distribution</strong>{Object.entries(selectedBySubject).map(([subject, count]) => <span key={subject}>{subject}<b>{count}</b></span>)}{!Object.keys(selectedBySubject).length && <small>Add questions to see the breakdown.</small>}</div>
+            <div className="ctw-summary-distribution"><strong>Difficulty</strong>{Object.entries(selectedByDifficulty).map(([difficulty, count]) => <span key={difficulty}>{difficulty}<b>{count}</b></span>)}{!Object.keys(selectedByDifficulty).length && <small>Difficulty breakdown appears as questions are added.</small>}</div>
+            <div className="ctw-summary-footer"><span><Clock3 size={14} />{form.config.startsAt ? formatDate(form.config.startsAt) : 'Available immediately'}</span><span>{form.maxAttempts} attempt{form.maxAttempts === 1 ? '' : 's'}</span></div>
+          </div>
+          {step === 0 && (
+            <div className="ctw-summary-tip">
+              <strong>Make it clear for students</strong>
+              <p>Use a specific test title and a short description to set expectations before they begin.</p>
+            </div>
+          )}
+        </aside></main>
       </section>
       {previewQuestion && <div className="ctw-preview-modal" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setPreviewQuestion(null) }}><section role="dialog" aria-modal="true" aria-labelledby="ctw-question-preview"><header><h2 id="ctw-question-preview">Question preview</h2><button type="button" className="ctw-icon-button" onClick={() => setPreviewQuestion(null)} aria-label="Close question preview"><X size={18} /></button></header><RichQuestionContent content={previewQuestion.text} />{previewQuestion.imageUrl && <img src={previewQuestion.imageUrl} alt={previewQuestion.imageAltText || 'Question illustration'} />}{previewQuestion.options.map((option, index) => <div className="ctw-preview-option" key={index}>{String.fromCharCode(65 + index)}. <RichQuestionContent content={option} /></div>)}{previewQuestion.solution && <details><summary>Solution</summary><RichQuestionContent content={previewQuestion.solution} /></details>}</section></div>}
     </div>

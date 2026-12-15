@@ -87,19 +87,6 @@
   opacity: 0.6;
 }
 
-.test-success-animation {
-  width: min(42vw, 260px);
-  height: min(42vw, 260px);
-  margin: 0 auto 8px;
-}
-
-.test-success-confirmation {
-  margin: -12px 0 28px;
-  color: var(--color-text-primary);
-  font-size: 12px;
-  letter-spacing: 0.04em;
-}
-
 .test-header {
   height: 64px;
   background: rgba(var(--color-surface-rgb), 0.85);
@@ -323,7 +310,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   min-width: 0;
-  margin-top: auto;
+  margin-top: 0;
 }
 
 .test-option {
@@ -1660,7 +1647,8 @@
   .test-question-body {
     padding: 16px 14px;
     min-height: 0;
-    flex: 1 0 auto;
+    height: auto;
+    flex: 0 0 auto;
   }
 
   .test-question-text {
@@ -2124,6 +2112,230 @@
   margin: 0;
 }
 
+/* Exam submission confirmation */
+.test-success-root {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 24px;
+  animation: none;
+  background:
+    radial-gradient(900px 480px at 8% 0%, rgba(var(--color-success-rgb), .1), transparent 70%),
+    radial-gradient(900px 520px at 100% 100%, rgba(var(--color-primary-rgb), .08), transparent 70%),
+    var(--color-background);
+}
+
+.test-success-container {
+  width: min(100%, 860px);
+  max-height: none;
+  margin: auto;
+  overflow: visible;
+  animation: none;
+}
+
+.test-success-card {
+  padding: clamp(24px, 4vw, 48px);
+  border: 1px solid var(--color-border);
+  border-radius: 24px;
+  background: var(--color-surface);
+  box-shadow: 0 24px 70px rgba(var(--color-shadow-rgb), .12);
+  text-align: center;
+}
+
+.test-success-mark {
+  display: grid;
+  width: 76px;
+  height: 76px;
+  place-items: center;
+  margin: 0 auto 14px;
+  border: 1px solid rgba(var(--color-success-rgb), .2);
+  border-radius: 24px;
+  background: rgba(var(--color-success-rgb), .1);
+  color: var(--color-success);
+  animation: test-success-mark-pop .55s cubic-bezier(.2, .8, .2, 1) 1 both;
+}
+
+.test-success-mark svg path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: test-success-check-draw .42s ease-out .24s 1 forwards;
+}
+
+@keyframes test-success-mark-pop {
+  from { opacity: 0; transform: scale(.72); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes test-success-check-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+.test-success-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border: 1px solid rgba(var(--color-success-rgb), .2);
+  border-radius: 999px;
+  background: rgba(var(--color-success-rgb), .08);
+  color: var(--color-success);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+
+.test-success-status::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+.test-success-title {
+  margin: 16px 0 8px;
+  color: var(--color-text-primary);
+  font-size: clamp(25px, 3.2vw, 36px);
+  font-weight: 750;
+  letter-spacing: -.035em;
+  line-height: 1.15;
+  animation: none;
+}
+
+.test-success-message {
+  max-width: 560px;
+  margin: 0 auto 28px;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+  animation: none;
+}
+
+.test-success-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+  text-align: left;
+  animation: none;
+}
+
+.test-success-detail-item {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface-secondary);
+}
+
+.test-success-detail-label {
+  margin: 0 0 6px;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+
+.test-success-detail-value {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.test-success-confirmation {
+  display: grid;
+  gap: 5px;
+  margin: 0 0 24px;
+  padding: 12px 15px;
+  border: 1px dashed var(--color-border-highlight);
+  border-radius: 12px;
+  background: var(--color-surface-secondary);
+  text-align: left;
+}
+
+.test-success-confirmation span {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.test-success-confirmation strong {
+  overflow-wrap: anywhere;
+  color: var(--color-text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.test-success-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  animation: none;
+}
+
+.test-success-btn {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+
+.test-success-btn:focus-visible {
+  outline: 3px solid rgba(var(--color-primary-rgb), .28);
+  outline-offset: 3px;
+}
+
+.test-success-btn--primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  box-shadow: 0 6px 16px rgba(var(--color-primary-rgb), .2);
+}
+
+.test-success-btn--primary:hover {
+  background: var(--color-primary-hover);
+  box-shadow: 0 8px 20px rgba(var(--color-primary-rgb), .26);
+  transform: translateY(-1px);
+}
+
+.test-success-btn--secondary {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+
+.test-success-btn--secondary:hover {
+  border-color: var(--color-primary);
+  background: var(--color-surface-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .test-success-mark,
+  .test-success-mark svg path {
+    animation: none !important;
+  }
+}
+
 /* Result Dashboard */
 .test-result-root {
   position: fixed;
@@ -2359,12 +2571,16 @@
 
 /* Responsive */
 @media (max-width: 768px) {
+  .test-success-root {
+    padding: 14px;
+  }
+
   .test-success-card {
-    padding: 32px 24px;
+    padding: 22px 18px;
   }
   
   .test-success-title {
-    font-size: 28px;
+    font-size: 26px;
   }
   
   .test-success-details {

@@ -232,7 +232,7 @@ export default function AssignedMockTests({ onBack, embedded = false, toolbarAct
       <p role="status" style={{ ...card, color: 'var(--color-text-primary)' }}>This assigned test is no longer available in your account.</p>
     )}
     {loading ? <LoadingIndicator message="Loading assigned mock tests..." /> : assignments.length === 0 && !error ? <section className={embedded ? 'mt-empty' : undefined} style={embedded ? undefined : card}>No mock tests have been assigned to you yet.</section> : assignments.length > 0 && (
-      <div className={embedded ? 'mt-cards-grid' : undefined} style={embedded ? undefined : { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: 16 }}>
+      <div className={embedded ? 'mt-cards-grid mt-assigned-cards-grid' : undefined} style={embedded ? undefined : { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: 16 }}>
         {assignments.map(assignment => {
           const startAt = new Date(assignment.startDateTime).getTime()
           const endAt = new Date(assignment.endDateTime).getTime()
@@ -250,42 +250,89 @@ export default function AssignedMockTests({ onBack, embedded = false, toolbarAct
                     : 'Available'
           const canStart = status === 'Available' || status === 'In Progress'
           const isFocused = assignment._id === focusAssignmentId
+          const chapterNames = assignment.chapters?.length ? assignment.chapters.join(', ') : 'Not specified'
           return <article
             key={assignment._id}
             id={isFocused ? `assigned-notification-${assignment._id}` : undefined}
-            className={embedded ? 'mt-glass-card mt-test-card' : undefined}
+            className={embedded ? 'mt-glass-card mt-test-card mt-assigned-card' : undefined}
             style={{ ...(embedded ? {} : card), ...(isFocused ? { borderColor: 'var(--color-text-primary)', boxShadow: '0 0 0 3px rgba(var(--color-primary-rgb), .18)' } : {}) }}
           >
-            {embedded && status === 'Available' && <div className="mt-recommended-badge">Assigned to you</div>}
-            {embedded && <div className="mt-card-icon mt-icon--blue"><span className="material-symbols-outlined">assignment</span></div>}
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-              <h3 className={embedded ? 'mt-card-title' : undefined} style={embedded ? undefined : { fontSize: 19, margin: 0 }}>{assignment.mockTestName}</h3>
-              <span className={embedded ? 'mt-diff-badge mt-diff-medium' : undefined} style={embedded ? undefined : { borderRadius: 99, padding: '4px 9px', background: 'var(--color-surface)', fontSize: 12, fontWeight: 700 }}>{status}</span>
-            </div>
-            <p className={embedded ? 'mt-card-desc' : undefined} style={embedded ? undefined : { color: 'var(--color-text-primary)' }}>{assignment.subject || assignment.examType || 'Mock Test'} · {assignment.questionCount ?? '—'} questions</p>
-            <div className={embedded ? 'mt-card-meta' : undefined} style={embedded ? undefined : { display: 'grid', gap: 5, margin: '0 0 16px' }}>
-              <span className={embedded ? 'mt-meta-item' : undefined}><span className="material-symbols-outlined">format_list_bulleted</span>{assignment.questionCount ?? '—'} Qs</span>
-              <span className={embedded ? 'mt-meta-item' : undefined}><span className="material-symbols-outlined">schedule</span>{assignment.duration} Mins</span>
-              <span className={embedded ? 'mt-meta-item' : undefined}><span className="material-symbols-outlined">grade</span>{assignment.totalMarks ?? '—'} Marks</span>
-              <span className={embedded ? 'mt-meta-item' : undefined}>Attempts: {assignment.attemptsRemaining === null ? 'Unlimited' : `${assignment.attemptsRemaining} left`}</span>
-            </div>
-            <div className={embedded ? 'mt-card-desc' : undefined} style={embedded ? { marginBottom: 14 } : undefined}>
-              <p><strong>Start:</strong> {dateLabel(assignment.startDateTime, assignment.timeZone)}</p>
-              <p><strong>Expiry:</strong> {dateLabel(assignment.endDateTime, assignment.timeZone)} ({assignment.timeZone})</p>
-              {status === 'Upcoming' && <p role="timer"><strong>Available in:</strong> {formatCountdown(startAt - now)}</p>}
-              {status === 'Available' && <p role="timer"><strong>Closes in:</strong> {formatCountdown(endAt - now)}</p>}
-              {assignment.results?.map((item, index) => <p key={`${assignment._id}-result-${index}`}><strong>Attempt {index + 1} result:</strong> {item.score} / {item.totalMarks}</p>)}
-            </div>
-            <button
-              type="button"
-              className={embedded ? `mt-start-btn${canStart ? ' mt-start-btn--primary' : ''}` : undefined}
-              disabled={!canStart || assignment.attemptsRemaining === 0 || startingAssignmentId === assignment._id}
-              style={embedded ? undefined : { ...button, opacity: canStart && assignment.attemptsRemaining !== 0 ? 1 : 0.5 }}
-              onClick={() => status === 'In Progress' ? void start(assignment) : void prepareAssignment(assignment)}
-            >
-              {startingAssignmentId === assignment._id ? 'Starting…' : status === 'In Progress' ? 'Resume Test' : status === 'Upcoming' ? 'Starts Soon' : status === 'Available' ? 'View Instructions' : status === 'Submitted' ? 'Submitted' : 'Test Expired'}
-              {embedded && canStart && <span className="material-symbols-outlined">arrow_forward</span>}
-            </button>
+            {embedded ? (
+              <>
+                <div className="mt-assigned-card-top">
+                  <div className="mt-card-icon mt-icon--blue"><span className="material-symbols-outlined">assignment</span></div>
+                  <div className="mt-card-primary">
+                    <div className="mt-assigned-title-row">
+                      <h3 className="mt-card-title">{assignment.mockTestName}</h3>
+                      <span className="mt-diff-badge mt-diff-medium">{status}</span>
+                    </div>
+                    <p className="mt-card-desc">{assignment.subject || assignment.examType || 'Mock Test'} · {assignment.questionCount ?? '—'} questions</p>
+                  </div>
+                </div>
+                <div className="mt-card-details">
+                  <div className="mt-card-meta">
+                    <span className="mt-meta-item"><span className="material-symbols-outlined">format_list_bulleted</span>{assignment.questionCount ?? '—'} Questions</span>
+                    <span className="mt-meta-item"><span className="material-symbols-outlined">schedule</span>{assignment.duration} Mins</span>
+                    <span className="mt-meta-item"><span className="material-symbols-outlined">grade</span>{assignment.totalMarks ?? '—'} Total Marks</span>
+                  </div>
+                  <div className="mt-test-tags">
+                    {status === 'Available' && <span className="mt-recommended-badge">Assigned to you</span>}
+                  </div>
+                  <p className="mt-assigned-chapters"><strong>Chapters:</strong> {chapterNames}</p>
+                  <div className="mt-assigned-schedule">
+                    <p><strong>Start:</strong> {dateLabel(assignment.startDateTime, assignment.timeZone)}</p>
+                    <p><strong>Expiry:</strong> {dateLabel(assignment.endDateTime, assignment.timeZone)} ({assignment.timeZone})</p>
+                    {status === 'Upcoming' && <p role="timer"><strong>Available in:</strong> {formatCountdown(startAt - now)}</p>}
+                    {status === 'Available' && <p role="timer"><strong>Closes in:</strong> {formatCountdown(endAt - now)}</p>}
+                    {assignment.results?.map((item, index) => <p key={`${assignment._id}-result-${index}`}><strong>Attempt {index + 1} result:</strong> {item.score} / {item.totalMarks}</p>)}
+                  </div>
+                </div>
+                <div className="mt-test-footer">
+                  <span className="mt-attempt-status">
+                    {assignment.attemptsRemaining === null ? 'Unlimited attempts' : `${assignment.attemptsRemaining ?? 0} attempts left`}
+                  </span>
+                  <button
+                    type="button"
+                    className={`mt-start-btn${canStart ? ' mt-start-btn--primary' : ''}`}
+                    disabled={!canStart || assignment.attemptsRemaining === 0 || startingAssignmentId === assignment._id}
+                    onClick={() => status === 'In Progress' ? void start(assignment) : void prepareAssignment(assignment)}
+                  >
+                    {startingAssignmentId === assignment._id ? 'Starting…' : status === 'In Progress' ? 'Resume Test' : status === 'Upcoming' ? 'Starts Soon' : status === 'Available' ? 'View Instructions' : status === 'Submitted' ? 'Submitted' : 'Test Expired'}
+                    {canStart && <span className="material-symbols-outlined">arrow_forward</span>}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+                  <h3 style={{ fontSize: 19, margin: 0 }}>{assignment.mockTestName}</h3>
+                  <span style={{ borderRadius: 99, padding: '4px 9px', background: 'var(--color-surface)', fontSize: 12, fontWeight: 700 }}>{status}</span>
+                </div>
+                <p style={{ color: 'var(--color-text-primary)' }}>{assignment.subject || assignment.examType || 'Mock Test'} · {assignment.questionCount ?? '—'} questions</p>
+                <div style={{ display: 'grid', gap: 5, margin: '0 0 16px' }}>
+                  <span><span className="material-symbols-outlined">format_list_bulleted</span>{assignment.questionCount ?? '—'} Questions</span>
+                  <span><span className="material-symbols-outlined">schedule</span>{assignment.duration} Mins</span>
+                  <span><span className="material-symbols-outlined">grade</span>{assignment.totalMarks ?? '—'} Total Marks</span>
+                  <span>Attempts: {assignment.attemptsRemaining === null ? 'Unlimited' : `${assignment.attemptsRemaining ?? 0} left`}</span>
+                </div>
+                <p><strong>Chapters:</strong> {chapterNames}</p>
+                <div style={{ marginBottom: 14 }}>
+                  <p><strong>Start:</strong> {dateLabel(assignment.startDateTime, assignment.timeZone)}</p>
+                  <p><strong>Expiry:</strong> {dateLabel(assignment.endDateTime, assignment.timeZone)} ({assignment.timeZone})</p>
+                  {status === 'Upcoming' && <p role="timer"><strong>Available in:</strong> {formatCountdown(startAt - now)}</p>}
+                  {status === 'Available' && <p role="timer"><strong>Closes in:</strong> {formatCountdown(endAt - now)}</p>}
+                  {assignment.results?.map((item, index) => <p key={`${assignment._id}-result-${index}`}><strong>Attempt {index + 1} result:</strong> {item.score} / {item.totalMarks}</p>)}
+                </div>
+                <button
+                  type="button"
+                  disabled={!canStart || assignment.attemptsRemaining === 0 || startingAssignmentId === assignment._id}
+                  style={{ ...button, opacity: canStart && assignment.attemptsRemaining !== 0 ? 1 : 0.5 }}
+                  onClick={() => status === 'In Progress' ? void start(assignment) : void prepareAssignment(assignment)}
+                >
+                  {startingAssignmentId === assignment._id ? 'Starting…' : status === 'In Progress' ? 'Resume Test' : status === 'Upcoming' ? 'Starts Soon' : status === 'Available' ? 'View Instructions' : status === 'Submitted' ? 'Submitted' : 'Test Expired'}
+                </button>
+              </>
+            )}
           </article>
         })}
       </div>

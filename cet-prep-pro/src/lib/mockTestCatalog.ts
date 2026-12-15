@@ -1,4 +1,5 @@
 import type { MockTest, Question } from './api'
+import { getFixedMarksForSubject } from './questionMarks'
 
 export type MockTestCategory = 'Full Length' | 'Subject-wise' | 'Chapter-wise' | 'Previous Year'
 export type NormalizedMockTestSubject = 'Physics' | 'Chemistry' | 'Mathematics' | 'Biology' | 'All Subjects'
@@ -17,6 +18,48 @@ export const normalizeMockTestSubject = (value: string): NormalizedMockTestSubje
   return 'All Subjects'
 }
 
+export const getMockTestSubjectCoverage = (
+  test: Pick<MockTest, 'subject' | 'config'>,
+): Exclude<NormalizedMockTestSubject, 'All Subjects'>[] => {
+  const subjects = new Set<Exclude<NormalizedMockTestSubject, 'All Subjects'>>()
+  const addSubject = (value: unknown) => {
+    if (typeof value !== 'string') return
+    const subject = normalizeMockTestSubject(value)
+    if (subject !== 'All Subjects') subjects.add(subject)
+  }
+
+  addSubject(test.subject)
+  const config = asRecord(test.config)
+  const sections = Array.isArray(config?.sections) ? config.sections : []
+  for (const sectionValue of sections) {
+    const section = asRecord(sectionValue)
+    addSubject(section?.subject)
+
+    const name = typeof section?.name === 'string' ? section.name.toLowerCase() : ''
+    for (const subject of ['Physics', 'Chemistry', 'Mathematics', 'Biology'] as const) {
+      if (name.includes(subject.toLowerCase())) subjects.add(subject)
+    }
+  }
+
+  return Array.from(subjects)
+}
+
+export const getMockTestSearchMetadata = (test: Pick<MockTest, 'config'>): string => {
+  const config = asRecord(test.config)
+  const values: unknown[] = [config?.chapter, config?.topic]
+  if (Array.isArray(config?.chapters)) values.push(...config.chapters)
+  if (Array.isArray(config?.topics)) values.push(...config.topics)
+  const sections = Array.isArray(config?.sections) ? config.sections : []
+  for (const sectionValue of sections) {
+    const section = asRecord(sectionValue)
+    if (!section) continue
+    values.push(section.name, section.chapter, section.topic)
+    if (Array.isArray(section.chapters)) values.push(...section.chapters)
+    if (Array.isArray(section.topics)) values.push(...section.topics)
+  }
+  return values.filter((value): value is string => typeof value === 'string').join(' ')
+}
+
 export const getMockTestCategory = (
   test: Pick<MockTest, 'title' | 'subject' | 'config'>,
 ): MockTestCategory => {
@@ -31,19 +74,28 @@ export const getMockTestCategory = (
   return normalizeMockTestSubject(test.subject) === 'All Subjects' ? 'Full Length' : 'Subject-wise'
 }
 
-export const getMockTestMaximumMarks = (test: Pick<MockTest, 'config'>): number | null => {
+export const getMockTestMaximumMarks = (test: Pick<MockTest, 'subject' | 'config'>): number | null => {
   const config = asRecord(test.config)
   const sections = config?.sections
   if (!Array.isArray(sections)) return null
+  let hasUnresolvedMixedSection = false
   const total = sections.reduce((sum, item) => {
     const section = asRecord(item)
     const questionIds = section?.questionIds
-    const positiveMarks = Number(section?.positiveMarks)
+    const subject = typeof section?.subject === 'string' && section.subject.trim()
+      ? section.subject
+      : test.subject
+    const fixedMarks = getFixedMarksForSubject(subject)
+    if (fixedMarks === undefined && normalizeMockTestSubject(subject) === 'All Subjects') {
+      hasUnresolvedMixedSection = true
+      return sum
+    }
+    const positiveMarks = fixedMarks ?? Number(section?.positiveMarks)
     return sum + (Array.isArray(questionIds) && Number.isFinite(positiveMarks) && positiveMarks > 0
       ? questionIds.length * positiveMarks
       : 0)
   }, 0)
-  return total > 0 ? total : null
+  return !hasUnresolvedMixedSection && total > 0 ? total : null
 }
 
 export const selectCustomPracticeQuestionIds = (

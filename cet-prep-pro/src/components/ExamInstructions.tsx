@@ -56,7 +56,7 @@ export default function ExamInstructions({ onStart, onCancel, assignedTest = fal
       ]
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden', background: 'var(--color-background)', fontFamily: "'Public Sans', sans-serif", color: 'var(--color-text-primary)' }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden', background: 'var(--color-background)', fontFamily: "'Public Sans', sans-serif", color: 'var(--color-text-primary)' }}>
 
       {/* ── Header ───────────────────────────────────────── */}
       <header className="exam-instructions-header" style={{ flexShrink: 0, height: '56px', background: 'var(--color-surface)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 24px', borderBottom: '1px solid var(--color-border)', boxShadow: '0 2px 8px rgba(37, 37, 37, 0.06)' }}>

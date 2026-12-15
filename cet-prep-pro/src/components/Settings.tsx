@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent } from 'react'
 import type { MobileNavigationProps, Page } from './Sidebar'
+import StudentTopbar from './StudentTopbar'
 import ImageCropModal from './ImageCropModal'
 import { authAPI, session, testsAPI, usersAPI, type AuthenticatorSetup, type AuthUser, type TestResult } from '../lib/api'
 import { getAchievementBadges, getQuestionCount } from '../lib/achievementBadges'
@@ -438,40 +439,15 @@ export default function Settings({ onNavigate, mobileNavOpen, onOpenMobileNav }:
       )}
 
       <main className="settings-profile-workspace">
-        <header className="profile-toolbar">
-          <button
-            type="button"
-            className="profile-mobile-menu-btn"
-            onClick={onOpenMobileNav}
-            aria-label="Open navigation menu"
-            aria-expanded={mobileNavOpen}
-            aria-controls="student-navigation-drawer"
-          >
-            <span className="material-symbols-outlined">menu</span>
-          </button>
-          <label className="profile-search">
-            <span className="material-symbols-outlined" aria-hidden="true">search</span>
-            <input
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-              placeholder="Search recent tests"
-              aria-label="Search recent tests"
-            />
-          </label>
-          <button type="button" className="profile-export" onClick={exportResults} disabled={!results.length}>
-            <span className="material-symbols-outlined" aria-hidden="true">download</span>
-            Export results
-          </button>
-          <button
-            type="button"
-            className="profile-export profile-export--subtle"
-            onClick={() => window.dispatchEvent(new CustomEvent('cet:open-qr'))}
-            title="Open the portal on your phone or use the QR scanner"
-          >
-            <span className="material-symbols-outlined" aria-hidden="true">qr_code_2</span>
-            Phone QR
-          </button>
-        </header>
+        <StudentTopbar
+          pageTitle="Profile & Settings"
+          onNavigate={onNavigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={onOpenMobileNav}
+          searchValue={query}
+          onSearchChange={setQuery}
+          searchPlaceholder="Search recent tests"
+        />
 
         {loadErrors.map(error => <p className="profile-load-error" role="status" key={error}>{error}</p>)}
         {message && <p className="profile-save-message" role="status">{message}</p>}
@@ -515,6 +491,12 @@ export default function Settings({ onNavigate, mobileNavOpen, onOpenMobileNav }:
         </section>
 
         <div className="profile-page-content">
+          <div className="profile-page-actions">
+            <button type="button" className="profile-export" onClick={exportResults} disabled={!results.length}>
+              <span className="material-symbols-outlined" aria-hidden="true">download</span>
+              Export results
+            </button>
+          </div>
           <section className="profile-stat-grid" aria-label="Learning statistics">
             <article className="profile-stat-card">
               <span className="profile-stat-icon"><span className="material-symbols-outlined" aria-hidden="true">assignment_turned_in</span></span>

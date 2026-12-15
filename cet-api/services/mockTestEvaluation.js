@@ -1,4 +1,5 @@
 const db = require('./dbService')
+const { getFixedMarksForSubject } = require('../utils/questionMarks')
 
 const evaluateMockTestAttempt = async (attempt, assignment) => {
   const questions = await db.getQuestions({ ids: attempt.questionIds, isActive: true }, { isAdmin: true })
@@ -13,7 +14,7 @@ const evaluateMockTestAttempt = async (attempt, assignment) => {
   for (const questionId of attempt.questionIds) {
     const question = questionsById.get(String(questionId))
     if (!question) throw Object.assign(new Error('A question in this attempt is no longer available.'), { status: 409 })
-    const marks = Number(question.marks)
+    const marks = getFixedMarksForSubject(question.subject) ?? Number(question.marks)
     const optionOrder = attempt.optionOrders[String(questionId)] || question.options.map((_, index) => index)
     totalMarks += marks
     const subject = question.subject || 'General'
