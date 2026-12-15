@@ -16,6 +16,9 @@ const Dashboard = lazy(() => import('./components/Dashboard'))
 const MockTests = lazy(() => import('./components/MockTests'))
 const Results = lazy(() => import('./components/Results'))
 const Analysis = lazy(() => import('./components/Analysis'))
+const Performance = lazy(() => import('./components/PerformancePanel'))
+const Achievements = lazy(() => import('./components/Achievements'))
+const ComingSoon = lazy(() => import('./components/ComingSoon'))
 const Settings = lazy(() => import('./components/Settings'))
 const IntegrityPortal = lazy(() => import('./components/IntegrityPortal'))
 const PracticePapersPage = lazy(() => import('./components/PracticePapersPage'))
@@ -46,6 +49,11 @@ const pathToPage = (pathname: string): Page => {
   if (pathname === '/mock-tests') return 'mocktests'
   if (pathname === '/practice-papers') return 'practice'
   if (pathname === '/results') return 'results'
+  if (pathname === '/performance') return 'performance'
+  if (pathname === '/achievements') return 'achievements'
+  if (pathname === '/weaknesses') return 'weaknesses'
+  if (pathname === '/mistakes') return 'mistakes'
+  if (pathname === '/revision') return 'revision'
   if (pathname === '/analytics') return 'analytics'
   if (pathname === '/settings') return 'settings'
   if (pathname === '/integrity') return 'integrity'
@@ -86,6 +94,11 @@ const PAGE_LABELS: Record<string, string> = {
   mocktests: 'Mock Tests',
   practice: 'Practice & Papers',
   results:   'Result',
+  performance: 'Performance',
+  achievements: 'Achievements',
+  weaknesses: 'Weakness Intelligence',
+  mistakes: 'Mistake Notebook',
+  revision: 'Adaptive Revision',
   analytics: 'Analysis',
   settings:  'Settings',
   integrity: 'Academic integrity',
@@ -586,7 +599,7 @@ export default function App() {
   }
   if (authLoading && page !== 'landing') return signInView
   if (navigatingTo) return <PageLoader target={navigatingTo} />
-  const studentPages: Page[] = ['dashboard', 'mocktests', 'practice', 'results', 'analytics', 'settings', 'integrity']
+  const studentPages: Page[] = ['dashboard', 'mocktests', 'performance', 'practice', 'results', 'weaknesses', 'mistakes', 'revision', 'achievements', 'analytics', 'settings', 'integrity']
   return (
     <>
     {!studentPages.includes(page) && page !== 'landing' && page !== 'signin' && (
@@ -628,6 +641,28 @@ export default function App() {
       )}
       {page === 'results' && (
         <Results
+          onNavigate={navigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
+      {page === 'performance' && (
+        <Performance
+          onNavigate={navigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
+      {page === 'achievements' && (
+        <Achievements
+          onNavigate={navigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
+      {(page === 'weaknesses' || page === 'mistakes' || page === 'revision') && (
+        <ComingSoon
+          page={page}
           onNavigate={navigate}
           mobileNavOpen={mobileNavOpen}
           onOpenMobileNav={() => setMobileNavOpen(true)}

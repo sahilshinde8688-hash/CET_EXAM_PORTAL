@@ -515,7 +515,7 @@ export default function StudentDashboardView({
           <section className="db-section" aria-labelledby="db-performance-title">
             <div className="db-section-heading">
               <div><h2 id="db-performance-title">Performance overview</h2><p>A clear view of your completed test results.</p></div>
-              <button type="button" className="db-text-button" onClick={() => onNavigate?.('analytics')}>Detailed analytics <ArrowRight size={15} /></button>
+              <button type="button" className="db-text-button" onClick={() => onNavigate?.('performance')}>View Detailed Performance <ArrowRight size={15} /></button>
             </div>
             <div className="db-metrics-grid">
               {metricsCards.map(metric => {

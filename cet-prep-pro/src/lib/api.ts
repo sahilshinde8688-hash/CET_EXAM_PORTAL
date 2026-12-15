@@ -810,6 +810,23 @@ export const usersAPI = {
     const data = await handle(res).then(() => res.json())
     return data as AuthUser
   },
+  async getAchievements() {
+    const res = await fetch(`${BASE}/users/me/achievements`, { credentials: 'include', cache: 'no-store' })
+    return await handle(res).then(response => response.json()) as {
+      success: boolean
+      records: Array<{ badge_id: string; earned_at: string; xp_awarded: number }>
+      xp: number
+    }
+  },
+  async recordAchievement(badgeId: string) {
+    const res = await fetch(`${BASE}/users/me/achievements`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify({ badgeId }),
+    })
+    return await handle(res).then(response => response.json()) as { success: boolean; newlyAwarded: boolean; record: unknown }
+  },
   async getAll(status?: string, options: { refresh?: boolean; signal?: AbortSignal } = {}) {
     const params = new URLSearchParams()
     if (status) params.set('status', status)

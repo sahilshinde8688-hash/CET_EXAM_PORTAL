@@ -8,6 +8,7 @@ const { apiLimiter, passwordResetLimiter } = require('../middleware/rateLimit')
 const { validateCsrfToken } = require('../middleware/csrf')
 const emailNotifications = require('../services/emailNotificationService')
 const { isStrongAdminPassword } = require('../utils/adminMfa')
+const supabase = require('../config/supabase')
 
 // Generate the next MHT-CET ID from the highest assigned number, not total
 // users, because IDs can remain after users are deleted.
@@ -66,6 +67,59 @@ const approveStudent = async (user) => {
 
   throw new Error('Unable to assign a unique MHT-CET ID.')
 }
+
+// Student achievement records are server-owned and protected from duplicate XP awards.
+router.get('/me/achievements', protect, apiLimiter, async (req, res) => {
+  try {
+    const userId = req.user.id || req.user._id
+    const { data, error } = await supabase
+      .from('student_achievement_records')
+      .select('badge_id, earned_at, xp_awarded')
+      .eq('user_id', userId)
+      .order('earned_at', { ascending: false })
+    if (error) {
+      if (['42P01', 'PGRST205', 'PGRST204'].includes(error.code)) {
+        return res.status(503).json({ success: false, message: 'Apply the student achievement records migration.' })
+      }
+      throw error
+    }
+    const records = data || []
+    return res.json({
+      success: true,
+      records,
+      xp: records.reduce((sum, record) => sum + Number(record.xp_awarded || 0), 0),
+    })
+  } catch (error) {
+    console.error('[achievements] Could not load student achievements:', error)
+    return res.status(500).json({ success: false, message: 'Achievement records could not be loaded.' })
+  }
+})
+
+router.post('/me/achievements', protect, validateCsrfToken, apiLimiter, async (req, res) => {
+  try {
+    const userId = req.user.id || req.user._id
+    const badgeId = typeof req.body?.badgeId === 'string' ? req.body.badgeId.trim().slice(0, 80) : ''
+    if (!badgeId) return res.status(400).json({ success: false, message: 'A valid badge ID is required.' })
+    const { data, error } = await supabase
+      .from('student_achievement_records')
+      .upsert({ user_id: userId, badge_id: badgeId, xp_awarded: 100 }, {
+        onConflict: 'user_id,badge_id',
+        ignoreDuplicates: true,
+      })
+      .select('badge_id, earned_at, xp_awarded')
+      .maybeSingle()
+    if (error) {
+      if (['42P01', 'PGRST205', 'PGRST204'].includes(error.code)) {
+        return res.status(503).json({ success: false, message: 'Apply the student achievement records migration.' })
+      }
+      throw error
+    }
+    return res.status(200).json({ success: true, newlyAwarded: Boolean(data), record: data || null })
+  } catch (error) {
+    console.error('[achievements] Could not persist student achievement:', error)
+    return res.status(500).json({ success: false, message: 'Achievement could not be recorded.' })
+  }
+})
 
 // GET /api/users/me — Profile of logged in user
 router.get('/me', protect, apiLimiter, async (req, res) => {

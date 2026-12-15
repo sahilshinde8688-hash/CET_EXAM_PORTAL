@@ -7,8 +7,11 @@ import {
   LogOut,
   QrCode,
   Settings,
-  ShieldCheck,
   Trophy,
+  Award,
+  Target,
+  NotebookTabs,
+  RotateCcw,
   X,
   Plus,
   type LucideIcon,
@@ -17,7 +20,7 @@ import { authAPI, session } from '../lib/api'
 import ThemeToggle from './ThemeToggle'
 import '../dashboard.css'
 
-export type Page = 'landing' | 'signin' | 'dashboard' | 'mocktests' | 'practice' | 'results' | 'analytics' | 'settings' | 'integrity' | 'admin' | 'unauthorized'
+export type Page = 'landing' | 'signin' | 'dashboard' | 'mocktests' | 'performance' | 'practice' | 'results' | 'weaknesses' | 'mistakes' | 'revision' | 'achievements' | 'analytics' | 'settings' | 'integrity' | 'admin' | 'unauthorized'
 export type MockTestTab = 'Full Length' | 'Subject-wise' | 'Chapter-wise' | 'Previous Year'
 export interface NavigationOptions {
   mockTestsTab?: MockTestTab
@@ -42,10 +45,13 @@ type NavItem = { icon: LucideIcon; label: string; page: Page }
 const NAV_ITEMS: NavItem[] = [
   { icon: LayoutDashboard, label: 'Dashboard', page: 'dashboard' },
   { icon: ClipboardList, label: 'Mock Tests', page: 'mocktests' },
+  { icon: BarChart3, label: 'Performance', page: 'performance' },
+  { icon: Trophy, label: 'Results & History', page: 'results' },
+  { icon: Target, label: 'Weakness Intelligence', page: 'weaknesses' },
+  { icon: NotebookTabs, label: 'Mistake Notebook', page: 'mistakes' },
+  { icon: RotateCcw, label: 'Adaptive Revision', page: 'revision' },
   { icon: BookOpen, label: 'Practice & Papers', page: 'practice' },
-  { icon: Trophy, label: 'Results', page: 'results' },
-  { icon: BarChart3, label: 'Analysis', page: 'analytics' },
-  { icon: ShieldCheck, label: 'Integrity', page: 'integrity' },
+  { icon: Award, label: 'Achievements', page: 'achievements' },
   { icon: Settings, label: 'Settings', page: 'settings' },
   { icon: Settings, label: 'Admin', page: 'admin' },
 ]
