@@ -117,9 +117,13 @@ const configureCors = (options = {}) => {
     ...(process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()),
   ].filter(Boolean)
 
+  const deploymentOrigins = [
+    'https://cet-exam-portal-git-main-sahil-478e.vercel.app',
+  ]
+
   const allowedOrigins = isProd
-    ? Array.from(new Set(configuredOrigins))
-    : Array.from(new Set([...configuredOrigins, ...devOrigins]))
+    ? Array.from(new Set([...configuredOrigins, ...deploymentOrigins]))
+    : Array.from(new Set([...configuredOrigins, ...deploymentOrigins, ...devOrigins]))
 
   const defaultOptions = {
     origin: (origin, callback) => {
