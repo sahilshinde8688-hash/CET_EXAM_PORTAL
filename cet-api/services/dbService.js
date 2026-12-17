@@ -382,26 +382,34 @@ const updateUser = async (id, updates) => {
 }
 
 const deleteUser = async (id) => {
-  let userEmail = null
-  for (const [k, v] of pendingMemoryStore.entries()) {
-    if (v.id === id || v._id === id || v.email === id) {
-      userEmail = v.email
-      pendingMemoryStore.delete(k)
-    }
+  const cachedUser = [...pendingMemoryStore.values(), ...approvedMemoryStore.values()]
+    .find(user => user.id === id || user._id === id || user.email === id) || null
+  const { data, error } = await supabase.from('users').delete().eq('id', id).select().maybeSingle()
+  if (error) throw error
+
+  for (const [key, user] of pendingMemoryStore.entries()) {
+    if (user.id === id || user._id === id || user.email === id) pendingMemoryStore.delete(key)
   }
-  for (const [k, v] of approvedMemoryStore.entries()) {
-    if (v.id === id || v._id === id || v.email === id) {
-      userEmail = v.email
-      approvedMemoryStore.delete(k)
-    }
+  for (const [key, user] of approvedMemoryStore.entries()) {
+    if (user.id === id || user._id === id || user.email === id) approvedMemoryStore.delete(key)
   }
 
-  try {
-    const { data } = await supabase.from('users').delete().eq('id', id).select().maybeSingle()
-    if (data) return userToCamel(data)
-  } catch {}
+  return data ? userToCamel(data) : cachedUser
+}
 
-  return { id, message: 'User deleted' }
+const deleteStudentAccount = async (id) => {
+  const { data, error } = await supabase.rpc('delete_student_account', { p_user_id: id })
+  if (error) throw error
+  if (data !== true) return false
+
+  for (const [key, user] of pendingMemoryStore.entries()) {
+    if (user.id === id || user._id === id) pendingMemoryStore.delete(key)
+  }
+  for (const [key, user] of approvedMemoryStore.entries()) {
+    if (user.id === id || user._id === id) approvedMemoryStore.delete(key)
+  }
+
+  return true
 }
 
 const getAllUsers = async (filters = {}) => {
@@ -1925,6 +1933,7 @@ module.exports = {
   createUser,
   updateUser,
   deleteUser,
+  deleteStudentAccount,
   getAllUsers,
   getUsersPage,
   getStudentRegistrationStats,

@@ -76,6 +76,8 @@
 .sp-history-row > div { display: grid; gap: 4px; }
 .sp-history-row small { color: var(--color-text-primary); font-size: 11px; }
 .sp-history-row > span { color: var(--color-primary); font-size: 12px; font-weight: 700; }
+.sp-history-download-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sp-history-download-actions .sp-report-card-btn { padding: 5px 8px; font-size: 11px; }
 @media (max-width: 700px) { .sp-history-row { grid-template-columns: 1fr auto; gap: 8px; } .sp-history-row > span, .sp-history-row > small { grid-column: 2; } }
 
 .sp-online {
@@ -395,6 +397,40 @@
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.sp-header-right {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.sp-report-card-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sp-report-card-btn:disabled,
+.sp-export-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.sp-report-download-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-error);
+  font-size: 12px;
+  text-align: right;
 }
 
 .sp-back-btn {

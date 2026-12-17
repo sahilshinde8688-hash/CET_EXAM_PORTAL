@@ -12,6 +12,8 @@ const {
   parentResultEmail,
   welcomeEmail,
   passwordChangedEmail,
+  applicationRejectionEmail,
+  adminTestEmail,
 } = require('./emailTemplates')
 
 const MAX_RETRIES = 5
@@ -87,6 +89,7 @@ const notificationEnabled = async type => {
   if (type === 'exam_result') return settingEnabled('transactional_result_emails_enabled', true)
   if (type === 'parent_result') return settingEnabled('parent_result_emails_enabled', false)
   if (type === 'password_changed') return settingEnabled('email_notifications', true)
+  if (type === 'application_rejected') return true
   return settingEnabled('student_welcome_emails_enabled', true)
 }
 
@@ -205,13 +208,18 @@ const templateFor = async notification => {
       loginUrl: `${frontendUrl()}/login`,
     })
   }
+  if (notification.notification_type === 'application_rejected') {
+    return applicationRejectionEmail({
+      studentName: payload.studentName,
+      reason: payload.reason,
+      loginUrl: `${frontendUrl()}/login`,
+    })
+  }
   if (notification.notification_type === 'admin_test') {
-    const loginUrl = `${frontendUrl()}/login`
-    return {
-      subject: 'CETNova email test',
-      htmlContent: `<p>CETNova email sending is connected. Test sent to ${String(payload.adminName || 'administrator').replace(/[&<>"']/g, '')}.</p><p><a href="${loginUrl}">Open CETNova</a></p>`,
-      textContent: `CETNova email sending is connected. Open CETNova: ${loginUrl}`,
-    }
+    return adminTestEmail({
+      adminName: payload.adminName || 'administrator',
+      loginUrl: `${frontendUrl()}/login`,
+    })
   }
   throw new Error('Unsupported email notification type.')
 }
@@ -342,15 +350,18 @@ const sendNotification = async id => {
   return accepted
 }
 
-const deliverQueuedNotification = async values => {
-  let notification
+const enqueueNotification = async values => {
   try {
-    notification = await createNotification(values)
+    return await createNotification(values)
   } catch (error) {
     const err = emailOperationError(error, 'outbox_insert')
     logEmailFailure(err.operation, err)
     throw err
   }
+}
+
+const deliverQueuedNotification = async values => {
+  const notification = await enqueueNotification(values)
   try {
     await sendNotification(notification.id)
   } catch (error) {
@@ -400,7 +411,7 @@ const sendSavedResultNotifications = async resultId => {
   }
 
   if (enabled && emailPattern.test(String(student.email || ''))) {
-    await deliverQueuedNotification({
+    await enqueueNotification({
       type: 'exam_result',
       studentId: student.id || student._id,
       resultId,
@@ -412,7 +423,7 @@ const sendSavedResultNotifications = async resultId => {
 
   const guardianEmail = String(student.guardianEmail || '').trim().toLowerCase()
   if (parentEnabled && student.parentResultEmailConsent === true && emailPattern.test(guardianEmail)) {
-    await deliverQueuedNotification({
+    await enqueueNotification({
       type: 'parent_result',
       studentId: student.id || student._id,
       resultId,
@@ -604,19 +615,18 @@ const validatePythonEmailService = async () => {
 const sendRejectionEmail = async (user, reason) => {
   const recipient = String(user.email || '').trim().toLowerCase()
   if (!emailPattern.test(recipient)) throw new Error('The rejected applicant does not have a valid email address.')
-  const safeName = String(user.name || 'Applicant').replace(/[&<>"']/g, character => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[character]))
-  const safeReason = String(reason || 'Application did not meet requirements')
-    .replace(/[&<>"']/g, character => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    }[character]))
-  const loginUrl = `${frontendUrl()}/login`
-  await sendEmail({
-    to: [{ email: recipient, name: user.name || undefined }],
-    subject: 'CETNova application update',
-    htmlContent: `<p>Hello ${safeName},</p><p>We are unable to approve your application at this time.</p><p><strong>Reason:</strong> ${safeReason}</p><p>If you believe this is an error, please contact your institution's support team.</p><p><a href="${loginUrl}">Visit CETNova</a></p>`,
-    textContent: `Hello ${user.name || 'Applicant'},\n\nWe are unable to approve your application at this time.\nReason: ${reason || 'Application did not meet requirements'}\n\nIf you believe this is an error, please contact your institution's support team.\n${loginUrl}\n\nCETNova`,
+  const studentId = user.id || user._id
+  if (!studentId) throw new Error('The rejected applicant account ID is required to queue its notification.')
+  await deliverQueuedNotification({
+    type: 'application_rejected',
+    studentId,
+    recipient,
+    idempotencyKey: `application-rejected:${studentId}`,
+    payload: {
+      studentName: user.name || 'Applicant',
+      recipientName: user.name,
+      reason: reason || 'Application did not meet requirements',
+    },
   })
 }
 

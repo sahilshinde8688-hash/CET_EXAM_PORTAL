@@ -627,12 +627,7 @@ router.post('/:id/reject', protect, adminOnly, validateCsrfToken, apiLimiter, as
 
     const rejectionReason = reason || 'Application did not meet requirements'
 
-    try {
-      await emailNotifications.sendRejectionEmail(user, rejectionReason)
-    } catch (emailErr) {
-      console.warn('[email] Rejection notification failed:', emailErr.message)
-    }
-
+    await emailNotifications.sendRejectionEmail(user, rejectionReason)
     await db.deleteUser(req.params.id)
 
     res.json({ success: true, message: 'Student rejected and removed.' })
@@ -701,15 +696,10 @@ router.post('/bulk-reject', protect, adminOnly, validateCsrfToken, apiLimiter, a
         const user = await db.findUserById(id)
         if (!user) continue
 
-        try {
-          await emailNotifications.sendRejectionEmail(
-            user,
-            reason || 'Application did not meet requirements',
-          )
-        } catch (emailErr) {
-          console.warn('[email] Bulk rejection notification failed:', emailErr.message)
-        }
-
+        await emailNotifications.sendRejectionEmail(
+          user,
+          reason || 'Application did not meet requirements',
+        )
         await db.deleteUser(id)
         count++
       } catch (innerErr) {
@@ -823,11 +813,21 @@ router.delete('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (
   try {
     const user = await db.findUserById(req.params.id)
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
+    if (user.role !== 'student') {
+      return res.status(400).json({ success: false, message: 'Only student accounts can be permanently deleted here.' })
+    }
 
-    await db.deleteUser(req.params.id)
-    res.json({ success: true, message: 'User deleted' })
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message })
+    const deleted = await db.deleteStudentAccount(user.id || user._id)
+    if (!deleted) return res.status(404).json({ success: false, message: 'Student account was not found or was already deleted.' })
+
+    return res.json({
+      success: true,
+      deleted: true,
+      message: 'Student account and associated data were permanently deleted. The email can now be reused.',
+    })
+  } catch (error) {
+    console.error('Failed to permanently delete student account:', error.message)
+    res.status(500).json({ success: false, message: 'Could not permanently delete the student account and its associated data.' })
   }
 })
 

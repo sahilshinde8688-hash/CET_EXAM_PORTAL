@@ -8,6 +8,8 @@ const originalEnvironment = {
   PYTHON_EMAIL_SERVICE_TOKEN: process.env.PYTHON_EMAIL_SERVICE_TOKEN,
   EMAIL_SENDER_EMAIL: process.env.EMAIL_SENDER_EMAIL,
   EMAIL_SENDER_NAME: process.env.EMAIL_SENDER_NAME,
+  EMAIL_FROM: process.env.EMAIL_FROM,
+  EMAIL_FROM_NAME: process.env.EMAIL_FROM_NAME,
 }
 const requests = []
 let getImplementation = async url => ({
@@ -43,6 +45,8 @@ const configure = () => {
   process.env.PYTHON_EMAIL_SERVICE_TOKEN = 'test-only-service-token'
   process.env.EMAIL_SENDER_EMAIL = 'sender@example.test'
   process.env.EMAIL_SENDER_NAME = 'CETNova'
+  delete process.env.EMAIL_FROM
+  delete process.env.EMAIL_FROM_NAME
 }
 
 const restoreEnvironment = () => {
@@ -74,6 +78,24 @@ test('sends messages to the authenticated Python mailer service', async t => {
   assert.deepEqual(requests[0][1].to, [{ email: 'student@example.test', name: 'Student' }])
   assert.equal(requests[0][2].headers.Authorization, 'Bearer test-only-service-token')
   assert.equal(requests[0][2].timeout, 45_000)
+})
+
+test('accepts EMAIL_FROM aliases used by Brevo SMTP configuration', async t => {
+  t.after(restoreEnvironment)
+  delete process.env.EMAIL_SENDER_EMAIL
+  delete process.env.EMAIL_SENDER_NAME
+  process.env.EMAIL_FROM = 'sender@example.test'
+  process.env.EMAIL_FROM_NAME = 'CETNova Security'
+  process.env.PYTHON_EMAIL_SERVICE_URL = 'https://mailer.example.test'
+  process.env.PYTHON_EMAIL_SERVICE_TOKEN = 'test-only-service-token'
+
+  assert.deepEqual(emailService.getConfiguration(), {
+    senderEmail: 'sender@example.test',
+    senderName: 'CETNova Security',
+    serviceUrlConfigured: true,
+    serviceTokenConfigured: true,
+  })
+  assert.equal((await emailService.validateEmailService()).valid, true)
 })
 
 test('reports missing service configuration without making a request', async t => {

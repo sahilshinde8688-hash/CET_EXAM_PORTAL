@@ -1,8 +1,8 @@
 const axios = require('axios')
 
 const getConfiguration = () => ({
-  senderEmail: process.env.EMAIL_SENDER_EMAIL?.trim() || '',
-  senderName: process.env.EMAIL_SENDER_NAME?.trim() || 'CETNova',
+  senderEmail: (process.env.EMAIL_FROM || process.env.EMAIL_SENDER_EMAIL || '').trim(),
+  senderName: (process.env.EMAIL_FROM_NAME || process.env.EMAIL_SENDER_NAME || 'CETNova').trim(),
   serviceUrlConfigured: Boolean(process.env.PYTHON_EMAIL_SERVICE_URL?.trim()),
   serviceTokenConfigured: Boolean(process.env.PYTHON_EMAIL_SERVICE_TOKEN?.trim()),
 })
@@ -12,7 +12,7 @@ const getConfigurationError = () => {
   if (!config.serviceUrlConfigured) return 'Set PYTHON_EMAIL_SERVICE_URL to the Python mailer service URL.'
   if (!config.serviceTokenConfigured) return 'Set PYTHON_EMAIL_SERVICE_TOKEN on the API, scheduler, and Python mailer.'
   if (!config.senderEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.senderEmail)) {
-    return 'Set EMAIL_SENDER_EMAIL to a valid sender address.'
+    return 'Set EMAIL_FROM to a valid sender address.'
   }
   return null
 }

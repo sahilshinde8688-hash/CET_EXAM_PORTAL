@@ -12,6 +12,7 @@ const rows = {
 let failNextNotificationInsert = false
 let providerImplementation = async () => ({ messageId: 'smtp-message-1' })
 const sentMessages = []
+const db = {}
 
 class Query {
   constructor(table) {
@@ -86,7 +87,7 @@ const pythonEmailService = {
 const originalLoad = Module._load
 Module._load = function (request, parent, isMain) {
   if (request === '../config/supabase') return supabase
-  if (request === './dbService') return {}
+  if (request === './dbService') return db
   if (request === './pythonEmailService') return pythonEmailService
   return originalLoad.call(this, request, parent, isMain)
 }
@@ -340,6 +341,33 @@ test('welcome delivery reports SMTP acceptance, not mailbox delivery', async t =
   assert.notEqual(delivery.status, 'delivered')
 })
 
+test('saved result emails are durably queued without waiting for SMTP delivery', async t => {
+  t.after(() => {
+    resetState()
+    delete db.getTestResultById
+    delete db.findUserById
+    if (originalEncryptionKey === undefined) delete process.env.EMAIL_TOKEN_ENCRYPTION_KEY
+    else process.env.EMAIL_TOKEN_ENCRYPTION_KEY = originalEncryptionKey
+  })
+  resetState()
+  db.getTestResultById = async id => ({
+    id,
+    userId: student.id,
+    testName: 'Practice test',
+    score: 8,
+    totalMarks: 10,
+    percentile: 80,
+  })
+  db.findUserById = async () => ({ ...student, role: 'student' })
+
+  await emailNotifications.sendSavedResultNotifications('result-1')
+
+  assert.equal(rows.email_notifications.length, 1)
+  assert.equal(rows.email_notifications[0].notification_type, 'exam_result')
+  assert.equal(rows.email_notifications[0].status, 'pending')
+  assert.equal(sentMessages.length, 0)
+})
+
 test('manual resend creates a new delivery attempt after an uncertain initial send', async t => {
   t.after(() => {
     resetState()
@@ -380,13 +408,16 @@ test('application rejection email uses the Python sender and escapes applicant-c
   })
   resetState()
 
-  await emailNotifications.sendRejectionEmail(
-    { name: '<Applicant>', email: 'applicant@example.test' },
-    '<script>alert(1)</script>',
-  )
+  const rejectedUser = { id: 'rejected-student-1', name: '<Applicant>', email: 'applicant@example.test' }
+  await emailNotifications.sendRejectionEmail(rejectedUser, '<script>alert(1)</script>')
+  await emailNotifications.sendRejectionEmail(rejectedUser, '<script>alert(1)</script>')
 
   assert.equal(sentMessages.length, 1)
+  assert.equal(rows.email_notifications.length, 1)
+  assert.equal(rows.email_notifications[0].notification_type, 'application_rejected')
+  assert.equal(rows.email_notifications[0].status, 'accepted')
   assert.equal(sentMessages[0].to[0].email, 'applicant@example.test')
+  assert.match(sentMessages[0].htmlContent, /CETNova/)
   assert.match(sentMessages[0].htmlContent, /&lt;Applicant&gt;/)
   assert.match(sentMessages[0].htmlContent, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
   assert.doesNotMatch(sentMessages[0].htmlContent, /<script>/)

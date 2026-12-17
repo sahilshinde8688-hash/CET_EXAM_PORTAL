@@ -14,6 +14,11 @@ const formatDuration = seconds => {
   return `${minutes}m ${remainingSeconds}s`
 }
 
+const logoUrl = () => {
+  const baseUrl = (process.env.FRONTEND_URL || process.env.CLIENT_URL || '').replace(/\/+$/, '')
+  return baseUrl ? `${baseUrl}/logo.png` : null
+}
+
 const layout = (title, content) => `<!doctype html>
 <html lang="en">
   <head><meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>
@@ -22,8 +27,10 @@ const layout = (title, content) => `<!doctype html>
       <tr><td align="center">
         <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#fff;border-radius:16px;overflow:hidden">
           <tr><td style="padding:24px 32px;background:#102a56;color:#fff">
-            <div style="font-size:22px;font-weight:700;letter-spacing:.3px">CETNova</div>
-            <div style="margin-top:5px;color:#cbdaf2;font-size:13px">Prepare smarter. Perform better.</div>
+            ${logoUrl()
+    ? `<img src="${escapeHtml(logoUrl())}" alt="CETNova" width="140" style="display:block;width:140px;max-width:100%;height:auto;padding:6px;background:#fff;border-radius:6px">`
+    : '<div style="font-size:22px;font-weight:700;letter-spacing:.3px">CETNova</div>'}
+            <div style="margin-top:8px;color:#cbdaf2;font-size:13px">Prepare smarter. Perform better.</div>
           </td></tr>
           <tr><td style="padding:28px 32px">${content}</td></tr>
           <tr><td style="padding:18px 32px;background:#f8fafc;color:#64748b;font-size:12px;line-height:1.6">
@@ -113,4 +120,32 @@ const passwordChangedEmail = ({ studentName, loginUrl }) => {
   return { subject: 'CETNova account password changed', htmlContent: layout('Password changed', content), textContent: text }
 }
 
-module.exports = { escapeHtml, resultEmail, parentResultEmail, welcomeEmail, passwordChangedEmail }
+const applicationRejectionEmail = ({ studentName, reason, loginUrl }) => {
+  const content = `<h1 style="margin:0 0 12px;font-size:24px">An update about your CETNova application</h1>
+    <p style="line-height:1.6">Hello ${escapeHtml(studentName)},</p>
+    <p style="line-height:1.6">We are unable to approve your application at this time.</p>
+    <p style="line-height:1.6"><strong>Reason:</strong> ${escapeHtml(reason)}</p>
+    <p style="line-height:1.6">If you believe this decision is an error, contact your institution's support team.</p>
+    ${button('Visit CETNova', loginUrl)}`
+  const text = `Hello ${studentName},\n\nWe are unable to approve your application at this time.\nReason: ${reason}\n\nIf you believe this decision is an error, contact your institution's support team.\nVisit CETNova: ${loginUrl}\n\nCETNova`
+  return { subject: 'CETNova application update', htmlContent: layout('Application update', content), textContent: text }
+}
+
+const adminTestEmail = ({ adminName, loginUrl }) => {
+  const content = `<h1 style="margin:0 0 12px;font-size:24px">Email delivery test</h1>
+    <p style="line-height:1.6">Hello ${escapeHtml(adminName)},</p>
+    <p style="line-height:1.6">CETNova's transactional email service accepted this test message.</p>
+    ${button('Open CETNova', loginUrl)}`
+  const text = `Hello ${adminName},\n\nCETNova's transactional email service accepted this test message.\nOpen CETNova: ${loginUrl}\n\nCETNova`
+  return { subject: 'CETNova email test', htmlContent: layout('Email delivery test', content), textContent: text }
+}
+
+module.exports = {
+  escapeHtml,
+  resultEmail,
+  parentResultEmail,
+  welcomeEmail,
+  passwordChangedEmail,
+  applicationRejectionEmail,
+  adminTestEmail,
+}

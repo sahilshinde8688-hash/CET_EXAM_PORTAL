@@ -4,6 +4,8 @@ const Module = require('node:module')
 
 const db = {
   findUserById: async () => null,
+  deleteUser: async () => null,
+  deleteStudentAccount: async () => false,
   getAllUsers: async () => [],
   updateUser: async () => null,
   getTestResultsByUserId: async () => [],
@@ -18,6 +20,7 @@ const originals = { ...db }
 const emailNotifications = {
   createInitialTemporaryPassword: () => ({ password: 'new-temporary-password', ciphertext: 'encrypted-temporary-password' }),
   sendInitialTemporaryPassword: async () => ({ status: 'accepted' }),
+  sendRejectionEmail: async () => {},
   logEmailFailure: () => {},
 }
 const originalEmailNotifications = { ...emailNotifications }
@@ -25,6 +28,7 @@ const originalLoad = Module._load
 Module._load = function (request, parent, isMain) {
   if (request === '../services/dbService') return db
   if (request === '../services/emailNotificationService') return emailNotifications
+  if (request === '../config/supabase') return {}
   return originalLoad.call(this, request, parent, isMain)
 }
 let userRoutes
@@ -45,10 +49,14 @@ const userStatsRoute = userRoutes.stack.find(layer => layer.route?.path === '/st
 const userStatsHandler = userStatsRoute.stack[userStatsRoute.stack.length - 1].handle
 const temporaryPasswordStatusRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/temporary-password/status')
 const temporaryPasswordRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/temporary-password')
+const deleteStudentRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id' && layer.route.methods.delete).route
+const deleteStudentHandler = deleteStudentRoute.stack[deleteStudentRoute.stack.length - 1].handle
 const resetTemporaryPasswordRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/temporary-password/reset').route
 const resetTemporaryPasswordHandler = resetTemporaryPasswordRoute.stack[resetTemporaryPasswordRoute.stack.length - 1].handle
 const approveStudentRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/approve').route
 const approveStudentHandler = approveStudentRoute.stack[approveStudentRoute.stack.length - 1].handle
+const rejectStudentRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/reject').route
+const rejectStudentHandler = rejectStudentRoute.stack[rejectStudentRoute.stack.length - 1].handle
 const reviewRoute = testRoutes.stack.find(layer => layer.route?.path === '/:id/review').route
 const reviewHandler = reviewRoute.stack[reviewRoute.stack.length - 1].handle
 const myResultsRoute = testRoutes.stack.find(layer => layer.route?.path === '/my' && layer.route.methods.get).route
@@ -338,6 +346,60 @@ test('student report returns not found for non-students or missing IDs', async t
 
   assert.equal(response.statusCode, 404)
   assert.match(response.body.message, /Student not found/)
+})
+
+test('student deletion permanently removes the account and reports email reuse', async t => {
+  t.after(restoreDb)
+  let deletedId
+  db.findUserById = async () => student
+  db.deleteStudentAccount = async id => {
+    deletedId = id
+    return true
+  }
+
+  const response = createResponse()
+  await deleteStudentHandler({ params: { id: student.id } }, response)
+
+  assert.equal(response.statusCode, 200)
+  assert.deepEqual(response.body, {
+    success: true,
+    deleted: true,
+    message: 'Student account and associated data were permanently deleted. The email can now be reused.',
+  })
+  assert.equal(deletedId, student.id)
+})
+
+test('student deletion cannot be used to delete non-student accounts', async t => {
+  t.after(restoreDb)
+  db.findUserById = async () => ({ ...student, role: 'admin' })
+  let deleteCalled = false
+  db.deleteStudentAccount = async () => {
+    deleteCalled = true
+    return true
+  }
+
+  const response = createResponse()
+  await deleteStudentHandler({ params: { id: student.id } }, response)
+
+  assert.equal(response.statusCode, 400)
+  assert.equal(deleteCalled, false)
+})
+
+test('rejection does not delete an applicant if its email cannot be queued', async t => {
+  t.after(() => {
+    restoreDb()
+    restoreEmailNotifications()
+  })
+  let deleteCalled = false
+  db.findUserById = async () => ({ ...student, email: 'applicant@example.test' })
+  db.deleteUser = async () => { deleteCalled = true }
+  emailNotifications.sendRejectionEmail = async () => { throw new Error('outbox unavailable') }
+
+  const response = createResponse()
+  await rejectStudentHandler({ params: { id: student.id }, body: {} }, response)
+
+  assert.equal(response.statusCode, 500)
+  assert.equal(deleteCalled, false)
 })
 
 test('admin authorization rejects students from the report route', () => {

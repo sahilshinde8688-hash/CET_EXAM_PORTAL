@@ -1034,8 +1034,9 @@ export const usersAPI = {
       credentials: 'include',
       headers,
     })
-    await handle(res)
+    const data = await handle(res).then(response => response.json())
     invalidateUserReadCache()
+    return data as { success: boolean; message: string; deleted: boolean }
   },
   async updateProfile(payload: { name?: string; email?: string; phone?: string; branch?: string; batch?: string | number; examType?: string | null; guardianEmail?: string | null; parentResultEmailConsent?: boolean }) {
     const csrfToken = getCsrfToken()

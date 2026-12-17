@@ -173,7 +173,9 @@ attempts. Uploads have a 25 MB per-file limit by default; set
 Apply `../supabase/migrations/20261011_brevo_email_notifications.sql` to the
 Supabase project before deploying the API, followed by
 `../supabase/migrations/20261012_account_setup_email_retry.sql` and
-`../supabase/migrations/20261013_initial_temporary_password.sql`. The migrations
+`../supabase/migrations/20261013_initial_temporary_password.sql` and
+`../supabase/migrations/20261216000100_application_rejection_email_outbox.sql`.
+The migrations
 add the durable email outbox, idempotency keys, encrypted recoverable account
 setup tokens, first-login temporary-password cleanup, and optional guardian
 email and consent fields. The
@@ -186,16 +188,16 @@ Set these backend-only environment variables in Render:
 - On `cet-portal-api` and `cet-portal-scheduler`: `PYTHON_EMAIL_SERVICE_URL`
   (Python mailer base URL, without `/health` or `/send`),
   `PYTHON_EMAIL_SERVICE_TOKEN` (same value as on the mailer),
-  `EMAIL_SENDER_EMAIL`, `EMAIL_SENDER_NAME`, and the same stable
+  `EMAIL_FROM`, `EMAIL_FROM_NAME`, and the same stable
   `EMAIL_TOKEN_ENCRYPTION_KEY` (at least 32 characters). Only Node API and
   scheduler use the encryption key; it protects setup tokens and temporary
   passwords with AES-256-GCM.
 - On `cet-portal-python-mailer`: the same `PYTHON_EMAIL_SERVICE_TOKEN`,
-  `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_USERNAME`,
-  `EMAIL_SMTP_PASSWORD`, and `EMAIL_SMTP_FROM`. For Gmail use host
-  `smtp.gmail.com`, port `587` (STARTTLS) or `465` (implicit TLS), and an
-  app password. `render.yaml` sets `EMAIL_SERVICE_HOST=0.0.0.0`; Render
-  supplies `PORT`.
+  `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`,
+  and `EMAIL_FROM_NAME`. For Brevo use `smtp-relay.brevo.com`, port `587`
+  (STARTTLS), your Brevo SMTP login and SMTP key, and a sender address verified
+  in Brevo. `render.yaml` sets `EMAIL_SERVICE_HOST=0.0.0.0`; Render supplies
+  `PORT`.
 - On the API: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`,
   `FRONTEND_URL`, and other API variables listed in `render.yaml`.
 - On the scheduler: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
@@ -212,28 +214,33 @@ variables, not Supabase. Supabase stores delivery/outbox state in
 
 Do not put secrets in Vite variables, the frontend, or committed files. Use a
 fresh, long random `PYTHON_EMAIL_SERVICE_TOKEN` on the mailer, API, and
-scheduler. For Gmail, enable two-step verification and generate an app
-password; use that app password for `EMAIL_SMTP_PASSWORD`, not the normal
-account password. Rotate any app password that has been pasted into a chat or
-other shared system. In Render's environment editor, enter values only (do
-not include `.env` quote marks); paste Gmail's app password without grouping
-spaces.
+scheduler. Use the Brevo SMTP key (not an API key) for `SMTP_PASSWORD`. Rotate
+any SMTP key pasted into a chat or other shared system. In Render's environment
+editor, enter values only (do not include `.env` quote marks).
 
 For local development, copy `.env.example` to `.env`, configure the mailer
 variables with local secrets, then run `python python-email-service/server.py`
 from `cet-api` in one terminal and the Node API in another. The Python service
 loads `cet-api/.env` for local runs and listens on `127.0.0.1` by default;
 Render sets `EMAIL_SERVICE_HOST=0.0.0.0` so its proxy can reach the service.
+Run `npm run scheduler` in a third terminal when testing queued result emails
+or retry handling locally; the worker also needs the Supabase service-role
+configuration.
 
 Deploy the Python mailer from the included `render.yaml` alongside the API and
 scheduler. Set the same service token in all three services. The public
 `GET /health` endpoint checks liveness only. Authenticated `GET /ready` reports
 whether required SMTP configuration values are present; it does not connect
-to SMTP. In **Admin → Settings → Notifications**, use **Check Python email
+to SMTP. The mailer refuses to start if its required SMTP or service-token
+configuration is missing or invalid. In **Admin → Settings → Notifications**, use **Check Python email
 service** for liveness/configuration, then **Send test email to my admin
 address** to attempt a real send. The test recipient is the email address on
 the signed-in administrator's `users` profile; a missing or invalid profile
 email stops the send.
+
+The admin email-service validation endpoint is limited to 10 checks per hour;
+test-email sending has a separate limit of 5 per hour. These limits are
+independent of SMTP provider sending quotas.
 
 Pre-submission SMTP failures mean no email was sent. Mailer logs distinguish
 DNS, refused connection, timeout, TLS, authentication, and SMTP response
@@ -241,6 +248,13 @@ failures without logging credentials or message content. If the Render plan
 or network cannot establish outbound SMTP, use a transactional provider's
 HTTPS API through a deliberate implementation change rather than retrying
 blocked SMTP indefinitely. SMTP acceptance is not final mailbox delivery.
+
+If the mailer reports `smtp_authentication`, the SMTP connection and TLS
+handshake succeeded but the provider rejected the credentials. For Brevo,
+use the SMTP login shown in **SMTP & API → SMTP** and a generated SMTP key as
+`SMTP_PASSWORD`; do not use the account password or API key. Update the local
+`.env` and restart the Python mailer before retrying. Never paste SMTP keys
+into chat or source files.
 
 Keep `EMAIL_TOKEN_ENCRYPTION_KEY` stable. If the original key is available,
 restore it on API and scheduler to recover existing ciphertext. If it is lost,
@@ -251,8 +265,10 @@ passwords encrypted under a lost key cannot be recovered; reset the password
 through the authorized account workflow.
 
 All transactional and application-rejection email uses this Python mailer.
-Failed messages remain in the admin delivery log and can be retried. Uncertain
-SMTP outcomes are not automatically resent to avoid accidental duplicates.
+Application-rejection emails use the durable outbox and the same idempotency
+and retry handling as other transactional messages. Failed messages remain in
+the admin delivery log and can be retried. Uncertain SMTP outcomes are not
+automatically resent to avoid accidental duplicates.
 
 Run focused email checks from `cet-api` with:
 
@@ -263,8 +279,9 @@ python -m unittest discover -s python-email-service -p "test_*.py"
 
 The Python mailer uses only the standard library; this repository does not
 have a Python `requirements.txt`. Keep production secrets out of `.env.example`
-and Git. Rotate any credentials exposed in chat or logs. Rotate the encryption
-key only with an explicit plan for existing encrypted records.
+and Git. Legacy `EMAIL_SMTP_*` settings remain supported as fallbacks. Rotate
+any credentials exposed in chat or logs. Rotate the encryption key only with
+an explicit plan for existing encrypted records.
 
 If a welcome-email enqueue fails, the student's existing unexpired setup token
 is retained encrypted in the database. The administrator can use **Resend setup
@@ -273,7 +290,9 @@ create another account, or invalidate the valid token.
 
 Result emails are generated from the saved backend result and are idempotent
 per result; frontend result submissions also reuse a persisted submission key
-when retried. On approval, the student's assigned MHT-CET ID is used as the
+when retried. Result messages are persisted to the outbox and delivered by the
+scheduler, so SMTP response time does not block exam submission. On approval,
+the student's assigned MHT-CET ID is used as the
 temporary password and emailed to them; they must change it after their first
 sign-in. Admin password resets also restore the temporary password to that ID.
 The API stores only a password hash and an AES-GCM encrypted copy; administrators can reveal it from the

@@ -204,8 +204,8 @@ function RegisteredStudents({ onViewProfile }: { onViewProfile: (id: string) => 
   const handleDelete = async (id: string, name: string) => {
     setDeleting(id)
     try {
-      await usersAPI.delete(id)
-      showToast(`🗑️ ${name} deleted successfully.`)
+      const result = await usersAPI.delete(id)
+      showToast(`${name}: ${result.message}`)
       setStudents(s => s.filter(u => u._id !== id))
       setStudentTotal(total => Math.max(0, total - 1))
     } catch (e: unknown) {
@@ -365,7 +365,9 @@ function RegisteredStudents({ onViewProfile }: { onViewProfile: (id: string) => 
                     <td className="rr-td rr-td--right" onClick={e => e.stopPropagation()}>
                       {isConfirming ? (
                         <div className="rs2-confirm-row">
-                          <span className="rs2-confirm-txt">Delete?</span>
+                          <span className="rs2-confirm-txt" title="This permanently deletes the student, test attempts, results, and related records. This cannot be undone.">
+                            Delete all data?
+                          </span>
                           <button className="rs2-confirm-yes" disabled={isDel}
                             onClick={() => handleDelete(s._id, s.name)}>
                             {isDel ? <div className="rr-btn-spinner" /> : 'Yes'}

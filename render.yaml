@@ -43,10 +43,10 @@ services:
         value: https://cet-exam-portal-2.onrender.com
       - key: PYTHON_EMAIL_SERVICE_TOKEN
         sync: false
-      - key: EMAIL_SENDER_EMAIL
+      - key: EMAIL_FROM
         sync: false
-      - key: EMAIL_SENDER_NAME
-        value: CETNova
+      - key: EMAIL_FROM_NAME
+        value: CETNova Security
       - key: EMAIL_TOKEN_ENCRYPTION_KEY
         sync: false
       - key: PUBLIC_API_URL
@@ -75,10 +75,10 @@ services:
         value: https://cet-exam-portal-2.onrender.com
       - key: PYTHON_EMAIL_SERVICE_TOKEN
         sync: false
-      - key: EMAIL_SENDER_EMAIL
+      - key: EMAIL_FROM
         sync: false
-      - key: EMAIL_SENDER_NAME
-        value: CETNova
+      - key: EMAIL_FROM_NAME
+        value: CETNova Security
       - key: EMAIL_TOKEN_ENCRYPTION_KEY
         sync: false
       - key: FRONTEND_URL
@@ -99,15 +99,15 @@ services:
         value: 0.0.0.0
       - key: PYTHON_EMAIL_SERVICE_TOKEN
         sync: false
-      - key: EMAIL_SMTP_HOST
-        value: smtp.gmail.com
-      - key: EMAIL_SMTP_PORT
+      - key: SMTP_HOST
+        value: smtp-relay.brevo.com
+      - key: SMTP_PORT
         value: 587
-      - key: EMAIL_SMTP_USERNAME
+      - key: SMTP_USERNAME
         sync: false
-      - key: EMAIL_SMTP_PASSWORD
+      - key: SMTP_PASSWORD
         sync: false
-      - key: EMAIL_SMTP_FROM
+      - key: EMAIL_FROM
         sync: false
-      - key: EMAIL_SENDER_NAME
-        value: CETNova
+      - key: EMAIL_FROM_NAME
+        value: CETNova Security

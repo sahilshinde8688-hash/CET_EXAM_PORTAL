@@ -17,12 +17,15 @@ MAX_REQUEST_BYTES = 2 * 1024 * 1024
 
 
 class EmailDeliveryError(Exception):
-    def __init__(self, message, *, category="smtp_error", retryable=False, uncertain=False, status_code=502):
+    def __init__(self, message, *, category="smtp_error", retryable=False, uncertain=False, status_code=502, cause=None):
         super().__init__(message)
         self.category = category
         self.retryable = retryable
         self.uncertain = uncertain
         self.status_code = status_code
+        self.cause_type = type(cause).__name__ if cause else None
+        self.cause_errno = getattr(cause, "errno", None)
+        self.cause_winerror = getattr(cause, "winerror", None)
 
 
 def load_local_environment():
@@ -38,17 +41,17 @@ def load_local_environment():
 def mailer_configuration(environ=None):
     values = os.environ if environ is None else environ
     try:
-        port = int(values.get("EMAIL_SMTP_PORT", "587"))
+        port = int(values.get("SMTP_PORT", values.get("EMAIL_SMTP_PORT", "587")))
     except ValueError:
         port = 0
+    username = values.get("SMTP_USERNAME", values.get("EMAIL_SMTP_USERNAME", "")).strip()
     return {
-        "host": values.get("EMAIL_SMTP_HOST", "").strip(),
+        "host": values.get("SMTP_HOST", values.get("EMAIL_SMTP_HOST", "")).strip(),
         "port": port,
-        "username": values.get("EMAIL_SMTP_USERNAME", "").strip(),
-        "password": values.get("EMAIL_SMTP_PASSWORD", ""),
-        "sender": values.get("EMAIL_SMTP_FROM", "").strip()
-        or values.get("EMAIL_SMTP_USERNAME", "").strip(),
-        "sender_name": values.get("EMAIL_SENDER_NAME", "CETNova").strip() or "CETNova",
+        "username": username,
+        "password": values.get("SMTP_PASSWORD", values.get("EMAIL_SMTP_PASSWORD", "")),
+        "sender": values.get("EMAIL_FROM", values.get("EMAIL_SMTP_FROM", "")).strip() or username,
+        "sender_name": values.get("EMAIL_FROM_NAME", values.get("EMAIL_SENDER_NAME", "CETNova")).strip() or "CETNova",
         "service_token": values.get("PYTHON_EMAIL_SERVICE_TOKEN", ""),
     }
 
@@ -69,15 +72,15 @@ def configuration_diagnostics(environ=None):
     config = mailer_configuration(environ)
     missing = []
     if not config["host"]:
-        missing.append("EMAIL_SMTP_HOST")
+        missing.append("SMTP_HOST")
     if not 1 <= config["port"] <= 65535:
-        missing.append("EMAIL_SMTP_PORT")
+        missing.append("SMTP_PORT")
     if not EMAIL_PATTERN.fullmatch(config["username"]):
-        missing.append("EMAIL_SMTP_USERNAME")
+        missing.append("SMTP_USERNAME")
     if not config["password"]:
-        missing.append("EMAIL_SMTP_PASSWORD")
+        missing.append("SMTP_PASSWORD")
     if not EMAIL_PATTERN.fullmatch(config["sender"]):
-        missing.append("EMAIL_SMTP_FROM")
+        missing.append("EMAIL_FROM")
     if not config["service_token"]:
         missing.append("PYTHON_EMAIL_SERVICE_TOKEN")
     return {"configured": not missing, "missing": missing}
@@ -169,7 +172,7 @@ def send_email(payload, environ=None):
                 smtp.send_message(message)
     except smtplib.SMTPAuthenticationError as error:
         raise EmailDeliveryError(
-            "SMTP authentication failed. Check the mailer username and app password.",
+            "SMTP authentication failed. For Brevo, use the SMTP login and a generated SMTP key, not the account password or API key.",
             category="smtp_authentication",
             status_code=502,
         ) from error
@@ -230,12 +233,14 @@ def send_email(payload, environ=None):
                 category=category,
                 retryable=True,
                 status_code=503,
+                cause=error,
             ) from error
         raise EmailDeliveryError(
             "The SMTP connection closed during sending; delivery status is unknown.",
             category="smtp_delivery_unknown",
             uncertain=True,
             status_code=502,
+            cause=error,
         ) from error
     except smtplib.SMTPException as error:
         raise EmailDeliveryError(
@@ -315,6 +320,9 @@ class MailerHandler(BaseHTTPRequestHandler):
                 "status": error.status_code,
                 "retryable": error.retryable,
                 "uncertain": error.uncertain,
+                "cause_type": error.cause_type,
+                "cause_errno": error.cause_errno,
+                "cause_winerror": error.cause_winerror,
                 "message": str(error),
             }))
             self._respond(
@@ -341,6 +349,8 @@ def main():
         "configured": diagnostics["configured"],
         "missing": diagnostics["missing"],
     }))
+    if not diagnostics["configured"]:
+        raise SystemExit(1)
     server = ThreadingHTTPServer((host, port), MailerHandler)
     print(f"[python-mailer] Listening on {host}:{port}")
     server.serve_forever()

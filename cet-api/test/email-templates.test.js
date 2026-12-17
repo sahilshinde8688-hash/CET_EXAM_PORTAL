@@ -5,6 +5,8 @@ const {
   parentResultEmail,
   welcomeEmail,
   passwordChangedEmail,
+  applicationRejectionEmail,
+  adminTestEmail,
 } = require('../services/emailTemplates')
 
 test('result template escapes untrusted labels and reports saved score metrics', () => {
@@ -69,4 +71,32 @@ test('parent, welcome, and password notifications include secure setup and repor
   assert.doesNotMatch(welcome.htmlContent, /password is .* /i)
   assert.match(password.textContent, /password .* was changed/i)
   assert.doesNotMatch(password.textContent, /new password/i)
+})
+
+test('security and rejection templates share CETNova branding and escape dynamic content', () => {
+  const previousFrontendUrl = process.env.FRONTEND_URL
+  process.env.FRONTEND_URL = 'https://cetnova.example.test'
+  try {
+    const rejection = applicationRejectionEmail({
+      studentName: '<Student>',
+      reason: '<script>unsafe</script>',
+      loginUrl: 'https://cetnova.example.test/login',
+    })
+    const adminTest = adminTestEmail({
+      adminName: '<Admin>',
+      loginUrl: 'https://cetnova.example.test/login',
+    })
+
+    for (const email of [rejection, adminTest]) {
+      assert.match(email.htmlContent, /alt="CETNova"/)
+      assert.match(email.htmlContent, /https:\/\/cetnova\.example\.test\/logo\.png/)
+      assert.match(email.textContent, /CETNova/)
+    }
+    assert.match(rejection.htmlContent, /&lt;script&gt;unsafe&lt;\/script&gt;/)
+    assert.doesNotMatch(rejection.htmlContent, /<script>/)
+    assert.match(adminTest.htmlContent, /&lt;Admin&gt;/)
+  } finally {
+    if (previousFrontendUrl === undefined) delete process.env.FRONTEND_URL
+    else process.env.FRONTEND_URL = previousFrontendUrl
+  }
 })

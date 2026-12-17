@@ -1,9 +1,11 @@
 import http.client
+import io
 import json
 import socket
 import ssl
 import unittest
 import threading
+from contextlib import redirect_stdout
 from http.server import ThreadingHTTPServer
 from unittest.mock import MagicMock, patch
 
@@ -37,7 +39,54 @@ class MailerTests(unittest.TestCase):
         self.assertFalse(server.is_configured({**TEST_ENV, "EMAIL_SMTP_PASSWORD": ""}))
         self.assertFalse(server.is_configured({**TEST_ENV, "PYTHON_EMAIL_SERVICE_TOKEN": ""}))
         diagnostics = server.configuration_diagnostics({**TEST_ENV, "EMAIL_SMTP_PASSWORD": ""})
-        self.assertEqual(diagnostics, {"configured": False, "missing": ["EMAIL_SMTP_PASSWORD"]})
+        self.assertEqual(diagnostics, {"configured": False, "missing": ["SMTP_PASSWORD"]})
+
+    def test_mailer_startup_fails_when_required_environment_is_missing(self):
+        output = io.StringIO()
+        with patch.dict(server.os.environ, {}, clear=True), patch.object(
+            server, "load_local_environment"
+        ), patch("server.ThreadingHTTPServer") as http_server, redirect_stdout(output):
+            with self.assertRaises(SystemExit) as raised:
+                server.main()
+
+        self.assertEqual(raised.exception.code, 1)
+        http_server.assert_not_called()
+        self.assertIn('"configured": false', output.getvalue())
+        self.assertIn('"SMTP_HOST"', output.getvalue())
+        self.assertNotIn("test-only-password", output.getvalue())
+
+    @patch("server.smtplib.SMTP")
+    def test_brevo_environment_variable_names_send_over_starttls(self, smtp_class):
+        smtp = MagicMock()
+        smtp_class.return_value.__enter__.return_value = smtp
+        brevo_env = {
+            "SMTP_HOST": "smtp-relay.brevo.com",
+            "SMTP_PORT": "587",
+            "SMTP_USERNAME": "brevo-login@example.test",
+            "SMTP_PASSWORD": "test-only-password",
+            "EMAIL_FROM": "sender@example.test",
+            "EMAIL_FROM_NAME": "CETNova Security",
+            "PYTHON_EMAIL_SERVICE_TOKEN": "test-only-token",
+        }
+        payload = {
+            "to": [{"email": "student@example.test"}],
+            "subject": "Test subject",
+            "htmlContent": "<p>Hello</p>",
+            "textContent": "Hello",
+        }
+
+        server.send_email(payload, brevo_env)
+
+        smtp_class.assert_called_once_with("smtp-relay.brevo.com", 587, timeout=20)
+        smtp.starttls.assert_called_once()
+        smtp.login.assert_called_once_with("brevo-login@example.test", "test-only-password")
+        smtp.send_message.assert_called_once()
+        config = server.mailer_configuration(brevo_env)
+        self.assertEqual(config["host"], "smtp-relay.brevo.com")
+        self.assertEqual(config["port"], 587)
+        self.assertEqual(config["username"], "brevo-login@example.test")
+        self.assertEqual(config["sender"], "sender@example.test")
+        self.assertEqual(config["sender_name"], "CETNova Security")
 
     @patch("server.smtplib.SMTP")
     def test_sends_text_and_html_over_starttls(self, smtp_class):
@@ -98,6 +147,22 @@ class MailerTests(unittest.TestCase):
                 TEST_ENV,
             )
 
+    def test_missing_smtp_configuration_fails_before_connecting(self):
+        with patch("server.smtplib.SMTP") as smtp_class:
+            with self.assertRaises(server.EmailDeliveryError) as raised:
+                server.send_email(
+                    {
+                        "to": [{"email": "student@example.test"}],
+                        "subject": "Test",
+                        "htmlContent": "<p>Test</p>",
+                        "textContent": "Test",
+                    },
+                    {},
+                )
+
+        self.assertEqual(raised.exception.category, "mailer_configuration")
+        smtp_class.assert_not_called()
+
     @patch("server.smtplib.SMTP")
     def test_smtp_authentication_error_does_not_include_server_details(self, smtp_class):
         smtp = MagicMock()
@@ -114,6 +179,7 @@ class MailerTests(unittest.TestCase):
             server.send_email(payload, TEST_ENV)
 
         self.assertIn("authentication failed", str(raised.exception))
+        self.assertIn("SMTP key", str(raised.exception))
         self.assertNotIn("secret provider detail", str(raised.exception))
 
     @patch("server.smtplib.SMTP")
@@ -138,7 +204,7 @@ class MailerTests(unittest.TestCase):
 
     @patch("server.smtplib.SMTP")
     def test_smtp_connection_failure_before_send_is_retryable(self, smtp_class):
-        smtp_class.side_effect = ConnectionRefusedError("connection refused")
+        smtp_class.side_effect = ConnectionRefusedError(10061, "connection refused")
         payload = {
             "to": [{"email": "student@example.test"}],
             "subject": "Test subject",
@@ -153,6 +219,8 @@ class MailerTests(unittest.TestCase):
         self.assertFalse(raised.exception.uncertain)
         self.assertEqual(raised.exception.category, "smtp_connection_refused")
         self.assertIn("no email was submitted", str(raised.exception))
+        self.assertEqual(raised.exception.cause_type, "ConnectionRefusedError")
+        self.assertEqual(raised.exception.cause_errno, 10061)
 
     @patch("server.smtplib.SMTP")
     def test_smtp_dns_failure_is_reported_without_host_details(self, smtp_class):

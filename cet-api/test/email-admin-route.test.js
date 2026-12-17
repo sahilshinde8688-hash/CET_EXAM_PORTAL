@@ -7,6 +7,7 @@ const express = require('express')
 let testEmailCalls = 0
 let testEmailImplementation = async () => ({ status: 'accepted' })
 const pass = (req, res, next) => next()
+const limiterConfigurations = []
 const originalLoad = Module._load
 Module._load = function (request, parent, isMain) {
   if (request === '../middleware/auth') {
@@ -27,7 +28,13 @@ Module._load = function (request, parent, isMain) {
   }
   if (request === '../middleware/csrf') return { validateCsrfToken: pass }
   if (request === '../middleware/rateLimit') {
-    return { apiLimiter: pass, createLimiter: () => pass }
+    return {
+      apiLimiter: pass,
+      createLimiter: configuration => {
+        limiterConfigurations.push(configuration)
+        return pass
+      },
+    }
   }
   if (request === '../services/emailTemplates') return { escapeHtml: value => String(value) }
   if (request === '../services/emailNotificationService') {
@@ -70,6 +77,17 @@ const request = (port, authorization, role) => new Promise((resolve, reject) => 
   })
   req.on('error', reject)
   req.end()
+})
+
+test('email admin endpoints preserve validation and test-send rate limits', () => {
+  assert.ok(limiterConfigurations.some(configuration =>
+    configuration.windowMs === 60 * 60 * 1000 && configuration.max === 10
+      && /validation attempts/i.test(configuration.message),
+  ))
+  assert.ok(limiterConfigurations.some(configuration =>
+    configuration.windowMs === 60 * 60 * 1000 && configuration.max === 5
+      && /test emails/i.test(configuration.message),
+  ))
 })
 
 test('administrator test-email route blocks unauthenticated and non-admin requests', async t => {
