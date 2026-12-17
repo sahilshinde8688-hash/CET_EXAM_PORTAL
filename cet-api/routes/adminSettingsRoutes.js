@@ -123,6 +123,8 @@ router.post('/admins', protect, adminOnly, validateCsrfToken, apiLimiter, async 
       name,
       email,
       password,
+      branch: 'Byculla',
+      batch: 2024,
       role: 'admin',
       admin_role: adminRole,
       cluster_id: clusterId,

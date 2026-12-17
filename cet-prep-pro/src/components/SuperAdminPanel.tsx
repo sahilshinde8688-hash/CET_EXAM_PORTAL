@@ -685,7 +685,7 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
             <div className="sap-modal-form">
               <label>Full name<input value={newAdmin.name} onChange={event => setNewAdmin(current => ({ ...current, name: event.target.value }))} /></label>
               <label>Email address<input type="email" value={newAdmin.email} onChange={event => setNewAdmin(current => ({ ...current, email: event.target.value }))} /></label>
-              <label>Role<select value={newAdmin.role} onChange={event => setNewAdmin(current => ({ ...current, role: event.target.value }))}><option>Basic Admin</option><option>Content Admin</option><option>Question Admin</option><option>Exam Admin</option><option>Analytics Admin</option><option>Support Admin</option><option>Registration Admin</option></select></label>
+              <label>Role<select value={newAdmin.role} onChange={event => setNewAdmin(current => ({ ...current, role: event.target.value }))}><option>Basic Admin</option></select></label>
               <label>Cluster<input value={newAdmin.clusterId} onChange={event => setNewAdmin(current => ({ ...current, clusterId: event.target.value }))} /></label>
             </div>
             <div className="sap-modal-actions"><button type="button" className="sap-secondary-button" onClick={() => setShowCreateAdmin(false)}>Cancel</button><button type="button" className="sap-primary-button" onClick={() => void createAdmin()}>Create administrator</button></div>
