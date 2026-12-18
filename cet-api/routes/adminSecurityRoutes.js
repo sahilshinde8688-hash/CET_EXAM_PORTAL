@@ -5,7 +5,7 @@ const db = require('../services/dbService')
 const { protect, adminOnly } = require('../middleware/auth')
 const { validateCsrfToken } = require('../middleware/csrf')
 const { adminMfaLimiter, apiLimiter } = require('../middleware/rateLimit')
-const { createRecoveryCodes, hashAdminIdentifier, isStrongAdminPassword } = require('../utils/adminMfa')
+const { createRecoveryCodes, hashAdminIdentifier, isValidAdminPassword } = require('../utils/adminMfa')
 const { verifyAdminSecondFactor } = require('../services/adminMfaService')
 const emailNotifications = require('../services/emailNotificationService')
 
@@ -105,10 +105,10 @@ router.post('/password', protect, adminOnly, validateCsrfToken, adminMfaLimiter,
     const user = await getAdmin(req)
     const newPassword = req.body?.newPassword
     if (!user?.totpEnabled) return res.status(409).json({ success: false, message: 'Authenticator setup is required before changing administrator credentials.' })
-    if (!isStrongAdminPassword(newPassword)) {
+    if (!isValidAdminPassword(newPassword)) {
       return res.status(400).json({
         success: false,
-        message: 'Use at least 12 characters with uppercase, lowercase, a number, and a symbol (maximum 72 UTF-8 bytes).',
+        message: 'Use at least 8 characters (maximum 72 UTF-8 bytes).',
       })
     }
     if (req.body?.currentPassword === newPassword) {

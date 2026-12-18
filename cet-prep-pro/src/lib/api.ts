@@ -148,6 +148,7 @@ const fetch: typeof globalThis.fetch = async (input, init) => {
     `${apiPath}/auth/mfa/cancel`,
     `${apiPath}/auth/admin-mfa/verify`,
     `${apiPath}/auth/mfa/setup`,
+    `${apiPath}/auth/mfa/setup/skip`,
     `${apiPath}/auth/mfa/setup/verify`,
     `${apiPath}/auth/mfa/setup/cancel`,
     `${apiPath}/auth/mfa/disable`,
@@ -297,6 +298,7 @@ export interface AuthUser {
   status?: 'pending' | 'approved' | 'rejected'
   phone?: string
   branch?: string
+  branchId?: string | null
   examType?: string | null
   guardianEmail?: string | null
   parentResultEmailConsent?: boolean
@@ -323,6 +325,7 @@ export interface AdminMfaChallenge {
   challengeToken?: string
   expiresAt: string
   setupRequired: boolean
+  canSkipSetup?: boolean
   qrCodeDataUrl?: string
   manualSecret?: string
 }
@@ -483,6 +486,18 @@ export const authAPI = {
       body: JSON.stringify({}),
     })
     await handle(res)
+  },
+  skipAdminMfaSetup: async (challengeToken?: string): Promise<AuthUser> => {
+    const csrfToken = await ensureCsrfToken()
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+    const res = await fetch(`${BASE}/auth/mfa/setup/skip`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify(challengeToken ? { challengeToken } : {}),
+    })
+    return await handle(res).then(response => response.json()) as AuthUser
   },
   startAuthenticatorSetup: async (currentPassword: string): Promise<AuthenticatorSetup> => {
     const csrfToken = await ensureCsrfToken()
@@ -887,9 +902,12 @@ export const usersAPI = {
     const data = await handle(res).then(response => response.json())
     return data as StudentReportData
   },
-  async stats(options: { refresh?: boolean; signal?: AbortSignal } = {}) {
-    return cachedRead('users:registration-stats', async signal => {
-      const res = await fetch(`${BASE}/users/stats`, { method: 'GET', credentials: 'include', signal })
+  async stats(options: { branch?: string; refresh?: boolean; signal?: AbortSignal } = {}) {
+    const params = new URLSearchParams()
+    if (options.branch && options.branch !== 'All') params.set('branch', options.branch)
+    const query = params.size ? `?${params.toString()}` : ''
+    return cachedRead(`users:registration-stats:${options.branch || 'All'}`, async signal => {
+      const res = await fetch(`${BASE}/users/stats${query}`, { method: 'GET', credentials: 'include', signal })
       return await handle(res).then(response => response.json()) as {
         total: number
         pending: number
@@ -1598,9 +1616,12 @@ const dashboardResultsRequests = new Map<string, Promise<TestResult[]>>()
 const getDashboardCacheKey = () => session.get<{ _id?: string }>()?._id || 'anonymous'
 
 export const adminDashboardAPI = {
-  async getOverview(options: { refresh?: boolean; signal?: AbortSignal } = {}) {
-    return cachedRead('admin:dashboard-overview', async signal => {
-      const res = await fetch(`${BASE}/admin/dashboard/overview`, {
+  async getOverview(options: { refresh?: boolean; signal?: AbortSignal; branch?: string } = {}) {
+    const branchQuery = options.branch && options.branch !== 'All'
+      ? `?branch=${encodeURIComponent(options.branch)}`
+      : ''
+    return cachedRead(`admin:dashboard-overview:${options.branch || 'All'}`, async signal => {
+      const res = await fetch(`${BASE}/admin/dashboard/overview${branchQuery}`, {
         credentials: 'include',
         cache: 'no-store',
         signal,
@@ -1799,7 +1820,7 @@ export const adminSettingsAPI = {
     const res = await fetch(`${BASE}/admin/settings`, { credentials: 'include', cache: 'no-store' })
     return await handle(res).then(response => response.json()) as {
       settings: Record<string, string | number | boolean>
-      admins: Array<{ id: string; name: string; email: string; role: string; admin_role?: string; status: string; created_at: string }>
+      admins: Array<{ id: string; admin_code: string | null; name: string; email: string; role: string; admin_role?: string; status: string; created_at: string }>
       auditLogs: Array<{ id: string; admin_name: string; action: string; module: string; created_at: string; ip_address: string; status: string }>
       userCount: number
     }
@@ -1813,7 +1834,7 @@ export const adminSettingsAPI = {
     })
     return await handle(res).then(response => response.json()) as { success: boolean }
   },
-  async createAdmin(payload: { name: string; email: string; role: string; clusterId?: string }) {
+  async createAdmin(payload: { name: string; email: string; role: string; branch?: string; clusterId?: string }) {
     const res = await fetch(`${BASE}/admin/settings/admins`, {
       method: 'POST',
       credentials: 'include',
@@ -1824,9 +1845,11 @@ export const adminSettingsAPI = {
       success: boolean
       admin: {
         id: string
+        admin_code: string
         name: string
         email: string
         phone: string | null
+        branch: string
         role: string
         admin_role: string | null
         status: string | null
@@ -2087,9 +2110,11 @@ export const superAdminAPI = {
       stats: SuperAdminStats
       admins: Array<{
         id: string
+        admin_code: string | null
         name: string | null
         email: string
         phone: string | null
+        branch: string | null
         role: string
         admin_role: string | null
         status: string | null

@@ -57,12 +57,13 @@ type SettingsTab = 'overview' | 'server-status' | 'services' | 'maintenance' | '
 
 interface AdminItem {
   id: string
+  adminCode: string
   name: string
   email: string
   role: string
   status: string
   isLocked: boolean
-  cluster: string
+  branch: string
   joined: string
   lockedReason: string | null
 }
@@ -127,7 +128,7 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
   const [adminSearch, setAdminSearch] = useState('')
   const [adminFilter, setAdminFilter] = useState<'all' | 'active' | 'locked'>('all')
   const [showCreateAdmin, setShowCreateAdmin] = useState(false)
-  const [newAdmin, setNewAdmin] = useState({ name: '', email: '', role: 'Basic Admin', clusterId: 'default' })
+  const [newAdmin, setNewAdmin] = useState({ name: '', email: '', role: 'Basic Admin', branch: 'Byculla' })
 
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type })
@@ -159,12 +160,13 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
       setStats(overview.value.stats)
       setAdmins(overview.value.admins.map(record => ({
         id: record.id,
+        adminCode: record.admin_code || 'Unavailable',
         name: record.name || 'Unnamed administrator',
         email: record.email,
         role: record.admin_role || record.role || 'Unassigned',
         status: record.status || 'Unknown',
         isLocked: record.is_locked === true,
-        cluster: record.cluster_id || 'Not assigned',
+        branch: record.branch || 'Not assigned',
         joined: record.created_at || '',
         lockedReason: record.locked_reason,
       })))
@@ -201,7 +203,7 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
     if (adminFilter === 'active' && admin.isLocked) return false
     if (adminFilter === 'locked' && !admin.isLocked) return false
     const query = adminSearch.toLowerCase()
-    return !query || admin.name.toLowerCase().includes(query) || admin.email.toLowerCase().includes(query) || admin.role.toLowerCase().includes(query)
+    return !query || admin.adminCode.toLowerCase().includes(query) || admin.name.toLowerCase().includes(query) || admin.email.toLowerCase().includes(query) || admin.role.toLowerCase().includes(query)
   }), [admins, adminFilter, adminSearch])
 
   const toggleTheme = () => {
@@ -226,22 +228,23 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
         name: newAdmin.name.trim(),
         email: newAdmin.email.trim(),
         role: newAdmin.role,
-        clusterId: newAdmin.clusterId,
+        branch: newAdmin.branch,
       })
       setAdmins(current => [{
         id: result.admin.id,
+        adminCode: result.admin.admin_code,
         name: result.admin.name,
         email: result.admin.email,
         role: result.admin.admin_role || result.admin.role,
         status: result.admin.status || 'Unknown',
         isLocked: result.admin.is_locked === true,
-        cluster: result.admin.cluster_id || 'Not assigned',
+        branch: result.admin.branch || newAdmin.branch,
         joined: result.admin.created_at || '',
         lockedReason: result.admin.locked_reason,
       }, ...current])
       setShowCreateAdmin(false)
-      setNewAdmin({ name: '', email: '', role: 'Basic Admin', clusterId: 'default' })
-      showToast(`Administrator created. Temporary password: ${result.temporaryPassword}`)
+      setNewAdmin({ name: '', email: '', role: 'Basic Admin', branch: 'Byculla' })
+      showToast(`Administrator created. ID: ${result.admin.admin_code}. Temporary password: ${result.temporaryPassword}`)
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to create administrator.', 'error')
     }
@@ -502,13 +505,13 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
                   </div>
                   <div className="sap-table-wrap">
                     <table className="sap-table">
-                      <thead><tr><th>Administrator</th><th>Role</th><th>Cluster</th><th>Status</th><th>Joined</th><th aria-label="Actions" /></tr></thead>
+                      <thead><tr><th>Administrator</th><th>Role</th><th>Branch</th><th>Status</th><th>Joined</th><th aria-label="Actions" /></tr></thead>
                       <tbody>
                         {filteredAdmins.map(admin => (
                           <tr key={admin.id}>
-                            <td><strong>{admin.name}</strong><span>{admin.email}</span></td>
+                            <td><strong>{admin.name}</strong><span>{admin.adminCode}</span><span>{admin.email}</span></td>
                             <td><span className="sap-role-badge">{admin.role}</span></td>
-                            <td>{admin.cluster}</td>
+                            <td>{admin.branch}</td>
                             <td><span className={`sap-status-badge ${admin.isLocked ? 'locked' : 'active'}`}>{admin.isLocked ? 'Suspended' : 'Active'}</span></td>
                             <td>{admin.joined ? new Date(admin.joined).toLocaleDateString() : 'Unavailable'}</td>
                             <td className="sap-row-actions">
@@ -686,7 +689,7 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
               <label>Full name<input value={newAdmin.name} onChange={event => setNewAdmin(current => ({ ...current, name: event.target.value }))} /></label>
               <label>Email address<input type="email" value={newAdmin.email} onChange={event => setNewAdmin(current => ({ ...current, email: event.target.value }))} /></label>
               <label>Role<select value={newAdmin.role} onChange={event => setNewAdmin(current => ({ ...current, role: event.target.value }))}><option>Basic Admin</option></select></label>
-              <label>Cluster<input value={newAdmin.clusterId} onChange={event => setNewAdmin(current => ({ ...current, clusterId: event.target.value }))} /></label>
+              <label>Branch<select value={newAdmin.branch} onChange={event => setNewAdmin(current => ({ ...current, branch: event.target.value }))}><option>Byculla</option><option>Worli</option><option>Prabhadevi</option></select></label>
             </div>
             <div className="sap-modal-actions"><button type="button" className="sap-secondary-button" onClick={() => setShowCreateAdmin(false)}>Cancel</button><button type="button" className="sap-primary-button" onClick={() => void createAdmin()}>Create administrator</button></div>
           </div>

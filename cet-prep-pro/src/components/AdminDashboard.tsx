@@ -61,7 +61,7 @@ const NAV = [
 /* ─────────────────────────────────────────
   Registered Students — LIVE DATA
 ───────────────────────────────────────── */
-function RegisteredStudents({ onViewProfile }: { onViewProfile: (id: string) => void }) {
+function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: string) => void; admin: AuthUser | null }) {
   const [students, setStudents] = useState<AuthUser[]>([])
   const [loading, setLoading] = useState(true)
   const [deleting, setDeleting] = useState<string | null>(null)
@@ -71,7 +71,10 @@ function RegisteredStudents({ onViewProfile }: { onViewProfile: (id: string) => 
   const [toast, setToast] = useState('')
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [branchFilter, setBranchFilter] = useState('All')
+  const isSuperAdmin = admin?.role === 'admin' && admin.adminRole === 'Super Admin'
+  const [branchFilter, setBranchFilter] = useState(
+    isSuperAdmin ? 'All' : (admin?.branch || 'All')
+  )
   const [batchFilter, setBatchFilter] = useState('All')
   const [studentPage, setStudentPage] = useState(1)
   const [studentTotal, setStudentTotal] = useState(0)
@@ -269,8 +272,8 @@ function RegisteredStudents({ onViewProfile }: { onViewProfile: (id: string) => 
               <option key={b} value={b}>Batch {b}</option>
             ))}
           </select>
-          <select className="rs2-select" value={branchFilter} onChange={e => setBranchFilter(e.target.value)}>
-            <option value="All">All Branches</option>
+          <select className="rs2-select" value={branchFilter} onChange={e => setBranchFilter(e.target.value)} disabled={!isSuperAdmin}>
+            {isSuperAdmin && <option value="All">All Branches</option>}
             <option value="Byculla">Byculla</option>
             <option value="Worli">Worli</option>
             <option value="Prabhadevi">Prabhadevi</option>
@@ -418,7 +421,8 @@ function RegisteredStudents({ onViewProfile }: { onViewProfile: (id: string) => 
 /* ─────────────────────────────────────────
   Registration Review Page — LIVE DATA
 ───────────────────────────────────────── */
-function RegistrationReview() {
+function RegistrationReview({ admin }: { admin: AuthUser | null }) {
+  const isSuperAdmin = admin?.role === 'admin' && admin.adminRole === 'Super Admin'
   const [students, setStudents] = useState<AuthUser[]>([])
   const [stats, setStats] = useState({ pending: 0, approved: 0, rejected: 0 })
   const [loading, setLoading] = useState(true)
@@ -428,6 +432,7 @@ function RegistrationReview() {
   const [isBulkLoading, setIsBulkLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [branchFilter, setBranchFilter] = useState(isSuperAdmin ? 'All' : (admin?.branch || 'All'))
   const [batchFilter, setBatchFilter] = useState('All')
   const [statusFilter, setStatusFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending')
   const [viewingStudent, setViewingStudent] = useState<AuthUser | null>(null)
@@ -435,6 +440,10 @@ function RegistrationReview() {
   const [total, setTotal] = useState(0)
   const [loadError, setLoadError] = useState('')
   const pageSize = 50
+
+  useEffect(() => {
+    if (!isSuperAdmin) setBranchFilter(admin?.branch || 'All')
+  }, [admin?.branch, isSuperAdmin])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -453,11 +462,12 @@ function RegistrationReview() {
           pageSize,
           status: statusFilter === 'all' ? undefined : statusFilter,
           search: debouncedSearch,
+          branch: branchFilter,
           batch: batchFilter,
           refresh,
           signal,
         }),
-        usersAPI.stats({ refresh, signal }),
+        usersAPI.stats({ branch: branchFilter, refresh, signal }),
       ])
       if (!active()) return
       setStudents(users.users)
@@ -471,7 +481,7 @@ function RegistrationReview() {
     } finally {
       if (active()) setLoading(false)
     }
-  }, [page, statusFilter, debouncedSearch, batchFilter])
+  }, [page, statusFilter, debouncedSearch, branchFilter, batchFilter])
 
   useEffect(() => {
     let active = true
@@ -512,7 +522,7 @@ function RegistrationReview() {
   useEffect(() => {
     setSelected([])
     setPage(1)
-  }, [statusFilter, batchFilter, debouncedSearch])
+  }, [statusFilter, branchFilter, batchFilter, debouncedSearch])
 
   const toggle = (id: string) =>
     setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id])
@@ -783,6 +793,19 @@ function RegistrationReview() {
 
           <select
             className="rs2-select"
+            value={branchFilter}
+            onChange={event => setBranchFilter(event.target.value)}
+            disabled={!isSuperAdmin}
+            title="Filter by branch"
+          >
+            {isSuperAdmin && <option value="All">All Branches</option>}
+            <option value="Worli">Worli</option>
+            <option value="Byculla">Byculla</option>
+            <option value="Prabhadevi">Prabhadevi</option>
+          </select>
+
+          <select
+            className="rs2-select"
             value={batchFilter}
             onChange={e => setBatchFilter(e.target.value)}
             title="Filter by batch"
@@ -1021,6 +1044,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
     return () => window.removeEventListener(THEME_CHANGE_EVENT, handleThemeChange)
   }, [])
   const [currentAdmin, setCurrentAdmin] = useState<AuthUser | null>(() => session.get<AuthUser>())
+  const [dashboardBranch, setDashboardBranch] = useState('All')
   const [adminProfileForm, setAdminProfileForm] = useState({ name: '', email: '', phone: '' })
   const [adminProfileSaving, setAdminProfileSaving] = useState(false)
   const [adminProfileMessage, setAdminProfileMessage] = useState('')
@@ -1111,7 +1135,10 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
       if (cancelled || requestInFlight) return
       requestInFlight = true
       try {
-        const overview = await adminDashboardAPI.getOverview({ signal: controller.signal })
+        const overview = await adminDashboardAPI.getOverview({
+          signal: controller.signal,
+          branch: isSuperAdmin ? dashboardBranch : currentAdmin?.branch,
+        })
         if (cancelled) return
         setOverviewStats(overview.stats)
         setTestResults(overview.testResults)
@@ -1158,7 +1185,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
       window.clearInterval(refreshTimer)
       window.removeEventListener('focus', refreshOnFocus)
     }
-  }, [view])
+  }, [view, dashboardBranch, isSuperAdmin, currentAdmin?.branch])
 
   useEffect(() => {
     if (view !== 'overview') return
@@ -1720,6 +1747,9 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                 <div>
                   <p className="adb-admin-name">{adminName}</p>
                   <p className="adb-admin-role">{adminRole}</p>
+                  {!isSuperAdmin && currentAdmin?.branch && (
+                    <p className="adb-admin-role">Branch: {currentAdmin.branch}</p>
+                  )}
                 </div>
               </button>
               <a href="#" className="adb-logout-link" onClick={handleLogout}>
@@ -1843,6 +1873,18 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                     <div>
                       <h1 className="adb-page-title">Dashboard Overview</h1>
                       <p className="adb-page-sub">Performance metrics and platform health for the last 30 days.</p>
+                      {isSuperAdmin ? (
+                        <label className="adb-page-sub">
+                          Branch:{' '}
+                          <select value={dashboardBranch} onChange={event => setDashboardBranch(event.target.value)}>
+                            <option value="All">All Branches</option>
+                            <option value="Worli">Worli</option>
+                            <option value="Byculla">Byculla</option>
+                          </select>
+                        </label>
+                      ) : currentAdmin?.branch ? (
+                        <p className="adb-page-sub">Branch: {currentAdmin.branch}</p>
+                      ) : null}
                       {overviewLoadFailed && <p role="alert" className="adb-page-sub">Some dashboard data could not be loaded. Available metrics are shown.</p>}
                     </div>
                     <button
@@ -1965,11 +2007,11 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                 </>
               )}
 
-              {view === 'registrations' && <RegistrationReview />}
+              {view === 'registrations' && <RegistrationReview admin={currentAdmin} />}
               {view === 'students' && (
                 viewProfileId
                   ? <StudentProfile studentId={viewProfileId} onBack={() => setViewProfileId(null)} />
-                  : <RegisteredStudents onViewProfile={setViewProfileId} />
+                  : <RegisteredStudents onViewProfile={setViewProfileId} admin={currentAdmin} />
               )}
               {view === 'questions' && <QuestionBank searchQuery={topbarSearch} onCreateTest={(ids) => {
                 setQuestionIdsForTest(ids)

@@ -58,6 +58,8 @@ const userToCamel = (row) => {
     parentResultEmailConsent: Boolean(row.parent_result_email_consent),
     password: row.password, // internal only, stripped before client responses
     branch: row.branch,
+    branchId: row.branch_id || null,
+    adminMfaSkippedAt: row.admin_mfa_skipped_at || null,
     batch: row.batch,
     examType: row.exam_type || null,
     role: row.role,
@@ -138,6 +140,7 @@ const mockTestToCamel = (row) => {
     title: row.title,
     subject: row.subject,
     examType: row.exam_type || null,
+    branchId: row.branch_id || null,
     questions: row.questions,
     duration: row.duration,
     difficulty: row.difficulty,
@@ -160,6 +163,7 @@ const testResultToCamel = (row) => {
     _id: row.id,
     id: row.id,
     userId: row.user_id,
+    branchId: row.branch_id || null,
     mockTestId: row.mock_test_id || null,
     testName: row.test_name,
     subject: row.subject,
@@ -248,8 +252,26 @@ const findUserByMhcetId = async (mhcetId) => {
   return null
 }
 
+const findUserByAdminCode = async (adminCode) => {
+  if (!adminCode) return null
+  const cleanCode = String(adminCode).toUpperCase().trim()
+  const { data, error } = await supabase.from('users')
+    .select('*')
+    .eq('admin_code', cleanCode)
+    .eq('role', 'admin')
+    .maybeSingle()
+  if (error) throw error
+  return data ? userToCamel(data) : null
+}
+
 const createUser = async (userData) => {
   const cleanEmail = userData.email?.toLowerCase().trim()
+  const { data: branchRow } = await supabase
+    .from('branches')
+    .select('id')
+    .eq('name', userData.branch)
+    .eq('status', 'active')
+    .maybeSingle()
   const insertPayload = {
     ...(userData.id ? { id: userData.id } : {}),
     name: userData.name,
@@ -259,6 +281,7 @@ const createUser = async (userData) => {
     parent_result_email_consent: Boolean(userData.parentResultEmailConsent),
     password: userData.password || null, // expects pre-hashed password if present
     branch: userData.branch,
+    branch_id: branchRow?.id || null,
     batch: Number(userData.batch),
     role: userData.role || 'student',
     status: userData.status || 'pending',
@@ -340,6 +363,11 @@ const updateUser = async (id, updates) => {
       guardian_email: updatedUserObj.guardianEmail || null,
       parent_result_email_consent: Boolean(updatedUserObj.parentResultEmailConsent),
       branch: updatedUserObj.branch,
+      branch_id: updates.branchId !== undefined
+        ? updates.branchId
+        : updates.branch !== undefined
+          ? (await supabase.from('branches').select('id').eq('name', updates.branch).maybeSingle()).data?.id || null
+          : existingUser?.branchId || null,
       batch: Number(updatedUserObj.batch),
       exam_type: updatedUserObj.examType || null,
       role: updatedUserObj.role,
@@ -353,6 +381,9 @@ const updateUser = async (id, updates) => {
     }
     if (updates.initialPasswordCiphertext !== undefined) {
       updatePayload.initial_password_ciphertext = updates.initialPasswordCiphertext
+    }
+    if (updates.adminMfaSkippedAt !== undefined) {
+      updatePayload.admin_mfa_skipped_at = updates.adminMfaSkippedAt
     }
     if (updates.password !== undefined) {
       updatePayload.password = updates.password // Must be hashed before calling updateUser
@@ -480,13 +511,17 @@ const getUsersPage = async ({ status, search, branch, batch, limit = 50, offset 
   }
 }
 
-const getStudentRegistrationStats = async () => {
+const getStudentRegistrationStats = async (branch) => {
   const statuses = ['pending', 'approved', 'rejected']
-  const results = await Promise.all(statuses.map(status => supabase
-    .from('users')
-    .select('id', { count: 'exact', head: true })
-    .eq('role', 'student')
-    .eq('status', status)))
+  const results = await Promise.all(statuses.map(status => {
+    let query = supabase
+      .from('users')
+      .select('id', { count: 'exact', head: true })
+      .eq('role', 'student')
+      .ilike('status', status)
+    if (branch) query = query.eq('branch', branch)
+    return query
+  }))
   const failure = results.find(result => result.error)
   if (failure) throw failure.error
   return Object.fromEntries(statuses.map((status, index) => [status, results[index].count || 0]))
@@ -970,6 +1005,14 @@ const getMockTests = async (filters = {}) => {
   if (filters.subject) query = query.eq('subject', filters.subject)
   if (filters.status) query = query.eq('status', filters.status)
   if (filters.difficulty) query = query.eq('difficulty', filters.difficulty)
+  if (filters.branch) {
+    const { data: branchRow } = await supabase
+      .from('branches')
+      .select('id')
+      .eq('name', filters.branch)
+      .maybeSingle()
+    if (branchRow?.id) query = query.eq('branch_id', branchRow.id)
+  }
 
   const { data, error } = await query
   if (error) throw error
@@ -999,6 +1042,15 @@ const getActiveMockTestByTitle = async (title) => {
 }
 
 const createMockTest = async (testData) => {
+  let branchId = testData.branchId || null
+  if (!branchId && testData.branch) {
+    const { data: branchRow } = await supabase
+      .from('branches')
+      .select('id')
+      .eq('name', testData.branch)
+      .maybeSingle()
+    branchId = branchRow?.id || null
+  }
   const payload = {
     title: testData.title,
     subject: testData.subject,
@@ -1014,6 +1066,7 @@ const createMockTest = async (testData) => {
     created_by: testData.createdBy || null,
     question_ids: testData.questionIds || [],
     config: testData.config || {},
+    branch_id: branchId,
   }
   const { data, error } = await supabase.from('mock_tests').insert(payload).select().single()
   if (error) throw error
@@ -1069,6 +1122,7 @@ const assignmentToCamel = (row) => {
   return {
     _id: row.id,
     mockTestId: row.mock_test_id,
+    branchId: row.branch_id || null,
     mockTestName: row.mock_test_name,
     assignedTo: row.assigned_to,
     studentIds: row.student_ids || [],
@@ -1101,6 +1155,7 @@ const attemptToCamel = (row) => row && ({
   assignmentId: row.assignment_id,
   mockTestId: row.mock_test_id,
   studentId: row.student_id,
+  branchId: row.branch_id || null,
   startedAt: row.started_at,
   submittedAt: row.submitted_at,
   status: row.status,
@@ -1115,6 +1170,22 @@ const attemptToCamel = (row) => row && ({
 })
 
 const createMockTestAssignment = async (data) => {
+  let branchId = null
+  if (data.branch) {
+    const { data: branchRow } = await supabase
+      .from('branches')
+      .select('id')
+      .eq('name', data.branch)
+      .maybeSingle()
+    branchId = branchRow?.id || null
+  } else if (data.mockTestId) {
+    const { data: testRow } = await supabase
+      .from('mock_tests')
+      .select('branch_id')
+      .eq('id', data.mockTestId)
+      .maybeSingle()
+    branchId = testRow?.branch_id || null
+  }
   const payload = {
     mock_test_id: data.mockTestId,
     mock_test_name: data.mockTestName,
@@ -1122,6 +1193,7 @@ const createMockTestAssignment = async (data) => {
     student_ids: data.studentIds,
     batch_id: data.batchId || null,
     branch: data.branch || null,
+    branch_id: branchId,
     exam_type: data.examType || null,
     starts_at: data.startDateTime,
     ends_at: data.endDateTime,
@@ -1142,6 +1214,15 @@ const createMockTestAssignment = async (data) => {
   if (error) throw error
   const row = Array.isArray(response) ? response[0] : response
   if (!row) return null
+  if (branchId) {
+    const { data: branchedRow, error: branchError } = await supabase
+      .from('mock_test_assignments')
+      .update({ branch_id: branchId })
+      .eq('id', row.id)
+      .select()
+      .single()
+    if (!branchError && branchedRow) row.branch_id = branchId
+  }
   if (data.timeZone) {
     const { data: updated, error: updateError } = await supabase
       .from('mock_test_assignments')
@@ -1449,10 +1530,16 @@ const getMockTestAttemptById = async (id) => {
 }
 
 const createMockTestAttempt = async (data) => {
+  const { data: student } = await supabase
+    .from('users')
+    .select('branch_id')
+    .eq('id', data.studentId)
+    .maybeSingle()
   const { data: row, error } = await supabase.from('mock_test_attempts').insert({
     assignment_id: data.assignmentId,
     mock_test_id: data.mockTestId,
     student_id: data.studentId,
+    branch_id: student?.branch_id || null,
     attempt_number: data.attemptNumber,
     total_marks: data.totalMarks,
     question_ids: data.questionIds,
@@ -1524,8 +1611,14 @@ const syncMockTestAttemptStats = async ({ testName, score, totalMarks }) => {
 }
 
 const createTestResult = async (resultData) => {
+  const { data: student } = await supabase
+    .from('users')
+    .select('branch_id')
+    .eq('id', resultData.userId)
+    .maybeSingle()
   const payload = {
     user_id: resultData.userId,
+    branch_id: student?.branch_id || null,
     test_name: resultData.testName,
     subject: resultData.subject || null,
     score: Number(resultData.score),
@@ -1732,19 +1825,38 @@ const getAllTestResults = async ({ summaryOnly = false } = {}) => {
   return results
 }
 
-const getAdminDashboardOverview = async () => {
+const getAdminDashboardOverview = async (branchName = null) => {
   const now = new Date()
   const todayStart = new Date(now)
   todayStart.setHours(0, 0, 0, 0)
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString()
   const yearStart = new Date(now.getFullYear(), 0, 1).toISOString()
 
+  let branchId = null
+  if (branchName) {
+    const { data: branchRow } = await supabase
+      .from('branches')
+      .select('id')
+      .eq('name', branchName)
+      .maybeSingle()
+    branchId = branchRow?.id || null
+  }
+  const studentsQuery = supabase.from('users').select('id', { count: 'exact', head: true }).eq('role', 'student').eq('status', 'approved')
+  const mockTestsQuery = supabase.from('mock_tests').select('id', { count: 'exact', head: true })
+  const activeMockTestsQuery = supabase.from('mock_tests').select('id', { count: 'exact', head: true }).eq('status', 'active')
+  const attemptsTodayQuery = supabase.from('test_results').select('id', { count: 'exact', head: true }).gte('attempted_at', todayStart.toISOString())
+  if (branchId) {
+    studentsQuery.eq('branch_id', branchId)
+    mockTestsQuery.eq('branch_id', branchId)
+    activeMockTestsQuery.eq('branch_id', branchId)
+    attemptsTodayQuery.eq('branch_id', branchId)
+  }
   const [students, mockTests, activeMockTests, questions, attemptsToday, yearlyAnalytics] = await Promise.all([
-    supabase.from('users').select('id', { count: 'exact', head: true }).eq('role', 'student').eq('status', 'approved'),
-    supabase.from('mock_tests').select('id', { count: 'exact', head: true }),
-    supabase.from('mock_tests').select('id', { count: 'exact', head: true }).eq('status', 'active'),
+    studentsQuery,
+    mockTestsQuery,
+    activeMockTestsQuery,
     supabase.from('questions').select('id', { count: 'exact', head: true }).eq('is_active', true),
-    supabase.from('test_results').select('id', { count: 'exact', head: true }).gte('attempted_at', todayStart.toISOString()),
+    attemptsTodayQuery,
     supabase.rpc('get_super_admin_analytics', {
       metric_name: 'attempts',
       from_time: yearStart,
@@ -1930,6 +2042,7 @@ module.exports = {
   findMfaUserById,
   findUserByEmail,
   findUserByMhcetId,
+  findUserByAdminCode,
   createUser,
   updateUser,
   deleteUser,

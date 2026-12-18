@@ -1,5 +1,6 @@
 const QRCode = require('qrcode')
 const db = require('./dbService')
+const { isSuperAdminUser } = require('../utils/adminRoles')
 const {
   createChallengeToken,
   createRecoveryCodes,
@@ -49,6 +50,7 @@ const createAdminMfaChallenge = async (user, rememberMe = false) => {
     challengeToken: token,
     expiresAt,
     setupRequired: isSetup,
+    canSkipSetup: isSetup && user.role === 'admin' && !isSuperAdminUser(user),
     ...(isSetup ? { qrCodeDataUrl, manualSecret: secret } : {}),
   }
 }
@@ -85,6 +87,7 @@ const getAdminMfaChallenge = async (token) => {
     requiresMfa: true,
     expiresAt: challenge.expires_at,
     setupRequired: true,
+    canSkipSetup: user.role === 'admin' && !isSuperAdminUser(user),
     qrCodeDataUrl,
     manualSecret: secret,
   }

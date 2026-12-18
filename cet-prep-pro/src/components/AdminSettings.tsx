@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { adminSettingsAPI, getApiUrl, notificationsAPI, type NotificationPage } from '../lib/api'
+import {
+  adminSettingsAPI,
+  authAPI,
+  getApiUrl,
+  notificationsAPI,
+  session,
+  type AuthenticatorSetup,
+  type AuthUser,
+  type NotificationPage,
+} from '../lib/api'
 import '../adminSettings.css'
 import '../adminEmailNotifications.css'
 import '../adminSettingsLayout.css'
@@ -8,6 +17,7 @@ type SectionKey = 'general' | 'roles' | 'security' | 'ai' | 'notifications' | 'i
 type SettingsData = Record<string, string | boolean | number>
 type AdminRecord = {
   id: string
+  admin_code?: string | null
   name: string
   email: string
   phone?: string | null
@@ -156,6 +166,10 @@ export default function AdminSettings() {
   const [emailServiceMessage, setEmailServiceMessage] = useState('')
   const [retryingNotification, setRetryingNotification] = useState<string | null>(null)
   const [adminSecurity, setAdminSecurity] = useState<AdminSecuritySnapshot | null>(null)
+  const [mfaSetup, setMfaSetup] = useState<AuthenticatorSetup | null>(null)
+  const [mfaSetupPassword, setMfaSetupPassword] = useState('')
+  const [mfaSetupCode, setMfaSetupCode] = useState('')
+  const [mfaSetupBusy, setMfaSetupBusy] = useState(false)
   const [securityCurrentPassword, setSecurityCurrentPassword] = useState('')
   const [securityCode, setSecurityCode] = useState('')
   const [newAdminPassword, setNewAdminPassword] = useState('')
@@ -219,6 +233,60 @@ export default function AdminSettings() {
     } catch (securityError) {
       setError(securityError instanceof Error ? securityError.message : 'Unable to load administrator security details.')
     }
+  }
+
+  const startAdminMfaSetup = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setMfaSetupBusy(true)
+    setError('')
+    try {
+      setMfaSetup(await authAPI.startAuthenticatorSetup(mfaSetupPassword))
+      setMfaSetupPassword('')
+      setMfaSetupCode('')
+    } catch (setupError) {
+      setError(setupError instanceof Error ? setupError.message : 'Unable to start authenticator setup.')
+    } finally {
+      setMfaSetupBusy(false)
+    }
+  }
+
+  const verifyAdminMfaSetup = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!mfaSetup) return
+    setMfaSetupBusy(true)
+    setError('')
+    try {
+      const result = await authAPI.verifyAuthenticatorSetup(mfaSetup.challengeToken, mfaSetupCode)
+      const currentUser = session.get<AuthUser>()
+      if (currentUser) session.save({ ...currentUser, totpEnabled: true })
+      setMfaSetup(null)
+      setMfaSetupCode('')
+      setRecoveryCodes(result.backupCodes)
+      notify('Authenticator protection enabled. Save your recovery codes now.')
+      await loadAdminSecurity()
+    } catch (setupError) {
+      setError(setupError instanceof Error ? setupError.message : 'Unable to verify the authenticator code.')
+    } finally {
+      setMfaSetupBusy(false)
+    }
+  }
+
+  const cancelAdminMfaSetup = async () => {
+    if (mfaSetup) {
+      setMfaSetupBusy(true)
+      setError('')
+      try {
+        await authAPI.cancelAuthenticatorSetup(mfaSetup.challengeToken)
+      } catch (setupError) {
+        setError(setupError instanceof Error ? setupError.message : 'Unable to cancel authenticator setup.')
+        setMfaSetupBusy(false)
+        return
+      }
+      setMfaSetupBusy(false)
+    }
+    setMfaSetup(null)
+    setMfaSetupPassword('')
+    setMfaSetupCode('')
   }
 
   useEffect(() => {
@@ -394,7 +462,7 @@ export default function AdminSettings() {
     try {
       const result = await adminSettingsAPI.createAdmin(newAdmin)
       setAdmins(previous => [result.admin, ...previous])
-      notify(`Admin added. Temporary password: ${result.temporaryPassword}`)
+      notify(`Admin ID: ${result.admin.admin_code}. Temporary password: ${result.temporaryPassword}`)
       setAdminModal(false)
       setNewAdmin({ name: '', email: '', role: 'Basic Admin' })
     } catch (createError) {
@@ -493,7 +561,7 @@ export default function AdminSettings() {
               <table>
                 <thead><tr><th>Administrator</th><th>Role</th><th>Status</th><th>Joined</th><th /></tr></thead>
                 <tbody>{filteredAdmins.map(admin => <tr key={admin.id}>
-                  <td><strong>{admin.name}</strong><small>{admin.email}</small></td>
+                  <td><strong>{admin.name}</strong><small>{admin.admin_code || 'Admin ID unavailable'}</small><small>{admin.email}</small></td>
                   <td><span className="as-chip">{admin.admin_role === 'Super Admin' ? 'Super Admin' : 'Basic Admin'}</span></td>
                   <td><span className="as-status as-status--green">{admin.status}</span></td>
                   <td>{admin.created_at ? new Date(admin.created_at).toLocaleDateString() : '—'}</td>
@@ -518,11 +586,62 @@ export default function AdminSettings() {
             <div className="as-health-list">
               <StatusRow
                 label="Administrator two-factor authentication"
-                value={adminSecurity?.mfaEnabled ? 'Enabled and required for admin access' : 'Set up during the next administrator sign-in'}
+                value={adminSecurity?.mfaEnabled ? 'Enabled and required at every sign-in' : 'Not enabled'}
                 status={adminSecurity?.mfaEnabled ? 'green' : 'blue'}
               />
             </div>
-            <p className="as-card-intro">Administrator MFA is mandatory and cannot be disabled from this page. Use Google Authenticator or Microsoft Authenticator. Passwords must be at least 12 characters with uppercase, lowercase, a number, and a symbol.</p>
+            <p className="as-card-intro">
+              {adminSecurity?.mfaEnabled
+                ? 'Authenticator protection is active. You will need a fresh code or recovery code at every sign-in.'
+                : 'You may enable authenticator protection now. If you skipped setup during sign-in, return here whenever you are ready.'}
+              {' '}Use Google Authenticator or Microsoft Authenticator.
+            </p>
+            {!adminSecurity?.mfaEnabled && !mfaSetup && (
+              <form className="as-grid" onSubmit={event => void startAdminMfaSetup(event)}>
+                <Field
+                  label="Current password to enable MFA"
+                  value={mfaSetupPassword}
+                  onChange={setMfaSetupPassword}
+                  type="password"
+                />
+                <div className="as-card-actions">
+                  <button className="as-primary" type="submit" disabled={mfaSetupBusy || !mfaSetupPassword}>
+                    {mfaSetupBusy ? 'Preparing…' : 'Turn on authenticator'}
+                  </button>
+                </div>
+              </form>
+            )}
+            {!adminSecurity?.mfaEnabled && mfaSetup && (
+              <div className="as-card-intro">
+                <p>Scan this QR code with your authenticator app, then enter its six-digit code.</p>
+                <img
+                  src={mfaSetup.qrCodeDataUrl}
+                  alt="Authenticator setup QR code"
+                  width={220}
+                  height={220}
+                />
+                <p>Can’t scan it? Enter this setup key manually:</p>
+                <code>{mfaSetup.manualSecret}</code>
+                <form onSubmit={event => void verifyAdminMfaSetup(event)}>
+                  <div className="as-grid">
+                    <Field
+                      label="Authenticator code"
+                      value={mfaSetupCode}
+                      onChange={value => setMfaSetupCode(value.replace(/\D/g, '').slice(0, 6))}
+                      type="text"
+                    />
+                  </div>
+                  <div className="as-card-actions">
+                    <button className="as-secondary" type="button" onClick={() => void cancelAdminMfaSetup()} disabled={mfaSetupBusy}>
+                      Cancel setup
+                    </button>
+                    <button className="as-primary" type="submit" disabled={mfaSetupBusy || mfaSetupCode.length !== 6}>
+                      {mfaSetupBusy ? 'Verifying…' : 'Verify and turn on'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
             <SwitchRow label="CAPTCHA on sign in" checked={bool('captcha')} onChange={v => update('captcha', v)} />
             <SwitchRow label="Force password change" checked={bool('force_password_change')} onChange={v => update('force_password_change', v)} />
             <div className="as-grid">
@@ -532,19 +651,25 @@ export default function AdminSettings() {
             <p className="as-card-intro">Sessions expire after the configured period without activity. Administrator password and MFA failures are rate-limited; repeated failures trigger a temporary account lock.</p>
           </Card>
           <Card title="Verify your identity" icon="verified_user">
-            <div className="as-grid">
-              <Field label="Current password" value={securityCurrentPassword} onChange={setSecurityCurrentPassword} type="password" />
-              <Field label="Authenticator code or unused recovery code" value={securityCode} onChange={setSecurityCode} />
-            </div>
-            <p className="as-card-intro">Sensitive changes require your current password and a fresh authenticator code. If using a recovery code, it is consumed after one successful use.</p>
-            <div className="as-card-actions">
-              <button className="as-secondary" type="button" disabled={securityBusy} onClick={() => void regenerateRecoveryCodes()}>
-                {securityBusy ? 'Working…' : 'Regenerate recovery codes'}
-              </button>
-              <button className="as-secondary" type="button" disabled={securityBusy} onClick={() => void revokeOtherAdminSessions()}>
-                {securityBusy ? 'Working…' : 'Revoke other sessions'}
-              </button>
-            </div>
+            {adminSecurity?.mfaEnabled ? (
+              <>
+                <div className="as-grid">
+                  <Field label="Current password" value={securityCurrentPassword} onChange={setSecurityCurrentPassword} type="password" />
+                  <Field label="Authenticator code or unused recovery code" value={securityCode} onChange={setSecurityCode} />
+                </div>
+                <p className="as-card-intro">Sensitive changes require your current password and a fresh authenticator code. If using a recovery code, it is consumed after one successful use.</p>
+                <div className="as-card-actions">
+                  <button className="as-secondary" type="button" disabled={securityBusy} onClick={() => void regenerateRecoveryCodes()}>
+                    {securityBusy ? 'Working…' : 'Regenerate recovery codes'}
+                  </button>
+                  <button className="as-secondary" type="button" disabled={securityBusy} onClick={() => void revokeOtherAdminSessions()}>
+                    {securityBusy ? 'Working…' : 'Revoke other sessions'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="as-card-intro">Enable authenticator protection above to use recovery-code and sensitive identity controls.</p>
+            )}
             {recoveryCodes.length > 0 && <div className="as-recovery-codes" role="status">
               <strong>Save these new recovery codes now. They will not be shown again.</strong>
               <div>{recoveryCodes.map(code => <code key={code}>{code}</code>)}</div>
@@ -553,12 +678,13 @@ export default function AdminSettings() {
           </Card>
           <Card title="Change administrator password" icon="lock_reset">
             <form onSubmit={event => void changeAdminPassword(event)}>
+              {!adminSecurity?.mfaEnabled && <p className="as-card-intro">Enable authenticator protection above before changing your administrator password here.</p>}
               <div className="as-grid">
                 <Field label="New password" value={newAdminPassword} onChange={setNewAdminPassword} type="password" />
                 <Field label="Confirm new password" value={confirmAdminPassword} onChange={setConfirmAdminPassword} type="password" />
               </div>
               <div className="as-card-actions">
-                <button className="as-primary" type="submit" disabled={securityBusy || !securityCurrentPassword || !securityCode || !newAdminPassword || !confirmAdminPassword}>
+                <button className="as-primary" type="submit" disabled={!adminSecurity?.mfaEnabled || securityBusy || !securityCurrentPassword || !securityCode || !newAdminPassword || !confirmAdminPassword}>
                   {securityBusy ? 'Changing password…' : 'Change password'}
                 </button>
               </div>

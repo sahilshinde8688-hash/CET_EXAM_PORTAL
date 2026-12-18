@@ -7,7 +7,7 @@ const { stdin, stdout } = require('node:process')
 const requireApi = createRequire(path.join(__dirname, '..', 'cet-api', 'package.json'))
 const bcrypt = requireApi('bcryptjs')
 const supabase = requireApi('./config/supabase')
-const { isStrongAdminPassword } = requireApi('./utils/adminMfa')
+const { isValidAdminPassword } = requireApi('./utils/adminMfa')
 const { SUPER_ADMIN_EMAIL } = requireApi('./utils/adminRoles')
 
 const readHiddenPassword = (prompt) => new Promise((resolve, reject) => {
@@ -58,10 +58,10 @@ const createFirstAdmin = async () => {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resetEmail)) {
         throw new Error('Enter a valid administrator email address.')
       }
-      const password = await readHiddenPassword('New strong password: ')
+      const password = await readHiddenPassword('New password (at least 8 characters): ')
       const confirmation = await readHiddenPassword('Confirm password: ')
-      if (password !== confirmation || !isStrongAdminPassword(password)) {
-        throw new Error('Passwords must match and contain at least 12 characters with uppercase, lowercase, a number, and a symbol (maximum 72 UTF-8 bytes).')
+      if (password !== confirmation || !isValidAdminPassword(password)) {
+        throw new Error('Passwords must match and contain at least 8 characters (maximum 72 UTF-8 bytes).')
       }
 
       const { data: existing, error: existingError } = await supabase
@@ -99,10 +99,10 @@ const createFirstAdmin = async () => {
       throw new Error('Enter a name and a valid email address.')
     }
 
-    const password = await readHiddenPassword('Strong password: ')
+    const password = await readHiddenPassword('Password (at least 8 characters): ')
     const confirmation = await readHiddenPassword('Confirm password: ')
-    if (password !== confirmation || !isStrongAdminPassword(password)) {
-      throw new Error('Passwords must match and contain at least 12 characters with uppercase, lowercase, a number, and a symbol (maximum 72 UTF-8 bytes).')
+    if (password !== confirmation || !isValidAdminPassword(password)) {
+      throw new Error('Passwords must match and contain at least 8 characters (maximum 72 UTF-8 bytes).')
     }
 
     const { count, error: countError } = await supabase

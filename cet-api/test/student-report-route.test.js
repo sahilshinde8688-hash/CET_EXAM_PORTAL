@@ -175,15 +175,57 @@ test('paginated student list returns a sanitized page with database total', asyn
 
 test('registration stats use counts rather than loading every user', async t => {
   t.after(restoreDb)
-  db.getStudentRegistrationStats = async () => ({ pending: 2, approved: 10, rejected: 1 })
+  let requestedBranch = null
+  db.getStudentRegistrationStats = async branch => {
+    requestedBranch = branch
+    return { pending: 2, approved: 10, rejected: 1 }
+  }
   db.getAllUsers = async () => {
     throw new Error('registration stats must not load all users')
   }
   const response = createResponse()
-  await userStatsHandler({}, response)
+  await userStatsHandler({
+    user: { role: 'admin', adminRole: 'Super Admin', email: 'cetnova26@gmail.com' },
+    query: {},
+  }, response)
 
   assert.equal(response.statusCode, 200)
   assert.deepEqual(response.body, { pending: 2, approved: 10, rejected: 1, total: 13 })
+  assert.equal(requestedBranch, undefined)
+})
+
+test('registration stats are scoped to branch admins and filtered by Super Admin', async t => {
+  t.after(restoreDb)
+  const requestedBranches = []
+  db.getStudentRegistrationStats = async branch => {
+    requestedBranches.push(branch)
+    return { pending: 1, approved: 2, rejected: 0 }
+  }
+  const branchAdmin = {
+    role: 'admin',
+    adminRole: 'ADMIN',
+    status: 'approved',
+    branch: 'Worli',
+    email: 'worli-admin@example.test',
+  }
+
+  const branchResponse = createResponse()
+  await userStatsHandler({ user: branchAdmin, query: {} }, branchResponse)
+  assert.equal(branchResponse.statusCode, 200)
+  assert.deepEqual(requestedBranches, ['Worli'])
+
+  const deniedResponse = createResponse()
+  await userStatsHandler({ user: branchAdmin, query: { branch: 'Byculla' } }, deniedResponse)
+  assert.equal(deniedResponse.statusCode, 403)
+  assert.deepEqual(requestedBranches, ['Worli'])
+
+  const superAdminResponse = createResponse()
+  await userStatsHandler({
+    user: { role: 'admin', adminRole: 'Super Admin', email: 'cetnova26@gmail.com' },
+    query: { branch: 'Byculla' },
+  }, superAdminResponse)
+  assert.equal(superAdminResponse.statusCode, 200)
+  assert.deepEqual(requestedBranches, ['Worli', 'Byculla'])
 })
 
 test('temporary-password reset requires explicit confirmation', async t => {

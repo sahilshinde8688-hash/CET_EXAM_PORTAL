@@ -5,6 +5,7 @@ const { protect, adminOnly } = require('../middleware/auth')
 const { apiLimiter, testSubmitLimiter } = require('../middleware/rateLimit')
 const { validateCsrfToken } = require('../middleware/csrf')
 const emailNotifications = require('../services/emailNotificationService')
+const { getAuthorizedAdminBranch } = require('../utils/adminRoles')
 
 const assignedResultVisibility = async (studentId) => {
   const assignments = (await db.getMockTestAssignments())
@@ -135,6 +136,15 @@ router.get('/:id/review', protect, apiLimiter, async (req, res) => {
     if (result.userId !== currentUserId && req.user.role !== 'admin') {
       return res.status(403).json({ success: false, message: 'Access denied to this test review.' })
     }
+    if (req.user.role === 'admin') {
+      const authorizedBranch = getAuthorizedAdminBranch(req.user)
+      if (authorizedBranch) {
+        const resultOwner = await db.findUserById(result.userId)
+        if (!resultOwner || resultOwner.branch !== authorizedBranch) {
+          return res.status(403).json({ success: false, message: 'Access denied: result belongs to another branch.' })
+        }
+      }
+    }
     if (req.user.role !== 'admin') {
       const visibility = await assignedResultVisibility(currentUserId)
       if (visibility.has(result._id) && !visibility.get(result._id)) {
@@ -170,12 +180,16 @@ router.get('/:id/review', protect, apiLimiter, async (req, res) => {
 // GET /api/tests — ADMIN ONLY: all results across all students
 router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
   try {
+    const authorizedBranch = getAuthorizedAdminBranch(req.user)
+    const userFilter = authorizedBranch ? { role: 'student', branch: authorizedBranch } : { role: 'student' }
     const [users, results] = await Promise.all([
-      db.getAllUsers(),
+      db.getAllUsers(userFilter),
       db.getAllTestResults({ summaryOnly: req.query.summary === 'true' }),
     ])
     const usersById = new Map(users.map(user => [String(user.id || user._id), user]))
-    const allResults = results.map(result => {
+    const allResults = results.filter(result =>
+      !authorizedBranch || usersById.has(String(result.userId))
+    ).map(result => {
       const user = usersById.get(String(result.userId))
       return {
         ...result,

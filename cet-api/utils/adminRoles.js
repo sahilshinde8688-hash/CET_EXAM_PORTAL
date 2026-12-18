@@ -12,4 +12,16 @@ const hasAdminPrivileges = (user) => user?.role === 'admin'
   && (user.status === 'approved' || user.status == null)
   && ['Super Admin', 'ADMIN'].includes(user.adminRole)
 
-module.exports = { SUPER_ADMIN_EMAIL, isSuperAdminUser, getEffectiveAdminRole, hasAdminPrivileges }
+const getAuthorizedAdminBranch = (user) => {
+  if (!hasAdminPrivileges(user) || isSuperAdminUser(user)) return null
+  const branch = String(user.branch || '').trim()
+  return ['Worli', 'Byculla'].includes(branch) ? branch : null
+}
+
+module.exports = {
+  SUPER_ADMIN_EMAIL,
+  isSuperAdminUser,
+  getEffectiveAdminRole,
+  hasAdminPrivileges,
+  getAuthorizedAdminBranch,
+}

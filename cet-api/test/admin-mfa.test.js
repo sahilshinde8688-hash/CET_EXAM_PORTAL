@@ -8,7 +8,7 @@ const {
   encryptTotpSecret,
   getTotpCode,
   hashRecoveryCode,
-  isStrongAdminPassword,
+  isValidAdminPassword,
   matchTotpCounter,
 } = require('../utils/adminMfa')
 
@@ -45,15 +45,16 @@ test('TOTP secrets use authenticated encryption at rest', () => {
   }
 })
 
-test('recovery codes are random, uniquely hashed, and meet the administrator password policy', () => {
+test('recovery codes are random, uniquely hashed, and administrator passwords require at least 8 characters', () => {
   const { codes, hashes } = createRecoveryCodes()
   assert.equal(codes.length, 10)
   assert.equal(new Set(codes).size, codes.length)
   assert.equal(new Set(hashes).size, hashes.length)
   assert.equal(hashRecoveryCode(codes[0]), hashes[0])
   assert.ok(codes.every(code => /^[A-F0-9]{32}$/.test(code)))
-  assert.equal(isStrongAdminPassword('Strong!AdminPass123'), true)
-  assert.equal(isStrongAdminPassword('short'), false)
-  assert.equal(isStrongAdminPassword('LongButNoDigit!'), false)
-  assert.equal(isStrongAdminPassword(`A1!${'a'.repeat(70)}`), false)
+  assert.equal(isValidAdminPassword('Sahil@upwork'), true)
+  assert.equal(isValidAdminPassword('abcdefgh'), true)
+  assert.equal(isValidAdminPassword('1234567'), false)
+  assert.equal(isValidAdminPassword(''), false)
+  assert.equal(isValidAdminPassword('a'.repeat(73)), false)
 })

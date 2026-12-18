@@ -161,6 +161,7 @@ test('pending MFA challenges can be restored without exposing the bearer token',
   assert.equal(restoredSetup.requiresMfa, true)
   assert.equal(restoredSetup.setupRequired, true)
   assert.equal(restoredSetup.manualSecret, setupChallenge.manualSecret)
+  assert.equal(restoredSetup.canSkipSetup, true)
   assert.match(restoredSetup.qrCodeDataUrl, /^data:image\/png;base64,/)
   assert.equal(restoredSetup.challengeToken, undefined)
 
@@ -175,6 +176,16 @@ test('pending MFA challenges can be restored without exposing the bearer token',
 
   state.challenges.get(hashOpaqueToken(loginChallenge.challengeToken)).expires_at = new Date(Date.now() - 1000).toISOString()
   assert.equal(await getAdminMfaChallenge(loginChallenge.challengeToken), null)
+})
+
+test('only branch administrators may skip first-time authenticator setup', async () => {
+  resetState()
+  const branchAdminChallenge = await createAdminMfaChallenge(state.user)
+  assert.equal(branchAdminChallenge.canSkipSetup, true)
+
+  state.user = { ...user, email: 'cetnova26@gmail.com' }
+  const superAdminChallenge = await createAdminMfaChallenge(state.user)
+  assert.equal(superAdminChallenge.canSkipSetup, false)
 })
 
 test('login rejects expired and replayed authenticator codes and consumes recovery codes once', async () => {

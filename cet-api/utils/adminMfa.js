@@ -109,14 +109,11 @@ const createRecoveryCodes = () => {
   return { codes, hashes: codes.map(hashRecoveryCode) }
 }
 
-const isStrongAdminPassword = (password) => {
-  const value = String(password || '')
+const isValidAdminPassword = (password) => {
+  if (typeof password !== 'string') return false
+  const value = password
   return Buffer.byteLength(value, 'utf8') <= 72
-    && value.length >= 12
-    && /[a-z]/.test(value)
-    && /[A-Z]/.test(value)
-    && /\d/.test(value)
-    && /[^A-Za-z0-9]/.test(value)
+    && value.length >= 8
 }
 
 module.exports = {
@@ -132,6 +129,6 @@ module.exports = {
   hashAdminIdentifier,
   hashOpaqueToken,
   hashRecoveryCode,
-  isStrongAdminPassword,
+  isValidAdminPassword,
   matchTotpCounter,
 }

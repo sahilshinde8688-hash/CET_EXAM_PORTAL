@@ -6,6 +6,7 @@ const { validateCsrfToken } = require('../middleware/csrf')
 const { evaluateAndSaveMockTestAttempt, evaluateMockTestAttempt } = require('../services/mockTestEvaluation')
 const { getMockTestScheduleState } = require('../utils/mockTestSchedule')
 const emailNotifications = require('../services/emailNotificationService')
+const { getAuthorizedAdminBranch } = require('../utils/adminRoles')
 
 const adminRouter = express.Router()
 const studentRouter = express.Router()
@@ -67,8 +68,10 @@ const normalizeRequest = (body, test) => {
   }
 }
 
-const resolveStudents = async (body) => {
-  const allStudents = await db.getApprovedStudentsForAssignment()
+const resolveStudents = async (body, req) => {
+  let allStudents = await db.getApprovedStudentsForAssignment()
+  const authorizedBranch = getAuthorizedAdminBranch(req.user)
+  if (authorizedBranch) allStudents = allStudents.filter(student => student.branch === authorizedBranch)
   let students
   if (body.assignedTo === 'all') {
     students = allStudents
@@ -134,7 +137,7 @@ const validateTestQuestions = async (test) => {
   return { questions, totalMarks }
 }
 
-const prepareAssignment = async (body, existing) => {
+const prepareAssignment = async (body, existing, req) => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw Object.assign(new Error('Assignment details are required.'), { status: 400 })
   }
@@ -144,10 +147,17 @@ const prepareAssignment = async (body, existing) => {
   }
   const test = await db.getMockTestById(mockTestId)
   if (!test) throw Object.assign(new Error('Mock test not found.'), { status: 404 })
+  const authorizedBranch = getAuthorizedAdminBranch(req.user)
+  if (authorizedBranch && test.branchId && req.user.branchId && test.branchId !== req.user.branchId) {
+    throw Object.assign(new Error('You cannot assign an exam from another branch.'), { status: 403 })
+  }
+  if (authorizedBranch && body.assignedTo === 'branch' && body.branch !== authorizedBranch) {
+    throw Object.assign(new Error('Branch administrators can assign exams only to their own branch.'), { status: 403 })
+  }
   await validateTestQuestions(test)
   const settings = normalizeRequest(body, test)
   const assignedTo = body.assignedTo
-  const studentIds = await resolveStudents(body)
+  const studentIds = await resolveStudents(body, req)
   return {
     ...settings,
     mockTestId,
@@ -166,7 +176,7 @@ adminRouter.use(protect, adminOnly)
 
 adminRouter.post('/assign', validateCsrfToken, apiLimiter, async (req, res) => {
   try {
-    const payload = await prepareAssignment(req.body)
+    const payload = await prepareAssignment(req.body, null, req)
     const existingAssignments = await db.getMockTestAssignments()
     const overlaps = existingAssignments.some(assignment =>
       assignment.status === 'active'
@@ -190,7 +200,9 @@ adminRouter.post('/assign', validateCsrfToken, apiLimiter, async (req, res) => {
 
 adminRouter.get('/assignments', apiLimiter, async (req, res) => {
   try {
-    const assignments = await db.getMockTestAssignments()
+    let assignments = await db.getMockTestAssignments()
+    const authorizedBranch = getAuthorizedAdminBranch(req.user)
+    if (authorizedBranch) assignments = assignments.filter(assignment => assignment.branch === authorizedBranch)
     const enriched = await Promise.all(assignments.map(async assignment => {
       const attempts = await db.getMockTestAttempts(assignment._id)
       return {
@@ -211,6 +223,10 @@ adminRouter.get('/assignments/:id', apiLimiter, async (req, res) => {
     if (!UUID_RE.test(req.params.id)) return safeError(res, 400, 'Invalid assignment ID.')
     const assignment = await db.getMockTestAssignmentById(req.params.id)
     if (!assignment) return safeError(res, 404, 'Assignment not found.')
+    const authorizedBranch = getAuthorizedAdminBranch(req.user)
+    if (authorizedBranch && assignment.branch !== authorizedBranch) {
+      return safeError(res, 403, 'Access denied: assignment belongs to another branch.')
+    }
     return res.json({
       success: true,
       assignment: { ...assignment, schedulingStatus: currentAssignmentScheduleStatus(assignment) },

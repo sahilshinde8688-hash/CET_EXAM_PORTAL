@@ -1,6 +1,5 @@
 const express = require('express')
 const bcrypt = require('bcryptjs')
-const crypto = require('crypto')
 const supabase = require('../config/supabase')
 const { protect, adminOnly } = require('../middleware/auth')
 const { apiLimiter } = require('../middleware/rateLimit')
@@ -12,6 +11,7 @@ const { SESSION_INACTIVITY_TIMEOUT_SECONDS } = require('../config/auth')
 const router = express.Router()
 const backupTables = new Set(['users', 'questions', 'mock_tests', 'test_results', 'system_settings', 'admin_audit_logs'])
 const basicAdminRoles = new Set(['Basic Admin', 'ADMIN', 'Exam Manager', 'Question Manager', 'Analyst', 'Support Staff', 'EXAM_MANAGER', 'QUESTION_MANAGER', 'ANALYST', 'SUPPORT'])
+const adminBranches = new Set(['Byculla', 'Worli', 'Prabhadevi'])
 const recordAdminAction = async (req, action, module) => {
   const { error } = await supabase.from('admin_audit_logs').insert({
     admin_id: req.user.id || req.user._id,
@@ -28,7 +28,7 @@ router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
   try {
     const [settingsResult, adminsResult, auditResult, usersCountResult] = await Promise.all([
       supabase.from('system_settings').select('key,value'),
-      supabase.from('users').select('id,name,email,role,admin_role,status,created_at').eq('role', 'admin').order('created_at', { ascending: false }),
+      supabase.from('users').select('id,admin_code,name,email,role,admin_role,status,created_at').eq('role', 'admin').order('created_at', { ascending: false }),
       supabase.from('admin_audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
       supabase.from('users').select('id', { count: 'exact', head: true }),
     ])
@@ -46,7 +46,7 @@ router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
     res.json({
       settings,
       admins: (adminsResult.data || [])
-        .filter(admin => isSuperAdminUser(req.user) || admin.email.toLowerCase() !== SUPER_ADMIN_EMAIL)
+        .filter(admin => !isSuperAdminUser(admin))
         .map(admin => ({
         ...admin,
         admin_role: getEffectiveAdminRole({ role: admin.role, email: admin.email, adminRole: admin.admin_role }),
@@ -97,9 +97,10 @@ router.post('/admins', protect, adminOnly, validateCsrfToken, apiLimiter, async 
   const name = String(req.body?.name || '').trim().slice(0, 100)
   const email = String(req.body?.email || '').trim().toLowerCase()
   const requestedRole = String(req.body?.role || '')
+  const branch = String(req.body?.branch || 'Byculla').trim()
   const clusterId = String(req.body?.clusterId || 'default').trim()
-  if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !clusterId || clusterId.length > 50 || /[\u0000-\u001f\u007f]/.test(clusterId)) {
-    return res.status(400).json({ success: false, message: 'Enter a valid name, email, role, and cluster.' })
+  if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !adminBranches.has(branch) || !clusterId || clusterId.length > 50 || /[\u0000-\u001f\u007f]/.test(clusterId)) {
+    return res.status(400).json({ success: false, message: 'Enter a valid name, email, role, branch, and cluster.' })
   }
   if (requestedRole === 'Super Admin' && email !== SUPER_ADMIN_EMAIL) {
     return res.status(400).json({ success: false, message: 'Only the configured Super Admin email can have the Super Admin role.' })
@@ -117,13 +118,33 @@ router.post('/admins', protect, adminOnly, validateCsrfToken, apiLimiter, async 
     if (lookupError) throw lookupError
     if (existing) return res.status(409).json({ success: false, message: 'An account with this email already exists.' })
 
-    const temporaryPassword = crypto.randomBytes(12).toString('base64url')
+    const { data: adminCode, error: adminCodeError } = await supabase.rpc('generate_admin_code')
+    if (adminCodeError) throw adminCodeError
+    if (typeof adminCode !== 'string' || !/^CN-ADM-\d{4,}$/.test(adminCode)) {
+      throw new Error('The database returned an invalid administrator ID.')
+    }
+
+    const temporaryPassword = adminCode
     const password = await bcrypt.hash(temporaryPassword, 10)
+    let branchRow = null
+    try {
+      const lookup = await supabase
+        .from('branches')
+        .select('id')
+        .eq('name', branch)
+        .eq('status', 'active')
+        .maybeSingle()
+      branchRow = lookup?.data || null
+    } catch (branchLookupError) {
+      console.warn('[admin-create] Branch lookup unavailable:', branchLookupError.message)
+    }
     const { data, error } = await supabase.from('users').insert({
       name,
       email,
+      admin_code: adminCode,
       password,
-      branch: 'Byculla',
+      branch,
+      ...(branchRow?.id ? { branch_id: branchRow.id } : {}),
       batch: 2024,
       role: 'admin',
       admin_role: adminRole,
@@ -132,7 +153,7 @@ router.post('/admins', protect, adminOnly, validateCsrfToken, apiLimiter, async 
       locked_reason: null,
       status: 'approved',
       must_reset_password: true,
-    }).select('id,name,email,phone,role,admin_role,status,is_locked,locked_reason,cluster_id,created_at').single()
+    }).select('id,admin_code,name,email,phone,branch,role,admin_role,status,is_locked,locked_reason,cluster_id,created_at').single()
     if (error) throw error
     await recordAdminAction(req, `Added administrator ${email}`, 'Admin & roles')
     res.status(201).json({ success: true, admin: data, temporaryPassword })

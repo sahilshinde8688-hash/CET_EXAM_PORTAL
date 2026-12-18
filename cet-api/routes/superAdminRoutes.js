@@ -11,7 +11,7 @@ const {
 const { deleteUserSessions } = require('../services/dbService')
 const { getSystemMetrics } = require('../services/systemMetrics')
 const { invalidateMaintenanceSetting } = require('../middleware/maintenanceMode')
-const { getEffectiveAdminRole } = require('../utils/adminRoles')
+const { getEffectiveAdminRole, isSuperAdminUser } = require('../utils/adminRoles')
 const packageInfo = require('../package.json')
 
 const router = express.Router()
@@ -72,7 +72,7 @@ router.get('/overview', protect, requireSuperAdmin, apiLimiter, async (req, res)
       todayApiCallsResult,
       totalApiCallsResult,
     ] = await Promise.all([
-      supabase.from('users').select('id, name, email, phone, role, admin_role, status, created_at').eq('role', 'admin').order('created_at', { ascending: false }).limit(500),
+      supabase.from('users').select('id, admin_code, name, email, phone, branch, role, admin_role, status, created_at').eq('role', 'admin').order('created_at', { ascending: false }).limit(500),
       supabase.from('users').select('id, is_locked, locked_reason, cluster_id').eq('role', 'admin').order('created_at', { ascending: false }).limit(500),
       supabase.from('users').select('id', { count: 'exact', head: true }).eq('role', 'admin').eq('is_locked', true),
       supabase.from('security_alerts').select('id', { count: 'exact', head: true }).eq('status', 'active'),
@@ -100,7 +100,7 @@ router.get('/overview', protect, requireSuperAdmin, apiLimiter, async (req, res)
         return label
       })
     const adminDetailsById = new Map((adminDetailsResult.data || []).map(admin => [admin.id, admin]))
-    const admins = (adminsResult.data || []).map(admin => {
+    const admins = (adminsResult.data || []).filter(admin => !isSuperAdminUser(admin)).map(admin => {
       const details = adminDetailsById.get(admin.id)
       return {
         ...admin,

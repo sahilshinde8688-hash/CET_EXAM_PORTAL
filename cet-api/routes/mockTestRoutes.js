@@ -2,9 +2,12 @@ const express = require('express')
 const router = express.Router()
 const db = require('../services/dbService')
 const { apiLimiter } = require('../middleware/rateLimit')
-const { protect, adminOnly } = require('../middleware/auth')
+const authMiddleware = require('../middleware/auth')
+const { protect, adminOnly } = authMiddleware
+const optionalAuth = authMiddleware.optionalAuth || ((req, res, next) => next())
 const { validateCsrfToken } = require('../middleware/csrf')
 const { MAX_MOCK_TEST_QUESTIONS, exceedsMockTestQuestionLimit } = require('../utils/mockTestQuestionLimit')
+const { getAuthorizedAdminBranch, isSuperAdminUser } = require('../utils/adminRoles')
 
 const requireAdminQuery = (req, res, next) => {
   if (req.query.admin !== 'true') return next()
@@ -12,7 +15,7 @@ const requireAdminQuery = (req, res, next) => {
 }
 
 // GET all mock tests
-router.get('/', requireAdminQuery, apiLimiter, async (req, res) => {
+router.get('/', optionalAuth, requireAdminQuery, apiLimiter, async (req, res) => {
   try {
     const isAdminRequest = req.query.admin === 'true'
     const activatedTests = await db.activateDueScheduledMockTests()
@@ -22,6 +25,12 @@ router.get('/', requireAdminQuery, apiLimiter, async (req, res) => {
     const filters = isAdminRequest
       ? req.query
       : { ...req.query, status: 'active' }
+    if (isAdminRequest) {
+      const authorizedBranch = getAuthorizedAdminBranch(req.user)
+      if (authorizedBranch) filters.branch = authorizedBranch
+    } else if (req.user?.role === 'student' && req.user.branch) {
+      filters.branch = req.user.branch
+    }
     const tests = await db.getMockTests(filters)
     if (isAdminRequest) return res.json(tests)
     const assignments = await db.getMockTestAssignments()
@@ -36,13 +45,22 @@ router.get('/', requireAdminQuery, apiLimiter, async (req, res) => {
 })
 
 // GET single mock test
-router.get('/:id', requireAdminQuery, apiLimiter, async (req, res) => {
+router.get('/:id', optionalAuth, requireAdminQuery, apiLimiter, async (req, res) => {
   try {
     const activated = await db.activateScheduledMockTest(req.params.id)
     if (activated) {
       console.info(`[mock-test-schedule] Activated due mock test ${activated.id} (${activated.title}) during detail request`)
     }
     const test = await db.getMockTestById(req.params.id)
+    if (req.query.admin === 'true') {
+      const authorizedBranch = getAuthorizedAdminBranch(req.user)
+      if (authorizedBranch && test?.branchId && req.user.branchId && test.branchId !== req.user.branchId) {
+        return res.status(403).json({ success: false, message: 'Access denied: mock test belongs to another branch.' })
+      }
+    } else if (req.user?.role === 'student' && test?.branchId
+      && req.user.branchId && test.branchId !== req.user.branchId) {
+      return res.status(403).json({ success: false, message: 'This exam is not assigned to your branch.' })
+    }
     const assignedOnly = req.query.admin !== 'true'
       && (await db.getMockTestAssignments()).some(assignment =>
         assignment.status === 'active' && assignment.mockTestId === req.params.id)
@@ -81,6 +99,9 @@ router.post('/', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, 
 
     const test = await db.createMockTest({
       ...req.body,
+      branch: isSuperAdminUser(req.user)
+        ? (req.body.branch || req.user.branch)
+        : getAuthorizedAdminBranch(req.user),
       createdBy: req.user.name || req.user.email,
     })
     res.status(201).json(test)
@@ -101,6 +122,14 @@ router.post('/', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, 
 // UPDATE mock test — ADMIN ONLY
 router.put('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, res) => {
   try {
+    const authorizedBranch = getAuthorizedAdminBranch(req.user)
+    if (authorizedBranch) {
+      const existing = await db.getMockTestById(req.params.id)
+      if (!existing) return res.status(404).json({ success: false, message: 'Mock test not found.' })
+      if (existing.branchId && req.user.branchId && existing.branchId !== req.user.branchId) {
+        return res.status(403).json({ success: false, message: 'Access denied: mock test belongs to another branch.' })
+      }
+    }
     if (exceedsMockTestQuestionLimit(req.body)) {
       return res.status(400).json({
         success: false,
@@ -134,6 +163,14 @@ router.put('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (req
 // DELETE mock test — ADMIN ONLY
 router.delete('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, res) => {
   try {
+    const authorizedBranch = getAuthorizedAdminBranch(req.user)
+    if (authorizedBranch) {
+      const existing = await db.getMockTestById(req.params.id)
+      if (!existing) return res.status(404).json({ success: false, message: 'Mock test not found.' })
+      if (existing.branchId && req.user.branchId && existing.branchId !== req.user.branchId) {
+        return res.status(403).json({ success: false, message: 'Access denied: mock test belongs to another branch.' })
+      }
+    }
     const deleted = await db.deleteMockTest(req.params.id)
     if (!deleted) return res.status(404).json({ success: false, message: 'Mock test not found.' })
     console.info(`[mock-test] Permanently deleted ${req.params.id} and its attempts and results`)

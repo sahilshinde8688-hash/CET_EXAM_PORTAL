@@ -7,8 +7,9 @@ const { protect, adminOnly } = require('../middleware/auth')
 const { apiLimiter, passwordResetLimiter } = require('../middleware/rateLimit')
 const { validateCsrfToken } = require('../middleware/csrf')
 const emailNotifications = require('../services/emailNotificationService')
-const { isStrongAdminPassword } = require('../utils/adminMfa')
+const { isValidAdminPassword } = require('../utils/adminMfa')
 const supabase = require('../config/supabase')
+const { getAuthorizedAdminBranch, isSuperAdminUser } = require('../utils/adminRoles')
 
 // Generate the next MHT-CET ID from the highest assigned number, not total
 // users, because IDs can remain after users are deleted.
@@ -224,6 +225,11 @@ router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
       if (branch && branch !== 'All' && !['Byculla', 'Worli', 'Prabhadevi'].includes(String(branch))) {
         return res.status(400).json({ success: false, message: 'Unsupported student branch filter.' })
       }
+      const authorizedBranch = getAuthorizedAdminBranch(req.user)
+      if (authorizedBranch && (branch && branch !== 'All' && branch !== authorizedBranch)) {
+        return res.status(403).json({ success: false, message: 'Access denied: outside your branch.' })
+      }
+      const effectiveBranch = authorizedBranch || (typeof branch === 'string' && branch !== 'All' ? branch : undefined)
       if (batch && batch !== 'All' && (!/^\d{4}$/.test(String(batch)) || Number(batch) < 2000 || Number(batch) > 2100)) {
         return res.status(400).json({ success: false, message: 'Unsupported student batch filter.' })
       }
@@ -231,7 +237,7 @@ router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
       const result = await db.getUsersPage({
         status: typeof status === 'string' ? status : undefined,
         search: typeof search === 'string' ? search : undefined,
-        branch: typeof branch === 'string' && branch !== 'All' ? branch : undefined,
+        branch: effectiveBranch,
         batch: typeof batch === 'string' && batch !== 'All' ? Number(batch) : undefined,
         limit: parsedPageSize,
         offset: (parsedPage - 1) * parsedPageSize,
@@ -246,7 +252,8 @@ router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
       return res.json({ users: sanitizedUsers, total: result.total, page: parsedPage, pageSize: parsedPageSize })
     }
 
-    const filter = { role: 'student' }
+    const authorizedBranch = getAuthorizedAdminBranch(req.user)
+    const filter = { role: 'student', ...(authorizedBranch ? { branch: authorizedBranch } : {}) }
     if (status) filter.status = status
     const users = await db.getAllUsers(filter)
     const sanitizedUsers = users.map((u) => {
@@ -475,10 +482,10 @@ router.post('/reset-password', protect, validateCsrfToken, passwordResetLimiter,
         message: 'Use Administrator Security settings to change your password.',
       })
     }
-    if (req.user.role === 'admin' && !isStrongAdminPassword(newPassword)) {
+    if (req.user.role === 'admin' && !isValidAdminPassword(newPassword)) {
       return res.status(400).json({
         success: false,
-        message: 'Use at least 12 characters with uppercase, lowercase, a number, and a symbol (maximum 72 UTF-8 bytes).',
+        message: 'Use at least 8 characters (maximum 72 UTF-8 bytes).',
       })
     }
     if (typeof newPassword !== 'string' || !newPassword || newPassword.length < 6) {
@@ -518,7 +525,22 @@ router.post('/reset-password', protect, validateCsrfToken, passwordResetLimiter,
 // GET /api/users/stats — ADMIN ONLY: dashboard stats
 router.get('/stats', protect, adminOnly, apiLimiter, async (req, res) => {
   try {
-    const stats = await db.getStudentRegistrationStats()
+    const { branch } = req.query
+    const allowedBranches = ['Byculla', 'Worli', 'Prabhadevi']
+    if (branch && branch !== 'All' && !allowedBranches.includes(String(branch))) {
+      return res.status(400).json({ success: false, message: 'Unsupported student branch filter.' })
+    }
+
+    const authorizedBranch = getAuthorizedAdminBranch(req.user)
+    if (!isSuperAdminUser(req.user) && !authorizedBranch) {
+      return res.status(403).json({ success: false, message: 'A valid branch assignment is required to view registration statistics.' })
+    }
+    if (authorizedBranch && branch && branch !== 'All' && branch !== authorizedBranch) {
+      return res.status(403).json({ success: false, message: 'Access denied: outside your branch.' })
+    }
+
+    const effectiveBranch = authorizedBranch || (typeof branch === 'string' && branch !== 'All' ? branch : undefined)
+    const stats = await db.getStudentRegistrationStats(effectiveBranch)
     res.set('Cache-Control', 'private, no-store')
     res.json({ ...stats, total: stats.pending + stats.approved + stats.rejected })
   } catch (err) {
@@ -785,6 +807,16 @@ router.put('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (req
     const { name, email, phone, branch, batch, status } = req.body
     const user = await db.findUserById(req.params.id)
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
+    const authorizedBranch = getAuthorizedAdminBranch(req.user)
+    if (authorizedBranch && user.branch !== authorizedBranch) {
+      return res.status(403).json({ success: false, message: 'Access denied: user belongs to another branch.' })
+    }
+    if (authorizedBranch && branch && branch !== authorizedBranch) {
+      return res.status(403).json({ success: false, message: 'Branch administrators cannot move users to another branch.' })
+    }
+    if (!isSuperAdminUser(req.user) && req.body.branchId) {
+      return res.status(403).json({ success: false, message: 'Only the Super Admin can change branch_id.' })
+    }
 
     const updates = {}
     if (name) updates.name = String(name).trim().slice(0, 100)
@@ -813,6 +845,10 @@ router.delete('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (
   try {
     const user = await db.findUserById(req.params.id)
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
+    const authorizedBranch = getAuthorizedAdminBranch(req.user)
+    if (authorizedBranch && user.branch !== authorizedBranch) {
+      return res.status(403).json({ success: false, message: 'Access denied: user belongs to another branch.' })
+    }
     if (user.role !== 'student') {
       return res.status(400).json({ success: false, message: 'Only student accounts can be permanently deleted here.' })
     }

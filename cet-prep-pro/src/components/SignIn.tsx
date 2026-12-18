@@ -65,6 +65,7 @@ export default function SignIn({
   const [isRestoringMfa, setIsRestoringMfa] = useState(true)
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
   const [authenticatedAdmin, setAuthenticatedAdmin] = useState<AuthUser | null>(null)
+  const [skippingMfaSetup, setSkippingMfaSetup] = useState(false)
 
   // Registration state
   const [name, setName]                       = useState('')
@@ -112,6 +113,30 @@ export default function SignIn({
 
     return () => { active = false }
   }, [setupToken])
+
+  const skipAdminMfaSetup = async () => {
+    if (!mfaChallenge?.canSkipSetup || skippingMfaSetup) return
+    setSkippingMfaSetup(true)
+    setErrorMsg('')
+    try {
+      const user = await authAPI.skipAdminMfaSetup(mfaChallenge.challengeToken)
+      setPendingMfaMarker(false)
+      setMfaChallenge(null)
+      session.save(user)
+      if (user.mustResetPassword) {
+        setMustResetPassword(true)
+        setSubmitState('idle')
+        return
+      }
+      setSubmitState('success')
+      setTimeout(() => onSuccess?.(user), 700)
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Unable to skip authenticator setup.')
+      setSubmitState('error')
+    } finally {
+      setSkippingMfaSetup(false)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -188,15 +213,11 @@ export default function SignIn({
       if (mustResetPassword) {
         const existing = session.get<AuthUser>()
         const isAdmin = existing?.role === 'admin'
-        const adminPasswordIsStrong = resetPassword.length >= 12
-          && /[a-z]/.test(resetPassword)
-          && /[A-Z]/.test(resetPassword)
-          && /\d/.test(resetPassword)
-          && /[^A-Za-z0-9]/.test(resetPassword)
+        const adminPasswordIsValid = resetPassword.length >= 8
           && new TextEncoder().encode(resetPassword).length <= 72
-        if (!resetPassword || (isAdmin ? !adminPasswordIsStrong : resetPassword.length < 6)) {
+        if (!resetPassword || (isAdmin ? !adminPasswordIsValid : resetPassword.length < 6)) {
           setErrorMsg(isAdmin
-            ? 'Use at least 12 characters with uppercase, lowercase, a number, and a symbol.'
+            ? 'Use at least 8 characters (maximum 72 UTF-8 bytes).'
             : 'Password must be at least 6 characters')
           setSubmitState('error')
           return
@@ -661,6 +682,21 @@ export default function SignIn({
                     {submitState === 'loading' ? 'Verifying…' : mfaChallenge.setupRequired ? 'Verify and enable MFA' : 'Verify identity'}
                     {submitState !== 'loading' && <span className="material-symbols-outlined btn-arrow" aria-hidden="true">arrow_forward</span>}
                   </button>
+                  {mfaChallenge.canSkipSetup && (
+                    <>
+                      <p className="signin-mfa-protection-note">
+                        You can enable authenticator protection later from Admin Settings.
+                      </p>
+                      <button
+                        type="button"
+                        className="signin-mfa-back-btn"
+                        onClick={() => void skipAdminMfaSetup()}
+                        disabled={skippingMfaSetup}
+                      >
+                        {skippingMfaSetup ? 'Continuing…' : 'Skip for now'}
+                      </button>
+                    </>
+                  )}
                   {!mfaChallenge.setupRequired && (
                     <button
                       type="button"
@@ -827,8 +863,8 @@ export default function SignIn({
                       id="reset-pwd"
                       type={showPassword ? 'text' : 'password'}
                       className="form-text-input"
-                      placeholder={session.get<AuthUser>()?.role === 'admin' ? '12+ characters, mixed case, number and symbol' : 'Minimum 6 characters'}
-                      minLength={session.get<AuthUser>()?.role === 'admin' ? 12 : 6}
+                      placeholder={session.get<AuthUser>()?.role === 'admin' ? 'At least 8 characters' : 'Minimum 6 characters'}
+                      minLength={session.get<AuthUser>()?.role === 'admin' ? 8 : 6}
                       required
                       value={resetPassword}
                       onChange={e => setResetPassword(e.target.value)}

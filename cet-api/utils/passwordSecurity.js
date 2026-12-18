@@ -1,6 +1,6 @@
 const crypto = require('node:crypto')
 const bcrypt = require('bcryptjs')
-const { isStrongAdminPassword } = require('./adminMfa')
+const { isValidAdminPassword } = require('./adminMfa')
 
 const legacyPasswordMatches = (supplied, stored) => {
   if (typeof supplied !== 'string' || typeof stored !== 'string') return false
@@ -20,7 +20,7 @@ const passwordMatches = async (inputPassword, user, updateUser) => {
 
   if (/^\$2[aby]\$/.test(storedPassword)) {
     const matches = await bcrypt.compare(supplied, storedPassword)
-    if (matches && isAdmin && !isStrongAdminPassword(supplied)) {
+    if (matches && isAdmin && !isValidAdminPassword(supplied)) {
       await updateUser(user.id, { mustResetPassword: true })
       user.mustResetPassword = true
     }
@@ -39,7 +39,7 @@ const passwordMatches = async (inputPassword, user, updateUser) => {
     mhcetPassword: null,
   }
   if (isAdmin) {
-    updates.mustResetPassword = user.mustResetPassword === true || !isStrongAdminPassword(supplied)
+    updates.mustResetPassword = user.mustResetPassword === true || !isValidAdminPassword(supplied)
   }
 
   await updateUser(user.id, updates)
