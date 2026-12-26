@@ -23,9 +23,6 @@ const user = {
 const sessions = new Map()
 const refreshTokens = new Map()
 const consumedInitialPasswordUserIds = []
-let skipChallenge = null
-let skipUpdateError = null
-let skipChallengeMarkCount = 0
 let loginUser = user
 let lookedUpAdminCode = null
 const database = {
@@ -36,13 +33,9 @@ const database = {
     return loginUser
   },
   findMfaUserById: async () => loginUser,
-  findAdminMfaChallenge: async () => skipChallenge,
-  markAdminMfaChallengeUsed: async () => {
-    skipChallengeMarkCount += 1
-    return true
-  },
+  findAdminMfaChallenge: async () => null,
+  markAdminMfaChallengeUsed: async () => true,
   updateUser: async (_id, updates) => {
-    if (skipUpdateError) throw skipUpdateError
     loginUser = { ...loginUser, ...updates }
     return loginUser
   },
@@ -116,7 +109,7 @@ const moduleMocks = new Map([
     createAdminMfaChallenge: async () => ({
       challengeToken: 'challenge-token-for-native-auth-tests-123456789',
       expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-      setupRequired: false,
+      setupRequired: !loginUser.totpEnabled,
     }),
     getAdminMfaChallenge: async () => null,
     hashAdminIdentifier: value => `identifier-${value}`,
@@ -286,90 +279,11 @@ test('administrators can sign in with their generated administrator ID', async (
   loginUser = user
 })
 
-test('branch admins can skip first-time MFA setup and are not prompted again', async () => {
-  const admin = {
-    ...user,
-    id: 'branch-admin-1',
-    email: 'branch-admin@example.test',
-    role: 'admin',
-    adminRole: 'ADMIN',
-    totpEnabled: false,
-    adminMfaSkippedAt: null,
-  }
-  loginUser = admin
-  skipChallenge = {
-    id: 'challenge-1',
-    user_id: admin.id,
-    purpose: 'setup',
-    remember_me: false,
-    expires_at: new Date(Date.now() + 60_000).toISOString(),
-    used_at: null,
-  }
-  const baseUrl = `http://127.0.0.1:${server.address().port}/api/auth`
-  const csrfToken = createCsrfToken()
-  const skipResponse = await fetch(`${baseUrl}/mfa/setup/skip`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({ challengeToken: 'setup-challenge-token-long-enough-for-tests-123456' }),
-  })
-
-  assert.equal(skipResponse.status, 200)
-  assert.ok(loginUser.adminMfaSkippedAt)
-
-  const nextLogin = await fetch(`${baseUrl}/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({ email: admin.email, password: 'valid-password' }),
-  })
-  assert.equal(nextLogin.status, 200)
-  assert.equal((await nextLogin.json()).requiresMfa, undefined)
-  loginUser = user
-  skipChallenge = null
-})
-
-test('missing skip timestamp migration leaves the setup challenge usable and explains the fix', async () => {
-  const admin = {
-    ...user,
-    id: 'branch-admin-migration-test',
-    email: 'migration-admin@example.test',
-    role: 'admin',
-    adminRole: 'ADMIN',
-    totpEnabled: false,
-    adminMfaSkippedAt: null,
-  }
-  loginUser = admin
-  skipChallenge = {
-    id: 'challenge-migration-test',
-    user_id: admin.id,
-    purpose: 'setup',
-    remember_me: false,
-    expires_at: new Date(Date.now() + 60_000).toISOString(),
-    used_at: null,
-  }
-  skipChallengeMarkCount = 0
-  skipUpdateError = Object.assign(
-    new Error("Could not find the 'admin_mfa_skipped_at' column of 'users' in the schema cache"),
-    { code: 'PGRST204' },
-  )
-
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/auth/mfa/setup/skip`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': createCsrfToken() },
-    body: JSON.stringify({ challengeToken: 'setup-challenge-token-long-enough-for-tests-123456' }),
-  })
-
-  assert.equal(response.status, 503)
-  assert.equal((await response.json()).code, 'ADMIN_MFA_MIGRATION_REQUIRED')
-  assert.equal(skipChallengeMarkCount, 0)
-  skipUpdateError = null
-  loginUser = user
-  skipChallenge = null
-})
-
-test('students and teachers with authenticator protection off sign in directly while administrators still require MFA', async () => {
+test('all accounts with authenticator protection off must complete MFA setup', async () => {
   const baseUrl = `http://127.0.0.1:${server.address().port}/api/auth`
   const csrfToken = createCsrfToken()
   consumedInitialPasswordUserIds.length = 0
+  sessions.clear()
   for (const role of ['student', 'teacher']) {
     loginUser = { ...user, role, totpEnabled: false, initialPasswordAvailable: true, mustResetPassword: true }
     const login = await fetch(`${baseUrl}/login`, {
@@ -379,10 +293,9 @@ test('students and teachers with authenticator protection off sign in directly w
     })
     assert.equal(login.status, 200)
     const authSession = await login.json()
-    assert.equal(authSession.requiresMfa, undefined)
-    assert.equal(authSession.totpEnabled, false)
-    assert.equal(authSession.mustResetPassword, true)
-    assert.equal(Array.from(sessions.values()).pop().mfa_verified, true)
+    assert.equal(authSession.requiresMfa, true)
+    assert.equal(authSession.setupRequired, true)
+    assert.equal(sessions.size, 0)
   }
   assert.deepEqual(consumedInitialPasswordUserIds, [])
 
@@ -395,4 +308,13 @@ test('students and teachers with authenticator protection off sign in directly w
   assert.equal(adminLogin.status, 200)
   assert.equal((await adminLogin.json()).requiresMfa, true)
   loginUser = user
+})
+
+test('the MFA setup skip endpoint is no longer available', async () => {
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/auth/mfa/setup/skip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': createCsrfToken() },
+    body: JSON.stringify({ challengeToken: 'setup-challenge-token-long-enough-for-tests-123456' }),
+  })
+  assert.equal(response.status, 404)
 })

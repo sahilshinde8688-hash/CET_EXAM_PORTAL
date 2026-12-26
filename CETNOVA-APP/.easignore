@@ -1,0 +1,38 @@
+# Keep the native Android project and local Expo module in the cloud build.
+# Ignore only generated build output, not the Android source tree.
+node_modules/
+.expo/
+dist/
+web-build/
+.kotlin/
+.metro-health-check*
+android/.gradle/
+android/**/build/
+android/**/.cxx/
+android/local.properties
+modules/**/android/.gradle/
+modules/**/android/build/
+
+# Keep local credentials and environment files out of the uploaded archive.
+.env
+.env.*
+!.env.example
+.env*.local
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+
+# Local tooling and generated files.
+*.orig.*
+*.tsbuildinfo
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+**/.gradle/
+**/.cxx/
+**/build/
+.expo/

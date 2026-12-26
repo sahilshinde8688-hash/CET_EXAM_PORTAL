@@ -339,6 +339,9 @@ test('welcome delivery reports SMTP acceptance, not mailbox delivery', async t =
   assert.ok(delivery.notificationId)
   assert.equal(rows.email_notifications[0].status, 'accepted')
   assert.notEqual(delivery.status, 'delivered')
+  assert.match(sentMessages[0].htmlContent, /cid:welcome-animation/)
+  assert.equal(sentMessages[0].attachments[0].contentId, 'welcome-animation')
+  assert.equal(sentMessages[0].attachments[0].contentType, 'image/gif')
 })
 
 test('saved result emails are durably queued without waiting for SMTP delivery', async t => {

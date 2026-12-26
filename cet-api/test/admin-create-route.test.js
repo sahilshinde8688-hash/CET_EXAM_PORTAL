@@ -42,7 +42,7 @@ const pass = (req, res, next) => next()
 const originalLoad = Module._load
 Module._load = function (request, parent, isMain) {
   if (request === '../config/supabase') return supabase
-  if (request === '../middleware/auth') return { protect: pass, adminOnly: pass }
+  if (request === '../middleware/auth') return { protect: pass, adminOnly: pass, requireSuperAdmin: pass }
   if (request === '../middleware/rateLimit') return { apiLimiter: pass }
   if (request === '../middleware/csrf') return { validateCsrfToken: pass }
   if (request === '../services/dbService') return {}

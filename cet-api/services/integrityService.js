@@ -3,6 +3,7 @@ const supabase = require('../config/supabase')
 const db = require('./dbService')
 const { compareText } = require('./integrityTextSimilarity')
 const { hasIntegrityReviewerScope, canAccessIntegritySubmission } = require('../utils/integrityAccess')
+const { getAuthorizedAdminBranch } = require('../utils/adminRoles')
 
 const BRANCHES = new Set(['Byculla', 'Worli', 'Prabhadevi'])
 const MAX_CONTENT_LENGTH = 60_000
@@ -194,6 +195,9 @@ const listAssignments = async user => {
   } else if (user.role === 'teacher') {
     const scopes = await getScopesForUser(user)
     visibleRows = allRows.filter(row => hasIntegrityReviewerScope(user, scopes, row))
+  } else if (user.role === 'admin') {
+    const branch = getAuthorizedAdminBranch(user)
+    if (branch) visibleRows = allRows.filter(row => row.branch === branch)
   }
   const counts = await getReferenceCounts(visibleRows.map(row => row.id))
   await audit(user, 'assignments_listed', null, { role: user.role, count: visibleRows.length })
@@ -217,6 +221,10 @@ const createAssignment = async (user, body) => {
   }
   if (!BRANCHES.has(branch) || !Number.isSafeInteger(batch) || batch < 1) {
     throw makeError(400, 'Select a valid branch and batch.', 'INVALID_COHORT')
+  }
+  const authorizedBranch = getAuthorizedAdminBranch(user)
+  if (authorizedBranch && branch !== authorizedBranch) {
+    throw makeError(403, 'A branch administrator cannot create assignments for another branch.', 'BRANCH_ACCESS_DENIED')
   }
   await requireReviewerScope(user, { branch, batch })
   const row = checked(await supabase.from('integrity_assignments').insert({
@@ -453,6 +461,17 @@ const listSubmissions = async user => {
       return []
     }
     query = query.in('assignment_id', assignmentIds)
+  } else if (user.role === 'admin') {
+    const branch = getAuthorizedAdminBranch(user)
+    if (branch) {
+      const assignments = await listAssignments(user)
+      const assignmentIds = assignments.map(assignment => assignment.id)
+      if (assignmentIds.length === 0) {
+        await audit(user, 'submissions_listed', null, { role: user.role, count: 0 })
+        return []
+      }
+      query = query.in('assignment_id', assignmentIds)
+    }
   }
   const rows = await getRows(query, 'Integrity submissions could not be loaded.')
   if (!rows.length) {

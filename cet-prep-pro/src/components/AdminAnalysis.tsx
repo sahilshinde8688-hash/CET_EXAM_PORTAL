@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Lottie } from 'lottie-react'
 import leaderboardAnimation from '../../../leaderboard.json'
 import {
@@ -74,6 +75,109 @@ function BarList({ items, empty = 'No data available for this range.' }: { items
       <div className="aa-bar-track"><span style={{ width: `${Math.max(3, (item.value / max) * 100)}%` }} /></div>
     </div>
   ))}</div>
+}
+
+function KpiCard({ label, value, icon }: { label: string; value: string | number; icon: string }) {
+  return <article className="aa-kpi">
+    <span className="material-symbols-outlined" aria-hidden="true">{icon}</span>
+    <div><p>{label}</p><strong>{value}</strong></div>
+  </article>
+}
+
+function FilterBar({
+  search, onSearchChange, studentFilter, onStudentChange, testFilter, onTestChange,
+  students, tests, attemptCount, onReset,
+}: {
+  search: string
+  onSearchChange: (value: string) => void
+  studentFilter: string
+  onStudentChange: (value: string) => void
+  testFilter: string
+  onTestChange: (value: string) => void
+  students: AuthUser[]
+  tests: MockTest[]
+  attemptCount: number
+  onReset: () => void
+}) {
+  return <div className="aa-filter-bar">
+    <label className="aa-search">
+      <span className="material-symbols-outlined" aria-hidden="true">search</span>
+      <span className="aa-sr-only">Search attempts</span>
+      <input value={search} onChange={event => onSearchChange(event.target.value)} placeholder="Search students, tests..." />
+    </label>
+    <label className="aa-sr-only" htmlFor="aa-student-filter">Filter by student</label>
+    <select id="aa-student-filter" value={studentFilter} onChange={event => onStudentChange(event.target.value)}>
+      <option>All students</option>
+      {students.map(student => <option key={student._id} value={student._id}>{student.name}</option>)}
+    </select>
+    <label className="aa-sr-only" htmlFor="aa-test-filter">Filter by test</label>
+    <select id="aa-test-filter" value={testFilter} onChange={event => onTestChange(event.target.value)}>
+      <option>All tests</option>
+      {tests.map(test => <option key={test._id} value={test.title}>{test.title}</option>)}
+    </select>
+    <button className="aa-reset" type="button" onClick={onReset}>Reset filters</button>
+    <span className="aa-attempt-count">{attemptCount.toLocaleString()} {attemptCount === 1 ? 'attempt' : 'attempts'} in view</span>
+  </div>
+}
+
+function ChartCard({ title, description, children, className = '' }: {
+  title: string
+  description: string
+  children: ReactNode
+  className?: string
+}) {
+  return <article className={`aa-card ${className}`.trim()}>
+    <div className="aa-card-heading"><div><h2>{title}</h2><p>{description}</p></div></div>
+    {children}
+  </article>
+}
+
+function ActivityChart({ points }: { points: Array<{ key: string; label: string; attempts: number; registrations: number }> }) {
+  if (!points.length) return <div className="aa-empty">No attempt or registration activity in this date range.</div>
+  const maximum = Math.max(...points.flatMap(point => [point.attempts, point.registrations]), 1)
+  return <>
+    <div className="aa-chart-legend">
+      <span><i className="aa-legend-attempts" />Attempts</span>
+      <span><i className="aa-legend-registrations" />Registrations</span>
+    </div>
+    <div className="aa-activity-chart" role="img" aria-label={points.map(point => `${point.label}: ${point.attempts} attempts, ${point.registrations} registrations`).join('; ')}>
+      {points.map(point => <div className="aa-chart-column" key={point.key}>
+        <div className="aa-chart-bars">
+          <span className="aa-chart-bar aa-chart-bar--attempts" style={{ height: `${Math.max(point.attempts ? 4 : 0, (point.attempts / maximum) * 100)}%` }} />
+          <span className="aa-chart-bar aa-chart-bar--registrations" style={{ height: `${Math.max(point.registrations ? 4 : 0, (point.registrations / maximum) * 100)}%` }} />
+        </div>
+        <span className="aa-chart-date">{point.label}</span>
+      </div>)}
+    </div>
+  </>
+}
+
+function OutcomeDonut({ correct, incorrect, skipped }: { correct: number; incorrect: number; skipped: number }) {
+  const total = correct + incorrect + skipped
+  const correctEnd = total ? (correct / total) * 100 : 0
+  const incorrectEnd = total ? correctEnd + (incorrect / total) * 100 : correctEnd
+  const style = total ? {
+    background: `conic-gradient(var(--color-primary) 0% ${correctEnd}%, var(--color-error) ${correctEnd}% ${incorrectEnd}%, var(--color-border) ${incorrectEnd}% 100%)`,
+  } : undefined
+  return <div className="aa-outcome-content">
+    <div className="aa-donut" style={style} role="img" aria-label={`${correct} correct, ${incorrect} incorrect, ${skipped} skipped`}>
+      <div><strong>{total.toLocaleString()}</strong><span>responses</span></div>
+    </div>
+    <ul className="aa-outcome-legend">
+      <li><i className="aa-legend-attempts" /><span>Correct</span><strong>{correct.toLocaleString()}</strong></li>
+      <li><i className="aa-legend-incorrect" /><span>Incorrect</span><strong>{incorrect.toLocaleString()}</strong></li>
+      <li><i className="aa-legend-skipped" /><span>Skipped</span><strong>{skipped.toLocaleString()}</strong></li>
+    </ul>
+  </div>
+}
+
+function LoadingSkeleton() {
+  return <section className="aa-root aa-loading" aria-busy="true" aria-label="Loading analytics">
+    <div className="aa-skeleton aa-skeleton-heading" />
+    <div className="aa-skeleton aa-skeleton-filter" />
+    <div className="aa-kpis">{Array.from({ length: 4 }, (_, index) => <div className="aa-skeleton aa-skeleton-kpi" key={index} />)}</div>
+    <div className="aa-grid aa-grid--overview"><div className="aa-skeleton aa-skeleton-chart" /><div className="aa-skeleton aa-skeleton-chart" /></div>
+  </section>
 }
 
 export default function AdminAnalysis() {
@@ -204,18 +308,39 @@ export default function AdminAnalysis() {
   }, [filteredResults])
 
   const trend = useMemo(() => {
-    const map = new Map<string, { attempts: number; score: number }>()
+    const cutoff = range === 'all' ? 0 : Date.now() - Number(range) * 24 * 60 * 60 * 1000
+    const map = new Map<string, { attempts: number; registrations: number }>()
     filteredResults.forEach(result => {
-      const key = new Date(result.attemptedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
-      const current = map.get(key) || { attempts: 0, score: 0 }
+      const date = new Date(result.attemptedAt)
+      if (!Number.isFinite(date.getTime())) return
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+      const current = map.get(key) || { attempts: 0, registrations: 0 }
       current.attempts += 1
-      current.score += asNumber(result.score)
       map.set(key, current)
     })
-    return [...map.entries()].slice(-10).map(([label, value]) => ({ label, value: value.attempts, detail: `${value.attempts} attempt${value.attempts === 1 ? '' : 's'}` }))
-  }, [filteredResults])
+    students.forEach(student => {
+      if (!student.createdAt) return
+      const date = new Date(student.createdAt)
+      if (!Number.isFinite(date.getTime()) || date.getTime() < cutoff) return
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+      const current = map.get(key) || { attempts: 0, registrations: 0 }
+      current.registrations += 1
+      map.set(key, current)
+    })
+    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-10).map(([key, value]) => ({
+      key,
+      label: new Date(`${key}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
+      ...value,
+    }))
+  }, [filteredResults, range, students])
 
   const exportRows = () => downloadCsv('cet-admin-analytics.csv', filteredResults.map(result => ({ student: getStudentName(result), test: result.testName, subject: result.subject, score: result.score, totalMarks: result.totalMarks, accuracy: percent(asNumber(result.correct), asNumber(result.totalQuestions)), attemptedAt: fullDate(result.attemptedAt) })))
+  const resetFilters = () => {
+    setSearch('')
+    setStudentFilter('All students')
+    setTestFilter('All tests')
+    setRange('30')
+  }
 
   const tabs: Array<{ id: AnalysisTab; label: string; icon: string }> = [
     { id: 'overview', label: 'Overview', icon: 'dashboard' },
@@ -227,21 +352,70 @@ export default function AdminAnalysis() {
     { id: 'reports', label: 'Reports', icon: 'download' },
   ]
 
-  if (loading) return <div className="aa-state"><span className="material-symbols-outlined">progress_activity</span><h2>Loading analytics</h2><p>Collecting students, tests, questions, and attempt history.</p></div>
+  if (loading) return <LoadingSkeleton />
   if (error) return <div className="aa-state aa-state--error"><span className="material-symbols-outlined">error</span><h2>Analytics unavailable</h2><p>{error}</p><button type="button" onClick={() => window.location.reload()}>Retry</button></div>
 
   return (
     <section className="aa-root">
-      <div className="aa-heading"><div><p className="aa-kicker">Admin reporting</p><h1>Analysis Dashboard</h1><p>Live performance intelligence from the portal&apos;s students and test results.</p></div><div className="aa-heading-actions"><button type="button" onClick={exportRows}><span className="material-symbols-outlined">download</span>Export CSV</button><button type="button" className="aa-button aa-button--dark" onClick={() => window.print()}><span className="material-symbols-outlined">print</span>Print Report</button></div></div>
-      <div className="aa-toolbar"><div className="aa-tabs">{tabs.map(item => <button key={item.id} type="button" className={tab === item.id ? 'is-active' : ''} onClick={() => setTab(item.id)}><span className="material-symbols-outlined">{item.icon}</span>{item.label}</button>)}</div><div className="aa-filters"><label><span className="material-symbols-outlined">search</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search students, tests..." /></label><select value={range} onChange={event => setRange(event.target.value as DateRange)}><option value="all">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></div></div>
-      <div className="aa-filter-row"><select value={studentFilter} onChange={event => setStudentFilter(event.target.value)}><option>All students</option>{students.map(student => <option key={student._id} value={student._id}>{student.name}</option>)}</select><select value={testFilter} onChange={event => setTestFilter(event.target.value)}><option>All tests</option>{tests.map(test => <option key={test._id} value={test.title}>{test.title}</option>)}</select><span>{filteredResults.length.toLocaleString()} attempt{filteredResults.length === 1 ? '' : 's'} in view</span></div>
+      <div className="aa-heading">
+        <div><p className="aa-kicker">MHT-CET · Admin reporting</p><h1>Analysis Dashboard</h1><p>Clear insights into student progress and exam performance.</p></div>
+        <div className="aa-heading-actions">
+          <label className="aa-date-range"><span>Date range</span><select value={range} onChange={event => setRange(event.target.value as DateRange)} aria-label="Date range"><option value="all">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+          <details className="aa-export">
+            <summary><span className="material-symbols-outlined" aria-hidden="true">download</span>Export</summary>
+            <div className="aa-export-menu">
+              <button type="button" onClick={exportRows}><span className="material-symbols-outlined" aria-hidden="true">table_view</span>Export CSV</button>
+              <button type="button" onClick={() => window.print()}><span className="material-symbols-outlined" aria-hidden="true">print</span>Print report</button>
+            </div>
+          </details>
+        </div>
+      </div>
+      <div className="aa-tabs" role="tablist" aria-label="Analytics sections">{tabs.map(item => <button key={item.id} id={`aa-tab-${item.id}`} type="button" role="tab" aria-controls="aa-panel" aria-selected={tab === item.id} className={tab === item.id ? 'is-active' : ''} onClick={() => setTab(item.id)}><span className="material-symbols-outlined" aria-hidden="true">{item.icon}</span>{item.label}</button>)}</div>
+      <FilterBar
+        search={search}
+        onSearchChange={setSearch}
+        studentFilter={studentFilter}
+        onStudentChange={setStudentFilter}
+        testFilter={testFilter}
+        onTestChange={setTestFilter}
+        students={students}
+        tests={tests}
+        attemptCount={filteredResults.length}
+        onReset={resetFilters}
+      />
 
+      <div id="aa-panel" role="tabpanel" tabIndex={0} aria-labelledby={`aa-tab-${tab}`}>
       {tab === 'overview' && <>
         <div className="aa-kpis">{[
-          ['Total students', students.length, 'group'], ['Total tests', tests.length, 'quiz'], ['Total questions', questions.length, 'database'], ['Total attempts', metrics.attempts, 'history'], ['Average score', metrics.averageScore.toFixed(1), 'speed'], ['Average accuracy', `${metrics.averageAccuracy}%`, 'target'], ['Highest score', metrics.highestScore, 'workspace_premium'], ['Completion rate', `${metrics.completionRate}%`, 'task_alt'],
-        ].map(([label, value, icon]) => <div className="aa-kpi" key={String(label)}><span className="material-symbols-outlined">{icon}</span><p>{label}</p><strong>{value}</strong></div>)}</div>
-        <div className="aa-grid aa-grid--overview"><article className="aa-card aa-card--wide"><div className="aa-card-heading"><div><h2>Attempts and registration activity</h2><p>Daily attempt volume for the selected date range.</p></div><span className="aa-card-badge">{metrics.attempts} total</span></div><BarList items={trend} /></article><article className="aa-card"><div className="aa-card-heading"><div><h2>Outcome mix</h2><p>Across all visible attempts.</p></div></div><div className="aa-outcome"><div><strong>{metrics.correct}</strong><span>Correct</span></div><div><strong>{metrics.incorrect}</strong><span>Wrong</span></div><div><strong>{metrics.skipped}</strong><span>Skipped</span></div></div><div className="aa-donut"><span style={{ background: 'var(--color-primary)', flex: metrics.correct || 1 }} /><span style={{ background: 'var(--color-error)', flex: metrics.incorrect || 1 }} /><span style={{ background: 'var(--color-border)', flex: metrics.skipped || 1 }} /></div></article></div>
-        <div className="aa-grid"><article className="aa-card"><div className="aa-card-heading"><div><h2>Subject performance</h2><p>Accuracy and average percentage by subject.</p></div></div><BarList items={subjectMetrics.map(item => ({ label: item.subject, value: item.accuracy, detail: `${item.accuracy}% accuracy` }))} /></article><article className="aa-card"><div className="aa-card-heading"><div><h2>Top students</h2><p>Highest average scores in view.</p></div></div><div className="aa-ranking">{studentMetrics.slice(0, 5).map((student, index) => <div key={student.id}><b>{index + 1}</b><span>{student.name}</span><strong>{student.average.toFixed(1)}</strong></div>)}</div></article></div>
+          ['Total Attempts', metrics.attempts, 'history'],
+          ['Average Score', metrics.averageScore.toFixed(1), 'speed'],
+          ['Average Accuracy', metrics.attempts ? `${metrics.averageAccuracy}%` : '—', 'target'],
+          ['Completion Rate', metrics.attempts ? `${metrics.completionRate}%` : '—', 'task_alt'],
+        ].map(([label, value, icon]) => <KpiCard key={String(label)} label={String(label)} value={value as string | number} icon={String(icon)} />)}</div>
+        <div className="aa-secondary-stats" aria-label="Additional totals">
+          <div><span>Total Students</span><strong>{students.length.toLocaleString()}</strong></div>
+          <div><span>Total Tests</span><strong>{tests.length.toLocaleString()}</strong></div>
+          <div><span>Total Questions</span><strong>{questions.length.toLocaleString()}</strong></div>
+          <div><span>Highest Score</span><strong>{metrics.attempts ? metrics.highestScore.toLocaleString() : '—'}</strong></div>
+        </div>
+        <div className="aa-grid aa-grid--overview">
+          <ChartCard title="Attempts and registrations" description="Daily activity in the selected date range." className="aa-card--wide">
+            <ActivityChart points={trend} />
+          </ChartCard>
+          <ChartCard title="Outcome mix" description="Answer outcomes from visible attempts.">
+            <OutcomeDonut correct={metrics.correct} incorrect={metrics.incorrect} skipped={metrics.skipped} />
+          </ChartCard>
+        </div>
+        <div className="aa-grid aa-insights">
+          {subjectMetrics.some(subject => subject.questions > 0) && <ChartCard title="Subject-wise accuracy" description="Accuracy based on stored correct-answer and question counts.">
+            <BarList items={subjectMetrics.filter(subject => subject.questions > 0).map(subject => ({ label: subject.subject, value: subject.accuracy, detail: `${subject.accuracy}%` }))} />
+          </ChartCard>}
+          {studentMetrics.length > 0 && <ChartCard title="Top 5 students" description="Ranked by average score across visible attempts.">
+            <div className="aa-ranking">{studentMetrics.slice(0, 5).map((student, index) => <div key={student.id}><b>{index + 1}</b><span>{student.name}</span><strong>{student.average.toFixed(1)}</strong></div>)}</div>
+          </ChartCard>}
+        </div>
+        {filteredResults.length > 0 && <DataTable title="Recent attempts" subtitle="Latest attempts matching the selected filters." headers={['Student', 'Test', 'Score', 'Accuracy', 'Attempted']} rows={[...filteredResults].sort((a, b) => new Date(b.attemptedAt).getTime() - new Date(a.attemptedAt).getTime()).slice(0, 10).map(result => [getStudentName(result), result.testName, `${result.score} / ${result.totalMarks}`, `${percent(asNumber(result.correct), asNumber(result.totalQuestions))}%`, fullDate(result.attemptedAt)])} empty="No recent attempts match the selected filters." />}
+        {filteredResults.length === 0 && <div className="aa-empty-panel"><span className="material-symbols-outlined" aria-hidden="true">query_stats</span><h2>No attempts in this view</h2><p>Try changing the date range or resetting your filters.</p></div>}
       </>}
 
       {tab === 'students' && <DataTable title="Student analysis" subtitle="Attempts, scores, accuracy, and answer outcomes by student." headers={['Student', 'Tests attempted', 'Average score', 'Best score', 'Accuracy', 'Correct / Wrong / Skipped', 'Last attempt']} rows={studentMetrics.map(student => [student.name, student.attempts, student.average.toFixed(1), student.best, `${student.accuracy}%`, `${student.correct} / ${student.incorrect} / ${student.skipped}`, fullDate(student.lastAttempt)])} empty="No student attempts match the current filters." />}
@@ -252,7 +426,8 @@ export default function AdminAnalysis() {
         <LeaderboardShowcase students={studentMetrics.slice(0, 6)} />
         <DataTable title="Overall leaderboard" subtitle="Ranked by average score across the selected attempts." headers={['Rank', 'Student', 'Attempts', 'Average score', 'Best score', 'Accuracy', 'Percentile']} rows={studentMetrics.map((student, index) => { const bestResult = filteredResults.filter(result => getStudentId(result) === student.id).sort((a, b) => asNumber(b.score) - asNumber(a.score))[0]; return [index + 1, student.name, student.attempts, student.average.toFixed(1), student.best, `${student.accuracy}%`, bestResult?.percentile ? `${asNumber(bestResult.percentile).toFixed(1)}%` : '-'] })} empty="No leaderboard data is available." />
       </>}
-      {tab === 'reports' && <div className="aa-report-panel"><div><p className="aa-kicker">Export center</p><h2>Build a filtered report</h2><p>Current filters include {filteredResults.length} attempts, {studentMetrics.length} students, and {subjectMetrics.length} subjects. Export the same view as CSV or use the browser print dialog.</p></div><div className="aa-report-actions"><button type="button" onClick={exportRows}><span className="material-symbols-outlined">table_view</span>Download CSV</button><button type="button" className="aa-button aa-button--dark" onClick={() => window.print()}><span className="material-symbols-outlined">print</span>Print Report</button></div></div>}
+      {tab === 'reports' && <div className="aa-report-panel"><div><p className="aa-kicker">Export center</p><h2>Build a filtered report</h2><p>Current filters include {filteredResults.length} attempts, {studentMetrics.length} students, and {subjectMetrics.length} subjects. Use the Export menu above to download CSV or print this filtered view.</p></div></div>}
+      </div>
     </section>
   )
 }
@@ -291,5 +466,5 @@ function DataTable({ title, subtitle, headers, rows, empty }: { title: string; s
   const visibleRows = sortedRows.slice(page * pageSize, (page + 1) * pageSize)
   useEffect(() => { setPage(0) }, [rows])
   const isLeaderboard = title.toLowerCase().includes('leaderboard')
-  return <article className={`aa-card aa-table-card${isLeaderboard ? ' aa-table-card--leaderboard' : ''}`}><div className="aa-card-heading"><div><h2>{title}</h2><p>{subtitle}</p></div><span className="aa-card-badge">{rows.length} rows</span></div>{rows.length ? <><div className="aa-table-wrap"><table><thead><tr>{headers.map((header, headerIndex) => <th key={header}><button type="button" onClick={() => { if (sortIndex === headerIndex) setDescending(value => !value); else { setSortIndex(headerIndex); setDescending(false) } }}>{header}<span className="material-symbols-outlined">{sortIndex === headerIndex ? (descending ? 'south' : 'north') : 'unfold_more'}</span></button></th>)}</tr></thead><tbody>{visibleRows.map((row, rowIndex) => <tr key={`${page}-${rowIndex}`}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table></div><div className="aa-pagination"><span>Showing {page * pageSize + 1}-{Math.min((page + 1) * pageSize, sortedRows.length)} of {sortedRows.length}</span><div><button type="button" disabled={page === 0} onClick={() => setPage(value => value - 1)}>Previous</button><strong>{page + 1} / {pageCount}</strong><button type="button" disabled={page >= pageCount - 1} onClick={() => setPage(value => value + 1)}>Next</button></div></div></> : <div className="aa-empty">{empty}</div>}</article>
+  return <article className={`aa-card aa-table-card${isLeaderboard ? ' aa-table-card--leaderboard' : ''}`}><div className="aa-card-heading"><div><h2>{title}</h2><p>{subtitle}</p></div><span className="aa-card-badge">{rows.length} rows</span></div>{rows.length ? <><div className="aa-table-wrap"><table><thead><tr>{headers.map((header, headerIndex) => <th key={header}><button type="button" onClick={() => { if (sortIndex === headerIndex) setDescending(value => !value); else { setSortIndex(headerIndex); setDescending(false) } }}>{header}<span className="material-symbols-outlined" aria-hidden="true">{sortIndex === headerIndex ? (descending ? 'south' : 'north') : 'unfold_more'}</span></button></th>)}</tr></thead><tbody>{visibleRows.map((row, rowIndex) => <tr key={`${page}-${rowIndex}`}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table></div><div className="aa-pagination"><span>Showing {page * pageSize + 1}-{Math.min((page + 1) * pageSize, sortedRows.length)} of {sortedRows.length}</span><div><button type="button" disabled={page === 0} onClick={() => setPage(value => value - 1)}>Previous</button><strong>{page + 1} / {pageCount}</strong><button type="button" disabled={page >= pageCount - 1} onClick={() => setPage(value => value + 1)}>Next</button></div></div></> : <div className="aa-empty">{empty}</div>}</article>
 }

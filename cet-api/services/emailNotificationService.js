@@ -1,4 +1,6 @@
 const crypto = require('crypto')
+const fs = require('fs')
+const path = require('path')
 const supabase = require('../config/supabase')
 const db = require('./dbService')
 const {
@@ -20,6 +22,17 @@ const MAX_RETRIES = 5
 const SETUP_TOKEN_TTL_MS = 24 * 60 * 60 * 1000
 const PARENT_REPORT_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const welcomeAnimationPath = path.join(__dirname, '..', 'public', 'welcome-animation.gif')
+
+const welcomeAnimationAttachment = () => {
+  const data = fs.readFileSync(welcomeAnimationPath)
+  return [{
+    filename: 'welcome-animation.gif',
+    contentType: 'image/gif',
+    contentId: 'welcome-animation',
+    data: data.toString('base64'),
+  }]
+}
 
 const hashToken = token => crypto.createHash('sha256').update(token).digest('hex')
 const emailOperationError = (error, operation) => {
@@ -187,20 +200,23 @@ const templateFor = async notification => {
     })
   }
   if (notification.notification_type === 'student_welcome') {
+    let message
     if (payload.initialPasswordCiphertext) {
-      return welcomeEmail({
+      message = welcomeEmail({
         studentName: payload.studentName,
         username: payload.username,
         loginUrl: `${frontendUrl()}/login`,
         temporaryPassword: decryptSecret(payload.initialPasswordCiphertext),
       })
+    } else {
+      message = welcomeEmail({
+        studentName: payload.studentName,
+        username: payload.username,
+        loginUrl: `${frontendUrl()}/login`,
+        setupUrl: `${frontendUrl()}/login?setup_token=${encodeURIComponent(decryptSecret(payload.setupTokenCiphertext))}`,
+      })
     }
-    return welcomeEmail({
-      studentName: payload.studentName,
-      username: payload.username,
-      loginUrl: `${frontendUrl()}/login`,
-      setupUrl: `${frontendUrl()}/login?setup_token=${encodeURIComponent(decryptSecret(payload.setupTokenCiphertext))}`,
-    })
+    return { ...message, attachments: welcomeAnimationAttachment() }
   }
   if (notification.notification_type === 'password_changed') {
     return passwordChangedEmail({

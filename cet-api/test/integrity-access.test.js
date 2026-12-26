@@ -6,8 +6,22 @@ const assignment = { branch: 'Worli', batch: 2026 }
 const scopes = [{ branch: 'Worli', batch: 2026 }]
 const submission = { studentId: 'student-1' }
 
-test('administrators may review any integrity cohort', () => {
-  assert.equal(hasIntegrityReviewerScope({ role: 'admin' }, [], assignment), true)
+test('Super Admins may review any integrity cohort', () => {
+  assert.equal(hasIntegrityReviewerScope({
+    role: 'admin',
+    email: 'cetnova26@gmail.com',
+  }, [], assignment), true)
+})
+
+test('branch administrators may review only their own branch', () => {
+  const branchAdmin = {
+    role: 'admin',
+    status: 'approved',
+    adminRole: 'ADMIN',
+    branch: 'Worli',
+  }
+  assert.equal(hasIntegrityReviewerScope(branchAdmin, [], assignment), true)
+  assert.equal(hasIntegrityReviewerScope(branchAdmin, [], { branch: 'Byculla', batch: 2026 }), false)
 })
 
 test('teachers can review only explicitly assigned branch and batch scopes', () => {

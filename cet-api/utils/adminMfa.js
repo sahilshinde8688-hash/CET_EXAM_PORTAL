@@ -113,7 +113,11 @@ const isValidAdminPassword = (password) => {
   if (typeof password !== 'string') return false
   const value = password
   return Buffer.byteLength(value, 'utf8') <= 72
-    && value.length >= 8
+    && Array.from(value).length >= 12
+    && /[a-z]/.test(value)
+    && /[A-Z]/.test(value)
+    && /\d/.test(value)
+    && /[^A-Za-z0-9\s]/.test(value)
 }
 
 module.exports = {

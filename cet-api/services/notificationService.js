@@ -78,8 +78,8 @@ const notifyAssignmentReminder = async assignment => {
   })
 }
 
-const publishSystemAlert = async ({ title, message, targetPage = 'dashboard', dedupeKey }) => {
-  const students = await db.getApprovedStudentsForAssignment()
+const publishSystemAlert = async ({ title, message, targetPage = 'dashboard', dedupeKey, branch }) => {
+  const students = await db.getApprovedStudentsForAssignment(branch)
   await createForUsers(students.map(student => student.id || student._id), {
     category: CATEGORY.SYSTEM_ALERT,
     title,

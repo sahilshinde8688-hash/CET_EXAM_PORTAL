@@ -42,7 +42,7 @@ const getLoginDestination = (user: AuthUser): { page: Page; path: string } => {
 const isSuperAdminLoginPath = () => window.location.pathname === '/admin-login'
 
 const pathToPage = (pathname: string): Page => {
-  if (pathname === '/admin-login') return 'signin'
+  if (pathname === '/admin-login' || pathname === '/login') return 'signin'
   if (pathname.startsWith('/admin')) return 'admin'
   if (pathname === '/') return 'landing'
   if (pathname === '/dashboard') return 'dashboard'
@@ -58,7 +58,7 @@ const pathToPage = (pathname: string): Page => {
   if (pathname === '/settings') return 'settings'
   if (pathname === '/integrity') return 'integrity'
   if (pathname === '/unauthorized') return 'unauthorized'
-  return 'signin'
+  return 'notfound'
 }
 
 const pageToPath = (page: Page) => {
@@ -68,6 +68,7 @@ const pageToPath = (page: Page) => {
   if (page === 'practice') return '/practice-papers'
   if (page === 'integrity') return '/integrity'
   if (page === 'unauthorized') return '/unauthorized'
+  if (page === 'notfound') return '/404'
   return `/${page === 'mocktests' ? 'mock-tests' : page}`
 }
 
@@ -104,6 +105,7 @@ const PAGE_LABELS: Record<string, string> = {
   integrity: 'Academic integrity',
   admin:     'Admin dashboard',
   unauthorized: 'Access denied',
+  notfound: 'Page not found',
 }
 
 const SESSION_CHECK_TIMEOUT_MS = 10_000
@@ -437,7 +439,7 @@ export default function App() {
     }
 
     const initialPage = pathToPage(window.location.pathname)
-    if (initialPage === 'landing' || isSuperAdminLoginPath()) setAuthLoading(false)
+    if (initialPage === 'landing' || initialPage === 'notfound' || isSuperAdminLoginPath()) setAuthLoading(false)
     else void restoreSession(initialPage)
     window.addEventListener('popstate', handlePopState)
     window.addEventListener('pageshow', handlePageShow)
@@ -602,10 +604,8 @@ export default function App() {
   const studentPages: Page[] = ['dashboard', 'mocktests', 'performance', 'practice', 'results', 'weaknesses', 'mistakes', 'revision', 'achievements', 'analytics', 'settings', 'integrity']
   return (
     <>
-    {!studentPages.includes(page) && page !== 'landing' && page !== 'signin' && (
-      <ThemeToggle
-        className={page === 'admin' ? 'app-theme-toggle' : undefined}
-      />
+    {page !== 'admin' && !studentPages.includes(page) && page !== 'landing' && page !== 'signin' && (
+      <ThemeToggle />
     )}
     {studentPages.includes(page) && (
       <Sidebar
@@ -718,6 +718,16 @@ export default function App() {
                 navigate('signin')
               })
             }}>Logout</button>
+          </div>
+        </div>
+      )}
+      {page === 'notfound' && (
+        <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--color-surface)' }}>
+          <div style={{ maxWidth: 420, textAlign: 'center', padding: 32, background: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 16 }}>
+            <h1>404</h1>
+            <h2>Page Not Found</h2>
+            <p>The page you requested does not exist.</p>
+            <button type="button" onClick={() => navigate('landing')}>Go to Home</button>
           </div>
         </div>
       )}

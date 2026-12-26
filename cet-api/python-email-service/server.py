@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hmac
 import json
 import os
@@ -14,6 +16,8 @@ from urllib.parse import urlparse
 
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 1024 * 1024
+CONTENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 
 
 class EmailDeliveryError(Exception):
@@ -121,6 +125,7 @@ def send_email(payload, environ=None):
     subject = payload.get("subject")
     html_content = payload.get("htmlContent")
     text_content = payload.get("textContent")
+    attachments = payload.get("attachments", [])
     if (
         not isinstance(subject, str)
         or not subject.strip()
@@ -130,6 +135,8 @@ def send_email(payload, environ=None):
         or not isinstance(text_content, str)
     ):
         raise EmailDeliveryError("Email subject and message content are required.", category="request_validation", status_code=400)
+    if not isinstance(attachments, list):
+        raise EmailDeliveryError("Email attachments must be an array.", category="request_validation", status_code=400)
 
     message = EmailMessage()
     message["Subject"] = subject.strip()
@@ -147,6 +154,32 @@ def send_email(payload, environ=None):
     message["Message-ID"] = make_msgid()
     message.set_content(text_content)
     message.add_alternative(html_content, subtype="html")
+    for attachment in attachments:
+        if (
+            not isinstance(attachment, dict)
+            or attachment.get("contentType") != "image/gif"
+            or not isinstance(attachment.get("contentId"), str)
+            or not CONTENT_ID_PATTERN.fullmatch(attachment["contentId"])
+            or not isinstance(attachment.get("data"), str)
+        ):
+            raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
+        try:
+            attachment_data = base64.b64decode(attachment["data"], validate=True)
+        except (binascii.Error, ValueError):
+            raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
+        if (
+            len(attachment_data) > MAX_ATTACHMENT_BYTES
+            or not attachment_data.startswith((b"GIF87a", b"GIF89a"))
+        ):
+            raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
+        html_part = message.get_payload()[1]
+        html_part.add_related(
+            attachment_data,
+            maintype="image",
+            subtype="gif",
+            cid=attachment["contentId"],
+            filename=attachment.get("filename") or "welcome-animation.gif",
+        )
 
     send_started = False
     try:
@@ -358,3 +391,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+import base64
+import binascii

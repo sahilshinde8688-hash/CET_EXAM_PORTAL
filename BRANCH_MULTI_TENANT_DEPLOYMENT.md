@@ -5,17 +5,14 @@
 1. Back up the Supabase project before deployment.
 2. Apply migrations through the Supabase CLI or SQL Editor in filename order.
 3. Apply `supabase/migrations/20261218000000_branch_multi_tenant.sql`.
-4. Apply `supabase/migrations/20261218000100_optional_admin_mfa_setup.sql`.
+4. Apply `supabase/migrations/20261222000000_harden_auth_identity.sql`.
 5. Verify that `Worli`, `Byculla`, and `Prabhadevi` exist in `public.branches`.
 6. Review records where `branch_id IS NULL`; these remain unassigned and must not be assumed to belong to a branch.
 
-The optional MFA migration adds `public.users.admin_mfa_skipped_at` and notifies PostgREST to reload its schema cache. If that migration was already applied but the API still reports that the column is missing, run the following in the Supabase SQL Editor:
-
-```sql
-ALTER TABLE public.users
-  ADD COLUMN IF NOT EXISTS admin_mfa_skipped_at TIMESTAMPTZ;
-NOTIFY pgrst, 'reload schema';
-```
+The hardening migration binds public REST identity to the Supabase Auth UUID
+and blocks authenticated REST callers from changing role, status, password,
+branch, MFA, and account-state columns. The service-role backend remains
+authorized for these fields.
 
 ## Existing-data migration
 

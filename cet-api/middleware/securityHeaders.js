@@ -11,10 +11,7 @@ const applySecurityHeaders = () => {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: [
-          "'self'",
-          "'unsafe-inline'", // Needed for inline scripts in React/Vite
-        ],
+        scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         imgSrc: ["'self'", 'data:', 'https:', 'blob:'],
         connectSrc: [
@@ -118,7 +115,7 @@ const configureCors = (options = {}) => {
   ].filter(Boolean)
 
   const deploymentOrigins = [
-    'https://cet-exam-portal-git-main-sahil-478e.vercel.app',
+    'https://cetnova.vercel.app',
   ]
 
   const allowedOrigins = isProd

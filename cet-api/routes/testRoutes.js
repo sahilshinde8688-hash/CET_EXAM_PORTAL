@@ -24,8 +24,18 @@ const assignedResultVisibility = async (studentId) => {
 
 // POST /api/tests — Save and authoritatively score a test result
 router.post('/', protect, validateCsrfToken, testSubmitLimiter, async (req, res) => {
-  const { testName, answers, duration, questionIds, mockTestId, submissionKey } = req.body
+  const { testName, answers, duration, questionIds, questionTimeSpent, mockTestId, submissionKey } = req.body
   try {
+    if (questionTimeSpent !== undefined && (!questionTimeSpent
+      || typeof questionTimeSpent !== 'object'
+      || Array.isArray(questionTimeSpent)
+      || Object.entries(questionTimeSpent).some(([questionId, seconds]) =>
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(questionId)
+        || !Number.isInteger(Number(seconds))
+        || Number(seconds) < 0
+        || Number(seconds) > 36000))) {
+      return res.status(400).json({ success: false, message: 'Question timings must contain valid question IDs and whole seconds from 0 to 36000.' })
+    }
     if (submissionKey !== undefined && (typeof submissionKey !== 'string'
       || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(submissionKey))) {
       return res.status(400).json({ success: false, message: 'The test submission identifier is invalid.' })
@@ -54,6 +64,7 @@ router.post('/', protect, validateCsrfToken, testSubmitLimiter, async (req, res)
       answers: answers || {},
       duration: Number(duration) || 0,
       questionIds: Array.isArray(questionIds) ? questionIds : [],
+      questionTimeSpent: questionTimeSpent || {},
       mockTestId: requestedMockTestId || matchingTest?._id || null,
       submissionKey: submissionKey || null,
     })
@@ -86,10 +97,10 @@ router.post('/', protect, validateCsrfToken, testSubmitLimiter, async (req, res)
         message: 'Mock-test attempt limits are not installed in the database yet. Apply all Supabase migrations, including 20261008_mock_test_attempt_limits.sql.',
       })
     }
-    if (['42703', 'PGRST204'].includes(err.code) && /question_ids/i.test(err.message || '')) {
+    if (['42703', 'PGRST204'].includes(err.code) && /question_ids|question_time_spent/i.test(err.message || '')) {
       return res.status(503).json({
         success: false,
-        message: 'The database is missing the question_ids field required to save test submissions. Apply supabase/migrations/20261001_test_result_question_ids.sql in the Supabase SQL Editor, then retry.',
+        message: 'The database is missing fields required to save test submissions. Apply the pending test-result migrations in supabase/migrations, then retry.',
       })
     }
     res.status(500).json({ success: false, message: 'Failed to record test submission: ' + err.message })

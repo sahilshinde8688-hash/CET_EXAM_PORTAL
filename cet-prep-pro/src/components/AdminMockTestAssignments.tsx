@@ -3,6 +3,7 @@ import { mockTestAssignmentsAPI, mockTestsAPI, questionsAPI, usersAPI, type Auth
 import { dateTimeToUtc } from '../lib/timeZone'
 import { supabase } from '../lib/supabaseClient'
 import LoadingIndicator from './LoadingIndicator'
+import ExamIntegrityAlerts from './ExamIntegrityAlerts'
 
 type Props = { onBack: () => void }
 type Target = 'all' | 'students' | 'batch' | 'branch' | 'examType'
@@ -11,6 +12,7 @@ type Settings = {
   endDateTime: string
   timeZone: string
   attemptLimit: string
+  maxViolations: number
   visibility: 'scheduled' | 'available' | 'draft'
   resultVisibility: 'immediate' | 'after_close' | 'admin_only' | 'hidden'
   randomizeQuestions: boolean
@@ -42,6 +44,7 @@ const initialSettings = (): Settings => {
     endDateTime: toZonedDateTime(end, timeZone),
     timeZone,
     attemptLimit: '1',
+    maxViolations: 3,
     visibility: 'scheduled',
     resultVisibility: 'immediate',
     randomizeQuestions: false,
@@ -201,6 +204,7 @@ export default function AdminMockTestAssignments({ onBack }: Props) {
       endDateTime: toZonedDateTime(new Date(assignment.endDateTime), assignment.timeZone || 'Asia/Kolkata'),
       timeZone: assignment.timeZone || 'Asia/Kolkata',
       attemptLimit: assignment.attemptLimit === null ? 'unlimited' : String(assignment.attemptLimit),
+      maxViolations: assignment.maxViolations ?? 3,
       visibility: assignment.visibility,
       resultVisibility: assignment.resultVisibility,
       randomizeQuestions: assignment.randomizeQuestions,
@@ -233,6 +237,7 @@ export default function AdminMockTestAssignments({ onBack }: Props) {
     if (selectedTests.some(test => !test.duration || test.duration < 1)) return 'The selected mock test has an invalid duration.'
     if (selectedTests.some(test => !(test.questionIds || []).length)) return 'Every selected mock test must contain at least one saved question.'
     if (selectedTests.some(test => (marks[test._id] || 0) <= 0)) return 'Every selected mock test must have valid question marks.'
+    if (!Number.isInteger(settings.maxViolations) || settings.maxViolations < 1 || settings.maxViolations > 20) return 'Maximum permitted violations must be between 1 and 20.'
     if (target === 'students' && !selectedStudentIds.length) return 'Select at least one student.'
     if (['batch', 'branch', 'examType'].includes(target) && !groupValue) return `Select a ${target === 'examType' ? 'exam category' : target}.`
     return ''
@@ -358,6 +363,7 @@ export default function AdminMockTestAssignments({ onBack }: Props) {
 
       {error && <div role="alert" style={{ ...panelStyle, color: 'var(--color-error)', borderColor: 'var(--color-surface-secondary)', background: 'var(--color-surface-secondary)' }}>{error}</div>}
       {notice && <div role="status" style={{ ...panelStyle, color: 'var(--color-success)', borderColor: 'var(--color-border-highlight)', background: 'var(--color-surface)' }}>{notice}</div>}
+      <ExamIntegrityAlerts />
 
       {view === 'list' && (
         <>
@@ -469,6 +475,7 @@ export default function AdminMockTestAssignments({ onBack }: Props) {
               <label>End date &amp; time<input type="datetime-local" style={{ ...inputStyle, marginTop: 5 }} value={settings.endDateTime} onChange={event => updateSettings('endDateTime', event.target.value)} /></label>
               <label>Time zone<select style={{ ...inputStyle, marginTop: 5 }} value={settings.timeZone} onChange={event => updateSettings('timeZone', event.target.value)}>{['Asia/Kolkata', 'UTC', 'Asia/Dubai', 'Europe/London', 'America/New_York'].map(zone => <option key={zone}>{zone}</option>)}</select></label>
               <label>Attempt limit<select style={{ ...inputStyle, marginTop: 5 }} value={settings.attemptLimit} onChange={event => updateSettings('attemptLimit', event.target.value)}><option value="1">1 attempt</option><option value="2">2 attempts</option><option value="3">3 attempts</option><option value="unlimited">Unlimited</option></select></label>
+              <label>Maximum exam violations<input type="number" min={1} max={20} step={1} style={{ ...inputStyle, marginTop: 5 }} value={settings.maxViolations} onChange={event => updateSettings('maxViolations', Number(event.target.value))} /><small>Exceeding this limit automatically submits the exam. Default: 3.</small></label>
               <label>Test visibility<select style={{ ...inputStyle, marginTop: 5 }} value={settings.visibility} onChange={event => updateSettings('visibility', event.target.value as Settings['visibility'])}><option value="scheduled">Scheduled</option><option value="available">Available</option><option value="draft">Draft</option></select></label>
               <label>Result visibility<select style={{ ...inputStyle, marginTop: 5 }} value={settings.resultVisibility} onChange={event => updateSettings('resultVisibility', event.target.value as Settings['resultVisibility'])}><option value="immediate">Show immediately after submission</option><option value="after_close">Show after test closes</option><option value="admin_only">Admin only</option><option value="hidden">Hide result</option></select></label>
             </div>
@@ -495,6 +502,7 @@ export default function AdminMockTestAssignments({ onBack }: Props) {
           <p><strong>End:</strong> {new Date(settings.endDateTime).toLocaleString('en-IN')}</p>
           <p><strong>Duration:</strong> {selectedTests.map(test => `${test.title}: ${test.duration} minutes`).join('; ')}</p>
           <p><strong>Attempts:</strong> {settings.attemptLimit === 'unlimited' ? 'Unlimited' : settings.attemptLimit}</p>
+          <p><strong>Maximum exam violations:</strong> {settings.maxViolations} (exam submits automatically if exceeded)</p>
           <p><strong>Random Questions:</strong> {settings.randomizeQuestions ? 'Enabled' : 'Disabled'} · <strong>Random Options:</strong> {settings.randomizeOptions ? 'Enabled' : 'Disabled'}</p>
           <p><strong>Visibility:</strong> {settings.visibility} · <strong>Results:</strong> {settings.resultVisibility}</p>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
@@ -504,6 +512,7 @@ export default function AdminMockTestAssignments({ onBack }: Props) {
           </div>
         </div>
       )}
+
     </section>
   )
 }

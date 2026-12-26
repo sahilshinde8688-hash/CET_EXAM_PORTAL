@@ -65,7 +65,6 @@ export default function SignIn({
   const [isRestoringMfa, setIsRestoringMfa] = useState(true)
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
   const [authenticatedAdmin, setAuthenticatedAdmin] = useState<AuthUser | null>(null)
-  const [skippingMfaSetup, setSkippingMfaSetup] = useState(false)
 
   // Registration state
   const [name, setName]                       = useState('')
@@ -73,6 +72,7 @@ export default function SignIn({
   const [regPhone, setRegPhone]               = useState('')
   const [branch, setBranch]                   = useState('')
   const [batch, setBatch]                     = useState('')
+  const [classLevel, setClassLevel]           = useState<'' | 'Class 11' | 'Class 12'>('')
 
   // Mandatory first-login password reset
   const [mustResetPassword, setMustResetPassword] = useState(false)
@@ -113,30 +113,6 @@ export default function SignIn({
 
     return () => { active = false }
   }, [setupToken])
-
-  const skipAdminMfaSetup = async () => {
-    if (!mfaChallenge?.canSkipSetup || skippingMfaSetup) return
-    setSkippingMfaSetup(true)
-    setErrorMsg('')
-    try {
-      const user = await authAPI.skipAdminMfaSetup(mfaChallenge.challengeToken)
-      setPendingMfaMarker(false)
-      setMfaChallenge(null)
-      session.save(user)
-      if (user.mustResetPassword) {
-        setMustResetPassword(true)
-        setSubmitState('idle')
-        return
-      }
-      setSubmitState('success')
-      setTimeout(() => onSuccess?.(user), 700)
-    } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : 'Unable to skip authenticator setup.')
-      setSubmitState('error')
-    } finally {
-      setSkippingMfaSetup(false)
-    }
-  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -274,7 +250,7 @@ export default function SignIn({
         setSubmitState('success')
         setTimeout(() => onSuccess?.(user), 700)
       } else {
-        await authAPI.register(name.trim(), regEmail.trim().toLowerCase(), regPhone.trim(), branch, batch)
+        await authAPI.register(name.trim(), regEmail.trim().toLowerCase(), regPhone.trim(), branch, batch, classLevel as 'Class 11' | 'Class 12')
         setSubmitState('pending')
       }
     } catch (err: unknown) {
@@ -682,21 +658,6 @@ export default function SignIn({
                     {submitState === 'loading' ? 'Verifying…' : mfaChallenge.setupRequired ? 'Verify and enable MFA' : 'Verify identity'}
                     {submitState !== 'loading' && <span className="material-symbols-outlined btn-arrow" aria-hidden="true">arrow_forward</span>}
                   </button>
-                  {mfaChallenge.canSkipSetup && (
-                    <>
-                      <p className="signin-mfa-protection-note">
-                        You can enable authenticator protection later from Admin Settings.
-                      </p>
-                      <button
-                        type="button"
-                        className="signin-mfa-back-btn"
-                        onClick={() => void skipAdminMfaSetup()}
-                        disabled={skippingMfaSetup}
-                      >
-                        {skippingMfaSetup ? 'Continuing…' : 'Skip for now'}
-                      </button>
-                    </>
-                  )}
                   {!mfaChallenge.setupRequired && (
                     <button
                       type="button"
@@ -747,7 +708,7 @@ export default function SignIn({
                     Email address or Student ID
                   </label>
                   <div className="form-input-container">
-                    <span className="material-symbols-outlined input-leading-icon">mail</span>
+                    <span className="material-symbols-outlined input-leading-icon input-leading-icon--email" aria-hidden="true">mail</span>
                     <input
                       id="auth-email"
                       type="text"
@@ -946,7 +907,7 @@ export default function SignIn({
                 <div className="form-field-group">
                   <label className="visually-hidden" htmlFor="reg-email">Email Address</label>
                   <div className="form-input-container">
-                    <span className="material-symbols-outlined input-leading-icon">mail</span>
+                    <span className="material-symbols-outlined input-leading-icon input-leading-icon--email" aria-hidden="true">mail</span>
                     <input
                       id="reg-email"
                       type="email"
@@ -978,6 +939,24 @@ export default function SignIn({
 
                 {/* Center Branch & Batch */}
                 <div className="signin-grid-branch-batch">
+                  <div className="form-field-group">
+                    <div className="form-input-container form-select-wrap">
+                      <span className="material-symbols-outlined input-leading-icon">school</span>
+                      <select
+                        id="reg-class"
+                        className="form-native-select"
+                        required
+                        value={classLevel}
+                        onChange={e => setClassLevel(e.target.value as '' | 'Class 11' | 'Class 12')}
+                      >
+                        <option value="" disabled>Class</option>
+                        <option value="Class 11">Class 11</option>
+                        <option value="Class 12">Class 12</option>
+                      </select>
+                      <span className="material-symbols-outlined form-select-chevron">expand_more</span>
+                    </div>
+                  </div>
+
                   <div className="form-field-group">
                     <div className="form-input-container form-select-wrap">
                       <span className="material-symbols-outlined input-leading-icon">location_on</span>

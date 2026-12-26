@@ -13,10 +13,17 @@ expo-env.d.ts
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
 *.mobileprovision
+android/.gradle/
+android/**/build/
+android/**/.cxx/
+android/local.properties
+modules/**/android/.gradle/
+modules/**/android/build/
 
 # Metro
 .metro-health-check*
@@ -41,4 +48,3 @@ yarn-error.*
 
 # generated native folders
 /ios
-/android

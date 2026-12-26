@@ -265,9 +265,9 @@ router.post('/setup-password', validateCsrfToken, passwordResetLimiter, async (r
 })
 
 router.post('/register', sensitiveHeaders, registerLimiter, async (req, res) => {
-  const { name, email, phone, branch, batch } = req.body
+  const { name, email, phone, branch, batch, classLevel } = req.body
   try {
-    if (!name || !email || !phone || !branch || !batch) {
+    if (!name || !email || !phone || !branch || !batch || !classLevel) {
       return res.status(400).json({ success: false, message: 'All fields are required.' })
     }
 
@@ -291,6 +291,9 @@ router.post('/register', sensitiveHeaders, registerLimiter, async (req, res) => 
     if (!Number.isInteger(numBatch) || ![1, 2].includes(numBatch)) {
       return res.status(400).json({ success: false, message: 'Select a valid batch.' })
     }
+    if (!['Class 11', 'Class 12'].includes(classLevel)) {
+      return res.status(400).json({ success: false, message: 'Select a valid class.' })
+    }
 
     let createdUser = null
 
@@ -304,6 +307,7 @@ router.post('/register', sensitiveHeaders, registerLimiter, async (req, res) => 
         phone: cleanPhone,
         branch,
         batch: numBatch,
+        classLevel,
         role: 'student',
         status: 'pending',
       })
@@ -442,18 +446,6 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
       }
     }
 
-    if (['student', 'teacher'].includes(user.role) && !user.totpEnabled) {
-      const payload = await createAuthSession(user, req, res, Boolean(rememberMe), true, nativeSession)
-      res.setHeader('Cache-Control', 'no-store')
-      return res.status(200).json(payload)
-    }
-
-    if (isAdmin && !user.totpEnabled && user.adminMfaSkippedAt && !isSuperAdminUser(user)) {
-      const payload = await createAuthSession(user, req, res, Boolean(rememberMe), true, nativeSession)
-      res.setHeader('Cache-Control', 'no-store')
-      return res.status(200).json(payload)
-    }
-
     const challenge = await createAdminMfaChallenge(user, Boolean(rememberMe))
     if (!nativeSession) {
       setMfaChallengeCookie(res, challenge.challengeToken, challenge.expiresAt)
@@ -587,67 +579,6 @@ router.post('/mfa/cancel', validateCsrfToken, sensitiveHeaders, async (req, res)
       success: false,
       message: 'Unable to cancel verification. Please try again.',
     })
-  }
-})
-
-router.post('/mfa/setup/skip', validateCsrfToken, sensitiveHeaders, adminMfaLimiter, async (req, res) => {
-  try {
-    const challengeToken = req.cookies?.adminMfaChallengeToken
-      || (typeof req.body?.challengeToken === 'string' ? req.body.challengeToken : '')
-    if (typeof challengeToken !== 'string' || challengeToken.length < 40 || challengeToken.length > 128) {
-      return res.status(400).json({ success: false, message: 'The setup request is invalid or expired.' })
-    }
-
-    const maintenance = await getMaintenanceSetting()
-    if (maintenance.enabled) {
-      return res.status(503).json({
-        success: false,
-        code: 'MAINTENANCE_MODE',
-        message: maintenance.message || 'The system is under maintenance. Please try again later.',
-      })
-    }
-
-    const challengeHash = hashOpaqueToken(challengeToken)
-    const challenge = await db.findAdminMfaChallenge(challengeHash)
-    if (!challenge || challenge.purpose !== 'setup' || challenge.used_at
-      || Date.parse(challenge.expires_at) <= Date.now()) {
-      return res.status(401).json({
-        success: false,
-        code: 'MFA_CHALLENGE_EXPIRED',
-        message: 'Your verification request expired. Please sign in again.',
-      })
-    }
-    const user = await db.findMfaUserById(challenge.user_id)
-    if (!user || user.role !== 'admin' || isSuperAdminUser(user) || user.totpEnabled
-      || user.isLocked || !['approved', null, undefined].includes(user.status)) {
-      return res.status(403).json({ success: false, message: 'This administrator cannot skip authenticator setup.' })
-    }
-    const adminMfaSkippedAt = new Date().toISOString()
-    await db.updateUser(user.id, { adminMfaSkippedAt })
-    if (!await db.markAdminMfaChallengeUsed(challengeHash)) {
-      return res.status(401).json({
-        success: false,
-        code: 'MFA_CHALLENGE_EXPIRED',
-        message: 'Your verification request expired. Please sign in again.',
-      })
-    }
-
-    user.adminMfaSkippedAt = adminMfaSkippedAt
-    await db.clearAdminAuthFailures(hashAdminIdentifier(user.email))
-    clearMfaChallengeCookie(res)
-    const payload = await createAuthSession(user, req, res, challenge.remember_me, true, false)
-    res.setHeader('Cache-Control', 'no-store')
-    return res.status(200).json(payload)
-  } catch (error) {
-    console.error('Administrator authenticator setup skip failed:', error.message || error)
-    if (error?.code === 'PGRST204' || /admin_mfa_skipped_at.*schema cache/i.test(error?.message || '')) {
-      return res.status(503).json({
-        success: false,
-        code: 'ADMIN_MFA_MIGRATION_REQUIRED',
-        message: 'The database is missing the optional MFA setup migration. Ask an administrator to apply the latest Supabase migration, then sign in again.',
-      })
-    }
-    return res.status(503).json({ success: false, message: 'Unable to continue without authenticator setup. Please try again.' })
   }
 })
 

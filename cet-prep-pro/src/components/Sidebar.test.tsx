@@ -18,21 +18,35 @@ beforeEach(() => {
 })
 
 describe('Sidebar navigation', () => {
-  it('marks Practice & Papers active and navigates to its own page', async () => {
+  it('shows four main destinations and places Settings above Logout', async () => {
     const onNavigate = vi.fn()
     render(
       <Sidebar
-        activePage="practice"
+        activePage="performance"
         onNavigate={onNavigate}
         mobileOpen={false}
         onCloseMobile={vi.fn()}
       />,
     )
 
-    const practiceButton = screen.getByRole('button', { name: 'Practice & Papers' })
-    expect(practiceButton.getAttribute('aria-current')).toBe('page')
-    await userEvent.setup().click(practiceButton)
-    expect(onNavigate).toHaveBeenCalledWith('practice')
+    const navigation = within(screen.getByRole('navigation', { name: 'Main navigation' }))
+    expect(navigation.getAllByRole('button').map(button => button.textContent)).toEqual([
+      'Dashboard',
+      'Mock Tests',
+      'Performance',
+      'Results & History',
+    ])
+
+    const analysisButton = navigation.getByRole('button', { name: 'Performance' })
+    expect(analysisButton.getAttribute('aria-current')).toBe('page')
+    await userEvent.setup().click(analysisButton)
+    expect(onNavigate).toHaveBeenCalledWith('performance')
+
+    const sidebar = within(screen.getByRole('complementary'))
+    const footerButtons = sidebar.getAllByRole('button').slice(-2)
+    expect(footerButtons.map(button => button.textContent)).toEqual(['Settings', 'Logout'])
+    await userEvent.setup().click(footerButtons[0])
+    expect(onNavigate).toHaveBeenLastCalledWith('settings')
   })
 
   it('closes the mobile drawer on Escape and restores focus', async () => {
@@ -117,9 +131,9 @@ describe('Sidebar navigation', () => {
       />,
     )
 
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Practice & Papers' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mock Tests' }))
 
     expect(onCloseMobile).toHaveBeenCalledOnce()
-    expect(onNavigate).toHaveBeenCalledWith('practice')
+    expect(onNavigate).toHaveBeenCalledWith('mocktests')
   })
 })

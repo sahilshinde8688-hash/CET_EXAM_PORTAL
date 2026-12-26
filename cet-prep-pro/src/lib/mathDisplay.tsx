@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components */
 import katex from 'katex'
 import './katexExtensions'
 
@@ -20,13 +21,13 @@ const greekSymbolMap: Record<string, string> = {
 
 const normalizePlainText = (value: string = '') => value.replace(/\r?\n/g, ' ')
 
-const hasExplicitLatex = (value: string = '') => /\\(?:frac|sqrt|sum|int|prod|lim|log|ln|sin|cos|tan|sec|csc|cot|alpha|beta|gamma|delta|theta|lambda|mu|omega|pi|sigma|tau|phi|psi|epsilon)\b|\\\(|\\\[|\\begin\{|\\end\{|\$\$/.test(value)
+const hasExplicitLatex = (value: string = '') => /\\(?:frac|sqrt|sum|int|prod|lim|log|ln|sin|cos|tan|sec|csc|cot|alpha|beta|gamma|delta|theta|lambda|mu|omega|pi|sigma|tau|phi|psi|epsilon)\b|\\\(|\\\x5b|\\begin\{|\\end\{|\$\$/.test(value)
 
 const looksLikeSentence = (value: string = '') => /\b[a-z]{3,}\b/i.test(value) && /\s/.test(value)
 
 const looksLikeFormula = (value: string = '') => {
   const compact = value.replace(/\s+/g, '')
-  return compact.length > 0 && /[=<>^_+\-*/\[\]{}()]/.test(compact)
+  return compact.length > 0 && /[=<>^_+\-*/[\]{}()]/.test(compact)
 }
 
 const applyGreekMapping = (value: string) => {
@@ -64,7 +65,7 @@ const convertMathAliases = (value: string) => {
   output = output.replace(/\+-/g, '\\pm ')
 
   output = output.replace(/\(\s*([^()]+?)\s*\)\s*\/\s*\(\s*([^()]+?)\s*\)/g, '\\frac{$1}{$2}')
-  output = output.replace(/([A-Za-z0-9^_\-\+]+)\s*\/\s*([A-Za-z0-9^_\-\+]+)/g, '\\frac{$1}{$2}')
+  output = output.replace(/([A-Za-z0-9^_+-]+)\s*\/\s*([A-Za-z0-9^_+-]+)/g, '\\frac{$1}{$2}')
   output = output.replace(/(\\pi|\\theta|\\alpha|\\beta|\\gamma|\\lambda|\\mu|\\omega)\s*\/\s*([0-9]+)/g, '\\frac{$1}{$2}')
 
   return output
@@ -108,7 +109,7 @@ export function shouldUseKaTeX(value: string = ''): boolean {
   if (!looksLikeFormula(normalized)) return false
 
   const compact = normalized.replace(/\s+/g, '')
-  return compact.length > 0 && /[=<>^_+\-*/\[\]{}()]/.test(compact)
+  return compact.length > 0 && /[=<>^_+\-*/[\]{}()]/.test(compact)
 }
 
 export function renderMathWithKaTeX(value: string = ''): string {

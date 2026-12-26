@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { configureCors } = require('../middleware/securityHeaders')
+const { applySecurityHeaders, configureCors } = require('../middleware/securityHeaders')
 
-const deployedFrontendOrigin = 'https://cet-exam-portal-git-main-sahil-478e.vercel.app'
+const deployedFrontendOrigin = 'https://cetnova.vercel.app'
 
 test('production CORS allows the deployed frontend but rejects other Vercel origins', (t) => {
   const previousEnvironment = {
@@ -16,6 +16,20 @@ test('production CORS allows the deployed frontend but rejects other Vercel orig
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
+  })
+
+  test('CSP does not permit unsafe-inline scripts', () => {
+    const headers = {}
+    const response = {
+      setHeader(name, value) {
+        headers[name] = value
+      },
+      removeHeader(name) {
+        delete headers[name]
+      },
+    }
+    applySecurityHeaders()({}, response, () => {})
+    assert.doesNotMatch(headers['Content-Security-Policy'], /script-src[^;]*'unsafe-inline'/)
   })
 
   process.env.NODE_ENV = 'production'

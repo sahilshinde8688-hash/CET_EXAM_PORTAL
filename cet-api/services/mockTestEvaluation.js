@@ -64,6 +64,7 @@ const evaluateMockTestAttempt = async (attempt, assignment) => {
       percentage: values.maxScore ? (values.score / values.maxScore) * 100 : 0,
     })),
     answers: reviewAnswers,
+    questionTimeSpent: attempt.questionTimeSpent || {},
     questionIds: attempt.questionIds,
     mockTestAttemptId: attempt._id,
   }

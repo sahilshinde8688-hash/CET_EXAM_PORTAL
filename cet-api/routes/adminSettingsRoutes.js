@@ -1,7 +1,7 @@
 const express = require('express')
 const bcrypt = require('bcryptjs')
 const supabase = require('../config/supabase')
-const { protect, adminOnly } = require('../middleware/auth')
+const { protect, requireSuperAdmin } = require('../middleware/auth')
 const { apiLimiter } = require('../middleware/rateLimit')
 const { validateCsrfToken } = require('../middleware/csrf')
 const { getEffectiveAdminRole, isSuperAdminUser, SUPER_ADMIN_EMAIL } = require('../utils/adminRoles')
@@ -24,7 +24,7 @@ const recordAdminAction = async (req, action, module) => {
   if (error) throw error
 }
 
-router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
+router.get('/', protect, requireSuperAdmin, apiLimiter, async (req, res) => {
   try {
     const [settingsResult, adminsResult, auditResult, usersCountResult] = await Promise.all([
       supabase.from('system_settings').select('key,value'),
@@ -59,7 +59,7 @@ router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
   }
 })
 
-router.put('/', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, res) => {
+router.put('/', protect, requireSuperAdmin, validateCsrfToken, apiLimiter, async (req, res) => {
   const settings = req.body?.settings
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
     return res.status(400).json({ success: false, message: 'Settings must be an object.' })
@@ -93,7 +93,7 @@ router.put('/', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, r
   }
 })
 
-router.post('/admins', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, res) => {
+router.post('/admins', protect, requireSuperAdmin, validateCsrfToken, apiLimiter, async (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 100)
   const email = String(req.body?.email || '').trim().toLowerCase()
   const requestedRole = String(req.body?.role || '')
@@ -162,7 +162,7 @@ router.post('/admins', protect, adminOnly, validateCsrfToken, apiLimiter, async 
   }
 })
 
-router.delete('/admins/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, res) => {
+router.delete('/admins/:id', protect, requireSuperAdmin, validateCsrfToken, apiLimiter, async (req, res) => {
   if (req.params.id === (req.user.id || req.user._id)) {
     return res.status(400).json({ success: false, message: 'You cannot remove your own administrator account.' })
   }
@@ -194,7 +194,7 @@ router.delete('/admins/:id', protect, adminOnly, validateCsrfToken, apiLimiter, 
   }
 })
 
-router.get('/data/:table', protect, adminOnly, apiLimiter, async (req, res) => {
+router.get('/data/:table', protect, requireSuperAdmin, apiLimiter, async (req, res) => {
   const { table } = req.params
   if (!backupTables.has(table)) return res.status(400).json({ success: false, message: 'This table cannot be exported.' })
 

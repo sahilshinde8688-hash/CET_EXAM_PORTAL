@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
+  <application>
+    <receiver
+      android:name="expo.modules.examkiosk.ExamDeviceAdminReceiver"
+      android:description="@string/exam_device_admin_description"
+      android:exported="true"
+      android:label="CETNova exam mode"
+      android:permission="android.permission.BIND_DEVICE_ADMIN">
+      <meta-data
+        android:name="android.app.device_admin"
+        android:resource="@xml/exam_device_admin" />
+      <intent-filter>
+        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

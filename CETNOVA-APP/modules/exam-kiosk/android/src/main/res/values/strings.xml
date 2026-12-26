@@ -1,0 +1,3 @@
+<resources>
+  <string name="exam_device_admin_description">Allows CETNova to lock this managed device to an active examination.</string>
+</resources>

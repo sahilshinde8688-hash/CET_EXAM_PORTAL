@@ -108,6 +108,32 @@ class MailerTests(unittest.TestCase):
         self.assertTrue(result["messageId"].startswith("<"))
         self.assertTrue(result["messageId"].endswith(">"))
 
+    @patch("server.smtplib.SMTP")
+    def test_sends_inline_gif_attachment(self, smtp_class):
+        smtp = MagicMock()
+        smtp_class.return_value.__enter__.return_value = smtp
+        payload = {
+            "to": [{"email": "student@example.test"}],
+            "subject": "Welcome",
+            "htmlContent": '<img src="cid:welcome-animation">',
+            "textContent": "Welcome",
+            "attachments": [{
+                "filename": "welcome-animation.gif",
+                "contentType": "image/gif",
+                "contentId": "welcome-animation",
+                "data": "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+            }],
+        }
+
+        server.send_email(payload, TEST_ENV)
+
+        message = smtp.send_message.call_args.args[0]
+        html_part = next(part for part in message.walk() if part.get_content_type() == "text/html")
+        gif_part = next(part for part in message.walk() if part.get_content_type() == "image/gif")
+        self.assertIn("cid:welcome-animation", html_part.get_content())
+        self.assertEqual(gif_part.get("Content-ID"), "welcome-animation")
+        self.assertEqual(gif_part.get_filename(), "welcome-animation.gif")
+
     @patch("server.smtplib.SMTP_SSL")
     def test_port_465_uses_implicit_tls(self, smtp_class):
         smtp = MagicMock()

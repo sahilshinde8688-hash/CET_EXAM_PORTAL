@@ -1,5 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 import { Platform } from 'react-native';
 
@@ -21,11 +21,12 @@ import type {
   RegistrationInput,
 } from '@/services/apiClient';
 
-type AuthStatus = 'loading' | 'restore-error' | 'signed-out' | 'signed-in';
+type AuthStatus = 'loading' | 'restore-error' | 'signed-out' | 'authenticating' | 'mfa-required' | 'signed-in';
 
 type AuthContextValue = {
   status: AuthStatus;
   user: AuthUser | null;
+  withAccessToken: <T>(operation: (accessToken: string) => Promise<T>) => Promise<T>;
   challenge: MfaChallenge | null;
   recoveryCodes: string[] | null;
   error: string | null;
@@ -50,6 +51,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [rememberSession, setRememberSession] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loginInFlight = useRef(false);
+  const mfaVerificationInFlight = useRef(false);
+  const refreshInFlight = useRef<Promise<AuthSessionResponse> | null>(null);
 
   const restoreSession = useCallback(async () => {
     setStatus('loading');
@@ -121,11 +125,24 @@ export function AuthProvider({ children }: PropsWithChildren) {
     if (Platform.OS === 'web') {
       throw new Error('Secure sign-in is available in the CETNova Android app, not the web preview.');
     }
+    if (loginInFlight.current) return;
+    loginInFlight.current = true;
     setError(null);
-    const nextChallenge = await requestLogin(identifier, password, rememberMe);
-    setChallenge(nextChallenge);
-    setRememberSession(rememberMe);
+    setChallenge(null);
     setRecoveryCodes(null);
+    setRememberSession(false);
+    setStatus('authenticating');
+    try {
+      const nextChallenge = await requestLogin(identifier, password, rememberMe);
+      setChallenge(nextChallenge);
+      setRememberSession(rememberMe);
+      setStatus('mfa-required');
+    } catch (loginError) {
+      setStatus('signed-out');
+      throw loginError;
+    } finally {
+      loginInFlight.current = false;
+    }
   }, []);
 
   const verifyMfa = useCallback(async (code: string) => {
@@ -133,34 +150,40 @@ export function AuthProvider({ children }: PropsWithChildren) {
       throw new Error('Secure sign-in is available in the CETNova Android app, not the web preview.');
     }
     if (!challenge) throw new Error('Your verification request expired. Please sign in again.');
+    if (mfaVerificationInFlight.current) return;
+    mfaVerificationInFlight.current = true;
     setError(null);
-    const result = await requestMfaVerification(challenge.challengeToken, code);
-    const nextTokens = { accessToken: result.accessToken, refreshToken: result.refreshToken };
+    try {
+      const result = await requestMfaVerification(challenge.challengeToken, code);
+      const nextTokens = { accessToken: result.accessToken, refreshToken: result.refreshToken };
 
-    if (rememberSession) {
-      try {
-        await SecureStore.setItemAsync(SESSION_STORAGE_KEY, JSON.stringify(nextTokens));
-      } catch (storageError) {
-        let revokeError: unknown = null;
+      if (rememberSession) {
         try {
-          await requestLogout(nextTokens.accessToken, nextTokens.refreshToken);
-        } catch (error) {
-          revokeError = error;
+          await SecureStore.setItemAsync(SESSION_STORAGE_KEY, JSON.stringify(nextTokens));
+        } catch (storageError) {
+          let revokeError: unknown = null;
+          try {
+            await requestLogout(nextTokens.accessToken, nextTokens.refreshToken);
+          } catch (error) {
+            revokeError = error;
+          }
+          const detail = errorMessage(storageError);
+          if (revokeError) {
+            throw new Error(`Secure session storage failed (${detail}), and the server could not confirm logout (${errorMessage(revokeError)}).`);
+          }
+          throw new Error(`Secure session storage failed (${detail}). The new server session was revoked.`);
         }
-        const detail = errorMessage(storageError);
-        if (revokeError) {
-          throw new Error(`Secure session storage failed (${detail}), and the server could not confirm logout (${errorMessage(revokeError)}).`);
-        }
-        throw new Error(`Secure session storage failed (${detail}). The new server session was revoked.`);
       }
-    }
 
-    setTokens(nextTokens);
-    setUser(result);
-    setChallenge(null);
-    setRememberSession(false);
-    setRecoveryCodes(result.backupCodes?.length ? result.backupCodes : null);
-    setStatus('signed-in');
+      setTokens(nextTokens);
+      setUser(result);
+      setChallenge(null);
+      setRememberSession(false);
+      setRecoveryCodes(result.backupCodes?.length ? result.backupCodes : null);
+      setStatus('signed-in');
+    } finally {
+      mfaVerificationInFlight.current = false;
+    }
   }, [challenge, rememberSession]);
 
   const clearRecoveryCodes = useCallback(() => setRecoveryCodes(null), []);
@@ -168,6 +191,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     setChallenge(null);
     setRememberSession(false);
     setError(null);
+    setStatus('signed-out');
   }, []);
 
   const register = useCallback(async (input: RegistrationInput) => {
@@ -202,9 +226,60 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
   }, [tokens]);
 
+  const withAccessToken = useCallback(async <T,>(
+    operation: (accessToken: string) => Promise<T>,
+  ): Promise<T> => {
+    if (!tokens) throw new Error('Your session expired. Please sign in again.');
+
+    try {
+      return await operation(tokens.accessToken);
+    } catch (requestError) {
+      if (!(requestError instanceof ApiError) || requestError.status !== 401) {
+        throw requestError;
+      }
+    }
+
+    let refreshRequest = refreshInFlight.current;
+    if (!refreshRequest) {
+      refreshRequest = refreshSession(tokens.refreshToken);
+      refreshInFlight.current = refreshRequest;
+    }
+    let refreshed: AuthSessionResponse;
+    try {
+      refreshed = await refreshRequest;
+    } catch (refreshError) {
+      if (isUnauthorized(refreshError)) {
+        await SecureStore.deleteItemAsync(SESSION_STORAGE_KEY);
+        setTokens(null);
+        setUser(null);
+        setChallenge(null);
+        setRecoveryCodes(null);
+        setRememberSession(false);
+        setStatus('signed-out');
+        throw new Error('Your session expired. Please sign in again.');
+      }
+      throw refreshError;
+    } finally {
+      if (refreshInFlight.current === refreshRequest) refreshInFlight.current = null;
+    }
+
+    const nextTokens = {
+      accessToken: refreshed.accessToken,
+      refreshToken: refreshed.refreshToken,
+    };
+    const storedSession = await SecureStore.getItemAsync(SESSION_STORAGE_KEY);
+    if (storedSession) {
+      await SecureStore.setItemAsync(SESSION_STORAGE_KEY, JSON.stringify(nextTokens));
+    }
+    setTokens(nextTokens);
+    setUser(refreshed);
+    return operation(nextTokens.accessToken);
+  }, [tokens]);
+
   const value = useMemo<AuthContextValue>(() => ({
     status,
     user,
+    withAccessToken,
     challenge,
     recoveryCodes,
     error,
@@ -219,6 +294,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }), [
     status,
     user,
+    withAccessToken,
     challenge,
     recoveryCodes,
     error,

@@ -2,6 +2,7 @@ import type { AuthUser } from './api'
 
 export interface ExportStudentOptions {
   batch?: string | number
+  classLevel?: string
   status?: string
   filename?: string
 }
@@ -10,7 +11,7 @@ export async function exportStudentsToExcel(
   students: AuthUser[],
   options: ExportStudentOptions = {}
 ) {
-  const { batch, status, filename } = options
+  const { batch, classLevel, status, filename } = options
 
   // Filter students based on batch and status if provided
   let filtered = [...students]
@@ -20,6 +21,9 @@ export async function exportStudentsToExcel(
   if (batch && batch !== 'All') {
     filtered = filtered.filter(s => String(s.batch) === String(batch))
   }
+  if (classLevel && classLevel !== 'All') {
+    filtered = filtered.filter(s => s.classLevel === classLevel)
+  }
 
   const formatStudentRow = (s: AuthUser) => {
     return {
@@ -28,6 +32,7 @@ export async function exportStudentsToExcel(
       'Student Unique No.': s.mhcetId || s._id || s.id || 'Pending',
       'Username': s.mhcetId || s.email || '',
       'Batch': s.batch ? `Batch ${s.batch}` : 'N/A',
+      'Class': s.classLevel || 'Not set',
       'Branch': s.branch || 'N/A',
       'Phone Number': s.phone || 'N/A',
       'Status': s.status ? (s.status.charAt(0).toUpperCase() + s.status.slice(1)) : 'Pending',
@@ -48,6 +53,7 @@ export async function exportStudentsToExcel(
     { wch: 20 }, // Student Unique No.
     { wch: 20 }, // Username
     { wch: 14 }, // Batch
+    { wch: 14 }, // Class
     { wch: 16 }, // Branch
     { wch: 16 }, // Phone Number
     { wch: 14 }, // Status
@@ -65,6 +71,7 @@ export async function exportStudentsToExcel(
         'Student Unique No.': '',
         'Username': '',
         'Batch': String(batch),
+        'Class': classLevel || '',
         'Branch': '',
         'Phone Number': '',
         'Status': '',

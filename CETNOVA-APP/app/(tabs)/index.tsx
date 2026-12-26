@@ -57,7 +57,7 @@ export default function HomeScreen() {
           <Text style={styles.heroLabel}>YOUR STUDENT SPACE</Text>
           <Text style={styles.heroTitle}>Everything in one place.</Text>
           <Text style={styles.heroDescription}>
-            Assigned examinations and results will appear here when the existing student APIs are connected.
+            Find exams assigned by your admin, take them on your phone, and keep your answers synced.
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -99,7 +99,7 @@ export default function HomeScreen() {
         </View>
 
         <Text style={styles.note}>
-          This app is being built as a companion to your existing CETNova account.
+          Assigned exams refresh automatically while you are using the app.
         </Text>
       </ScrollView>
     </SafeAreaView>

@@ -80,6 +80,22 @@ const loadQuestionOrder = (): string[] => {
   }
 }
 
+const parseStoredRecord = <T extends Record<string, unknown>>(value: string | null): T => {
+  if (!value) return {} as T
+  try {
+    const parsed = JSON.parse(value)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as T : {} as T
+  } catch {
+    return {} as T
+  }
+}
+
+const normalizeQuestionTimes = (value: Record<string, unknown>) => Object.fromEntries(
+  Object.entries(value)
+    .filter(([, seconds]) => Number.isInteger(Number(seconds)) && Number(seconds) >= 0 && Number(seconds) <= 36000)
+    .map(([questionId, seconds]) => [questionId, Number(seconds)]),
+)
+
 export default function TestInterface({ 
   onClose, 
   onBackRequest,
@@ -114,8 +130,8 @@ export default function TestInterface({
   pastAnswers?: Record<string, number>;
   pastResultData?: any;
   assignedAttempt?: StartedMockTest;
-  onAssignedSave?: (answers: Record<string, number>, timeSpent: number) => Promise<void>;
-  onAssignedSubmit?: (answers: Record<string, number>, timeSpent: number) => Promise<{ result?: TestResult }>;
+  onAssignedSave?: (answers: Record<string, number>, timeSpent: number, questionTimeSpent?: Record<string, number>) => Promise<void>;
+  onAssignedSubmit?: (answers: Record<string, number>, timeSpent: number, questionTimeSpent?: Record<string, number>) => Promise<{ result?: TestResult }>;
   onAssignedSubmitted?: () => Promise<void> | void;
   onAssignedRetake?: () => void;
 }) {
@@ -123,6 +139,15 @@ export default function TestInterface({
   const visitedQuestionsStorageKey = assignedAttempt
     ? `cet_assigned_visited_${assignedAttempt.attempt._id}`
     : `cet_test_visited_${mockTestId || examName}`
+  const questionTimeStorageKey = assignedAttempt
+    ? `cet_assigned_question_time_${assignedAttempt.attempt._id}`
+    : `cet_exam_question_time_${mockTestId || examName}`
+  const questionTimeSpentRef = useRef<Record<string, number>>({
+    ...normalizeQuestionTimes(parseStoredRecord<Record<string, unknown>>(sessionStorage.getItem(questionTimeStorageKey))),
+    ...normalizeQuestionTimes(assignedAttempt?.attempt.questionTimeSpent || {}),
+  })
+  const activeQuestionTimerRef = useRef<{ questionId: string; startedAt: number } | null>(null)
+  const questionTimingFinalizedRef = useRef(false)
   const [questions, setQuestions] = useState<Question[]>(() => assignedAttempt?.questions.map(normalizeQuestion) || [])
   const [loading, setLoading] = useState(!assignedAttempt)
   const [error, setError] = useState<string | null>(null)
@@ -133,13 +158,16 @@ export default function TestInterface({
       return Number.isInteger(savedIndex) && savedIndex >= 0 ? savedIndex : 0
     }
     const saved = localStorage.getItem('cet_exam_current_index')
-    return saved ? parseInt(saved, 10) : 0
+    const parsed = saved ? Number.parseInt(saved, 10) : 0
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0
   })
   const [answers, setAnswers] = useState<Record<string, number>>(() => {
     if (assignedAttempt) return assignedAttempt.attempt.answers || {}
     if (pastAnswers) return pastAnswers
-    const saved = localStorage.getItem('cet_exam_answers')
-    return saved ? JSON.parse(saved) : {}
+    const saved = parseStoredRecord<Record<string, unknown>>(localStorage.getItem('cet_exam_answers'))
+    return Object.fromEntries(Object.entries(saved)
+      .filter(([, value]) => Number.isInteger(Number(value)))
+      .map(([key, value]) => [key, Number(value)]))
   }) // questionId -> selected option index
   const [marked, setMarked] = useState<Record<string, boolean>>(() => {
     if (assignedAttempt) {
@@ -149,8 +177,10 @@ export default function TestInterface({
         return {}
       }
     }
-    const saved = localStorage.getItem('cet_exam_marked')
-    return saved ? JSON.parse(saved) : {}
+    const saved = parseStoredRecord<Record<string, unknown>>(localStorage.getItem('cet_exam_marked'))
+    return Object.fromEntries(Object.entries(saved)
+      .filter(([, value]) => typeof value === 'boolean')
+      .map(([key, value]) => [key, value]))
   })
   const [visitedQuestionIds, setVisitedQuestionIds] = useState<Set<string>>(() => {
     if (reviewMode) return new Set()
@@ -314,6 +344,54 @@ export default function TestInterface({
   const assignedReviewMode = Boolean(assignedAttempt && submitted && assignedReviewLoaded && !showResultPage && !showSuccessPage)
   const isReviewMode = reviewMode || submitted || assignedReviewMode
 
+  useEffect(() => {
+    if (questions.length > 0 && currentIndex >= questions.length) {
+      setCurrentIndex(questions.length - 1)
+    }
+  }, [currentIndex, questions.length])
+
+  const captureQuestionTimeSpent = (stop = false) => {
+    const active = activeQuestionTimerRef.current
+    if (active) {
+      const elapsedSeconds = Math.floor((Date.now() - active.startedAt) / 1000)
+      if (elapsedSeconds > 0) {
+        questionTimeSpentRef.current[active.questionId] =
+          (questionTimeSpentRef.current[active.questionId] || 0) + elapsedSeconds
+      }
+      activeQuestionTimerRef.current = stop
+        ? null
+        : { ...active, startedAt: Date.now() }
+    }
+    if (!questionTimingFinalizedRef.current) {
+      try {
+        sessionStorage.setItem(questionTimeStorageKey, JSON.stringify(questionTimeSpentRef.current))
+      } catch (storageError) {
+        console.warn('Could not persist question timing locally:', storageError)
+      }
+    }
+    return { ...questionTimeSpentRef.current }
+  }
+
+  const resumeQuestionTimer = () => {
+    const question = questions[currentIndex]
+    if (question?._id && !reviewMode && !submitted) {
+      activeQuestionTimerRef.current = { questionId: question._id, startedAt: Date.now() }
+    }
+  }
+
+  useEffect(() => {
+    if (reviewMode || submitted) {
+      activeQuestionTimerRef.current = null
+      return
+    }
+    const question = questions[currentIndex]
+    if (!question?._id) return
+    activeQuestionTimerRef.current = { questionId: question._id, startedAt: Date.now() }
+    return () => {
+      captureQuestionTimeSpent(true)
+    }
+  }, [currentIndex, questions, reviewMode, submitted, questionTimeStorageKey])
+
   // Full-screen guard — active only during the live exam (not review/result/loading)
   const examActive = !reviewMode && !submitted && !loading && !showResultPage && !showSuccessPage
   const { warningType, fullscreenSupported, timerPaused: guardTimerPaused, requestFullscreen, dismissFocusWarning } = useFullscreenGuard(examActive)
@@ -357,7 +435,7 @@ export default function TestInterface({
   // Start test when component mounts
   useEffect(() => {
     console.log('TestInterface mounted, questions loaded:', questions.length)
-  }, [])
+  }, [questions.length])
 
   const getQuestionResultState = (index: number) => {
     try {
@@ -449,10 +527,11 @@ export default function TestInterface({
     if (isSubmitting || submitted || reviewMode) return
     setIsSubmitting(true)
     setSubmitError(null)
+    const questionTimeSpent = captureQuestionTimeSpent(true)
     if (assignedAttempt) {
       try {
         if (!onAssignedSubmit) throw new Error('Assigned-test submission is unavailable. Return to the assigned tests and retry.')
-        const response = await onAssignedSubmit(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt))
+        const response = await onAssignedSubmit(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt), questionTimeSpent)
         const submittedResult = response.result || null
         setAssignedResult(submittedResult)
         if (submittedResult) {
@@ -497,9 +576,11 @@ export default function TestInterface({
             setAssignedReviewError(reviewError instanceof Error ? reviewError.message : 'Question-by-question review is temporarily unavailable.')
           })
         }
+        questionTimingFinalizedRef.current = true
         setSubmitted(true)
         sessionStorage.removeItem(`cet_assigned_marked_${assignedAttempt.attempt._id}`)
         sessionStorage.removeItem(`cet_assigned_question_${assignedAttempt.attempt._id}`)
+        sessionStorage.removeItem(questionTimeStorageKey)
         void Promise.resolve().then(() => onAssignedSubmitted?.()).catch(refreshError => {
           console.error('Failed to refresh assigned tests after submission:', refreshError)
         })
@@ -514,6 +595,7 @@ export default function TestInterface({
         }
       } catch (error) {
         console.error('Failed to submit assigned mock test:', error)
+        resumeQuestionTimer()
         if (autoExpirySubmitStartedRef.current) setExpiryNoticeVisible(false)
         setSubmitError(error instanceof Error ? error.message : 'Your test could not be submitted. Please try again.')
         setShowSubmitConfirm(true)
@@ -574,13 +656,16 @@ export default function TestInterface({
         duration: resultData.duration,
         subjectWiseScores: subjectWisePayload,
         answers: answers,
+        questionTimeSpent,
         questionIds: questions.map(question => question._id),
         correct: resultData.correct,
         incorrect: resultData.incorrect,
         unanswered: resultData.notAnswered,
         totalQuestions: resultData.total,
       })
+      questionTimingFinalizedRef.current = true
       sessionStorage.removeItem(submissionStorageKey)
+      sessionStorage.removeItem(questionTimeStorageKey)
       setSavedResultId(savedResult._id)
       setSubmitted(true)
 
@@ -612,6 +697,7 @@ export default function TestInterface({
       onResultSaved?.(savedResult)
     } catch (error) {
       console.error('Failed to save test result:', error)
+      resumeQuestionTimer()
       setResult(null)
       setSubmitted(false)
       setSubmitError(error instanceof Error ? error.message : 'Your test could not be submitted. Please try again.')
@@ -650,6 +736,10 @@ export default function TestInterface({
     reviewRequestIdRef.current += 1
     setExpiryNoticeVisible(false)
     setAnswers({})
+    questionTimeSpentRef.current = {}
+    activeQuestionTimerRef.current = null
+    questionTimingFinalizedRef.current = false
+    sessionStorage.removeItem(questionTimeStorageKey)
     setMarked({})
     setVisitedQuestionIds(new Set())
     setReviewQuestionsLoaded(false)
@@ -790,7 +880,7 @@ export default function TestInterface({
     let cancelled = false
     const save = async () => {
       try {
-        await onAssignedSave(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt))
+        await onAssignedSave(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt), captureQuestionTimeSpent())
         if (!cancelled) setAssignedSaveError(null)
       } catch (saveError) {
         if (!cancelled) {
@@ -808,7 +898,7 @@ export default function TestInterface({
   useEffect(() => {
     if (!assignedAttempt || !onAssignedSave || submitted) return
     const save = () => {
-      void onAssignedSave(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt)).catch(saveError => {
+      void onAssignedSave(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt), captureQuestionTimeSpent()).catch(saveError => {
         setAssignedSaveError(`Progress could not be saved. Check your connection and retry. ${saveError instanceof Error ? saveError.message : 'Please try again.'}`)
       })
     }
@@ -1319,7 +1409,7 @@ export default function TestInterface({
         || !window.confirm('Leave this test? Your progress will be saved and you can resume later.')) return
       try {
         if (!onAssignedSave) throw new Error('Progress saving is unavailable. Stay on this page and retry.')
-        await onAssignedSave(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt))
+        await onAssignedSave(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt), captureQuestionTimeSpent())
         onClose()
       } catch (saveError) {
         setAssignedSaveError(`Progress could not be saved. Stay on this page and retry. ${saveError instanceof Error ? saveError.message : 'Please try again.'}`)
@@ -1492,7 +1582,10 @@ export default function TestInterface({
                       onClick={() => openLightbox(currentQuestion.imageUrl!)}
                       style={{ cursor: 'pointer' }}
                     />
-                    <p className="test-image-hint">Click image to enlarge</p>
+                    <p className="test-image-hint">
+                      <span className="material-symbols-outlined" aria-hidden="true">zoom_in</span>
+                      Click image to enlarge
+                    </p>
                   </div>
                 )}
 

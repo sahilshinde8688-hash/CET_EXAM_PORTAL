@@ -10,6 +10,7 @@ import type { RegistrationInput } from '@/services/apiClient';
 
 const branches: RegistrationInput['branch'][] = ['Byculla', 'Worli', 'Prabhadevi'];
 const batches: RegistrationInput['batch'][] = [1, 2];
+const classLevels: RegistrationInput['classLevel'][] = ['Class 11', 'Class 12'];
 
 export default function RegisterScreen() {
   const { colors } = useAppTheme();
@@ -20,20 +21,21 @@ export default function RegisterScreen() {
   const [phone, setPhone] = useState('');
   const [branch, setBranch] = useState<RegistrationInput['branch'] | ''>('');
   const [batch, setBatch] = useState<RegistrationInput['batch'] | null>(null);
+  const [classLevel, setClassLevel] = useState<RegistrationInput['classLevel'] | ''>('');
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async () => {
-    if (!branch || !batch) {
-      setError('Choose your learning center and academic batch.');
+    if (!name.trim() || !email.trim() || !phone.trim() || !branch || !batch || !classLevel) {
+      setError('Complete all required fields before submitting.');
       return;
     }
 
     setLoading(true);
     setError(null);
     try {
-      await register({ name: name.trim(), email: email.trim(), phone: phone.trim(), branch, batch });
+      await register({ name: name.trim(), email: email.trim(), phone: phone.trim(), branch, batch, classLevel });
       setSubmitted(true);
     } catch (registrationError) {
       setError(registrationError instanceof Error ? registrationError.message : 'Unable to submit your request.');
@@ -112,11 +114,24 @@ export default function RegisterScreen() {
         ))}
       </View>
 
+      <Text style={styles.groupLabel}>Class</Text>
+      <View style={styles.choiceRow}>
+        {classLevels.map(value => (
+          <Choice
+            key={value}
+            label={value}
+            selected={classLevel === value}
+            onPress={() => setClassLevel(value)}
+            colors={colors}
+          />
+        ))}
+      </View>
+
       <AuthButton
         label="Submit account request"
         onPress={() => void submit()}
         loading={loading}
-        disabled={!name.trim() || !email.trim() || !phone.trim()}
+        disabled={!name.trim() || !email.trim() || !phone.trim() || !branch || !batch || !classLevel}
       />
       <AuthLink label="Already have an account? Sign in" onPress={() => router.replace('./login')} />
       <AuthNotice message="Account requests remain pending until approved by your CETNova administrator." />

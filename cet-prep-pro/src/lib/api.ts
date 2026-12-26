@@ -148,7 +148,6 @@ const fetch: typeof globalThis.fetch = async (input, init) => {
     `${apiPath}/auth/mfa/cancel`,
     `${apiPath}/auth/admin-mfa/verify`,
     `${apiPath}/auth/mfa/setup`,
-    `${apiPath}/auth/mfa/setup/skip`,
     `${apiPath}/auth/mfa/setup/verify`,
     `${apiPath}/auth/mfa/setup/cancel`,
     `${apiPath}/auth/mfa/disable`,
@@ -299,6 +298,7 @@ export interface AuthUser {
   phone?: string
   branch?: string
   branchId?: string | null
+  classLevel?: 'Class 11' | 'Class 12' | null
   examType?: string | null
   guardianEmail?: string | null
   parentResultEmailConsent?: boolean
@@ -325,7 +325,6 @@ export interface AdminMfaChallenge {
   challengeToken?: string
   expiresAt: string
   setupRequired: boolean
-  canSkipSetup?: boolean
   qrCodeDataUrl?: string
   manualSecret?: string
 }
@@ -359,7 +358,7 @@ export async function signin(email: string, password: string) {
   return { data }
 }
 
-export async function register(payload: { name: string; email: string; phone: string; branch: string; batch: number }) {
+export async function register(payload: { name: string; email: string; phone: string; branch: string; batch: number; classLevel: 'Class 11' | 'Class 12' }) {
   const res = await fetch(`${BASE}/auth/register`, {
     method: 'POST',
     credentials: 'include',
@@ -487,18 +486,6 @@ export const authAPI = {
     })
     await handle(res)
   },
-  skipAdminMfaSetup: async (challengeToken?: string): Promise<AuthUser> => {
-    const csrfToken = await ensureCsrfToken()
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (csrfToken) headers['X-CSRF-Token'] = csrfToken
-    const res = await fetch(`${BASE}/auth/mfa/setup/skip`, {
-      method: 'POST',
-      credentials: 'include',
-      headers,
-      body: JSON.stringify(challengeToken ? { challengeToken } : {}),
-    })
-    return await handle(res).then(response => response.json()) as AuthUser
-  },
   startAuthenticatorSetup: async (currentPassword: string): Promise<AuthenticatorSetup> => {
     const csrfToken = await ensureCsrfToken()
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -555,14 +542,14 @@ export const authAPI = {
     })
     return await handle(res).then(response => response.json()) as { success: boolean; message: string }
   },
-  register: async (name: string, email: string, phone: string, branch: string, batch: string | number) => {
+  register: async (name: string, email: string, phone: string, branch: string, batch: string | number, classLevel: 'Class 11' | 'Class 12') => {
     const numBatch = Number(batch)
     const cleanEmail = email.trim().toLowerCase()
     const cleanPhone = phone.trim()
     const res = await fetch(`${BASE}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name.trim(), email: cleanEmail, phone: cleanPhone, branch, batch: numBatch }),
+      body: JSON.stringify({ name: name.trim(), email: cleanEmail, phone: cleanPhone, branch, batch: numBatch, classLevel }),
     })
     const data = await handle(res).then(response => response.json())
     invalidateUserReadCache()
@@ -859,6 +846,7 @@ export const usersAPI = {
     search?: string
     branch?: string
     batch?: string
+    classLevel?: string
     refresh?: boolean
     signal?: AbortSignal
   } = {}) {
@@ -870,6 +858,7 @@ export const usersAPI = {
     if (options.search?.trim()) params.set('search', options.search.trim())
     if (options.branch && options.branch !== 'All') params.set('branch', options.branch)
     if (options.batch && options.batch !== 'All') params.set('batch', options.batch)
+    if (options.classLevel && options.classLevel !== 'All') params.set('classLevel', options.classLevel)
     const key = `users:page:${params.toString()}`
     return cachedRead(key, async signal => {
       const res = await fetch(`${BASE}/users?${params.toString()}`, {
@@ -1132,6 +1121,7 @@ export interface MockTest {
   title: string
   subject: string
   examType?: string | null
+  branchId?: string | null
   questions: number
   duration: number
   difficulty: 'Easy' | 'Medium' | 'Hard'
@@ -1163,6 +1153,7 @@ export type MockTestAssignment = {
   endDateTime: string
   duration: number
   attemptLimit: number | null
+  maxViolations?: number
   visibility: 'scheduled' | 'available' | 'draft'
   timeZone: string
   schedulingStatus: 'draft' | 'scheduled' | 'active' | 'expired' | 'cancelled'
@@ -1196,9 +1187,36 @@ export type MockTestAttempt = {
   score?: number | null
   totalMarks: number
   answers: Record<string, number>
+  questionTimeSpent?: Record<string, number>
   timeSpent: number
   questionIds: string[]
   optionOrders: Record<string, number[]>
+}
+
+export type MockTestFullscreenExitEvent = {
+  id: string
+  attemptId: string
+  assignmentId: string
+  studentId: string
+  studentName: string
+  examName: string
+  reason:
+    | 'app_background'
+    | 'app_foreground'
+    | 'system_ui_visible'
+    | 'screenshot_detected'
+    | 'screen_recording_detected'
+    | 'screen_recording_stopped'
+    | 'network_disconnected'
+    | 'network_reconnected'
+    | 'unexpected_exam_exit'
+  violationNumber: number | null
+  outsideSeconds: number
+  outsideExamSeconds: number
+  examStatus: string
+  autoSubmitted: boolean
+  occurredAt: string
+  receivedAt?: string
 }
 
 export type StartedMockTest = {
@@ -1230,6 +1248,7 @@ export interface TestResult {
     percentage: number
   }>
   answers?: Record<string, number>
+  questionTimeSpent?: Record<string, number>
   questionIds?: string[]
   correct?: number
   incorrect?: number
@@ -1383,6 +1402,35 @@ export interface TeacherExamReportListItem {
   status: 'processing' | 'ready'
 }
 
+export interface AdminExamResult extends TestResult {
+  userId: {
+    _id: string
+    name: string
+    email: string
+    mhcetId: string
+    branch: string
+  }
+  branch: string
+  startedAt: string | null
+  timeSpent: number
+  attemptStatus: string
+}
+
+export interface AdminExamResultsPage {
+  success: boolean
+  results: AdminExamResult[]
+  total: number
+  page: number
+  pageSize: number
+  summary: {
+    appeared: number
+    averageScore: number | null
+    highestScore: number | null
+    lowestScore: number | null
+    maximumMarks: number
+  }
+}
+
 export const examReportsAPI = {
   async list() {
     const res = await fetch(`${BASE}/admin/exam-reports`, { credentials: 'include', cache: 'no-store' })
@@ -1397,6 +1445,33 @@ export const examReportsAPI = {
       cache: 'no-store',
     })
     return await handle(res).then(response => response.json()) as { success: boolean; report: TeacherExamReport }
+  },
+  async getResults(assignmentId: string, options: {
+    page?: number
+    pageSize?: number
+    search?: string
+    branch?: string
+    minScore?: string
+    maxScore?: string
+    fromDate?: string
+    toDate?: string
+    sort?: 'latest' | 'oldest' | 'highest' | 'lowest' | 'name'
+  } = {}) {
+    const query = new URLSearchParams()
+    Object.entries(options).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') query.set(key, String(value))
+    })
+    const queryString = query.toString()
+    const suffix = queryString ? `?${queryString}` : ''
+    const res = await fetch(`${BASE}/admin/exam-reports/${encodeURIComponent(assignmentId)}/results${suffix}`, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+    return await handle(res).then(response => response.json()) as AdminExamResultsPage
+  },
+  getStreamUrl(assignmentId: string, branch?: string) {
+    const query = branch ? `?branch=${encodeURIComponent(branch)}` : ''
+    return `${BASE}/admin/exam-reports/${encodeURIComponent(assignmentId)}/stream${query}`
   },
   async regenerate(assignmentId: string) {
     const res = await fetch(`${BASE}/admin/exam-reports/${encodeURIComponent(assignmentId)}/regenerate`, {
@@ -1702,7 +1777,7 @@ export const testsAPI = {
     dashboardResultsCache.set(cacheKey, [result, ...current.filter(item => item._id !== result._id)])
   },
   
-  async submitResult(payload: { testName: string; subject: string; score: number; totalMarks: number; percentile: number; duration: number; subjectWiseScores?: any[]; answers?: Record<string, number>; questionIds?: string[]; mockTestId?: string; submissionKey: string; correct: number; incorrect: number; unanswered: number; totalQuestions: number; }) {
+  async submitResult(payload: { testName: string; subject: string; score: number; totalMarks: number; percentile: number; duration: number; subjectWiseScores?: any[]; answers?: Record<string, number>; questionTimeSpent?: Record<string, number>; questionIds?: string[]; mockTestId?: string; submissionKey: string; correct: number; incorrect: number; unanswered: number; totalQuestions: number; }) {
     const res = await fetch(`${BASE}/tests`, {
       method: 'POST',
       credentials: 'include',
@@ -2446,6 +2521,18 @@ export const mockTestAssignmentsAPI = {
     const res = await fetch(`${BASE}/admin/mock-tests/assignments/${encodeURIComponent(id)}/attempts`, { credentials: 'include' })
     return await handle(res).then(response => response.json()) as { success: boolean; attempts: MockTestAttempt[] }
   },
+  async getFullscreenExitEvents(after: string) {
+    const query = new URLSearchParams({ after })
+    const res = await fetch(`${BASE}/admin/mock-tests/fullscreen-exit-events?${query}`, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+    return await handle(res).then(response => response.json()) as {
+      success: boolean
+      events: MockTestFullscreenExitEvent[]
+      nextCursor: string
+    }
+  },
   async getStudentAssignments() {
     const res = await fetch(`${BASE}/student/mock-tests/assigned`, { credentials: 'include', cache: 'no-store' })
     return await handle(res).then(response => response.json()) as { success: boolean; assignments: MockTestAssignment[] }
@@ -2459,21 +2546,21 @@ export const mockTestAssignmentsAPI = {
     })
     return await handle(res).then(response => response.json()) as StartedMockTest
   },
-  async saveProgress(attemptId: string, answers: Record<string, number>, timeSpent: number) {
+  async saveProgress(attemptId: string, answers: Record<string, number>, timeSpent: number, questionTimeSpent?: Record<string, number>) {
     const res = await fetch(`${BASE}/student/mock-tests/attempts/${encodeURIComponent(attemptId)}/progress`, {
       method: 'PUT',
       credentials: 'include',
       headers: await jsonHeaders(),
-      body: JSON.stringify({ answers, timeSpent }),
+      body: JSON.stringify({ answers, timeSpent, questionTimeSpent }),
     })
     return await handle(res).then(response => response.json()) as { success: boolean; message: string; attempt: MockTestAttempt }
   },
-  async submit(attemptId: string, answers: Record<string, number>, timeSpent: number) {
+  async submit(attemptId: string, answers: Record<string, number>, timeSpent: number, questionTimeSpent?: Record<string, number>) {
     const res = await fetch(`${BASE}/student/mock-tests/attempts/${encodeURIComponent(attemptId)}/submit`, {
       method: 'POST',
       credentials: 'include',
       headers: await jsonHeaders(),
-      body: JSON.stringify({ answers, timeSpent }),
+      body: JSON.stringify({ answers, timeSpent, questionTimeSpent }),
     })
     return await handle(res).then(response => response.json()) as { success: boolean; message: string; result?: TestResult; attempt: MockTestAttempt }
   },

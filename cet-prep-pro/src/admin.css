@@ -181,6 +181,27 @@
   font-size: 20px;
 }
 
+.adb-nav-item .adb-nav-count {
+  min-width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--color-surface-secondary);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.adb-nav-item--active .adb-nav-count {
+  background: var(--color-on-primary);
+  color: var(--color-primary);
+}
+
 .adb-nav-item:hover:not(.adb-nav-item--active) {
   background-color: var(--color-surface);
   color: var(--color-text-primary);

@@ -15,7 +15,14 @@ const hasAdminPrivileges = (user) => user?.role === 'admin'
 const getAuthorizedAdminBranch = (user) => {
   if (!hasAdminPrivileges(user) || isSuperAdminUser(user)) return null
   const branch = String(user.branch || '').trim()
-  return ['Worli', 'Byculla'].includes(branch) ? branch : null
+  return ['Worli', 'Byculla', 'Prabhadevi'].includes(branch) ? branch : null
+}
+
+const canAdminAccessUser = (admin, targetUser) => {
+  if (!hasAdminPrivileges(admin)) return false
+  if (isSuperAdminUser(admin)) return true
+  const branch = getAuthorizedAdminBranch(admin)
+  return Boolean(branch && String(targetUser?.branch || '').trim() === branch)
 }
 
 module.exports = {
@@ -24,4 +31,5 @@ module.exports = {
   getEffectiveAdminRole,
   hasAdminPrivileges,
   getAuthorizedAdminBranch,
+  canAdminAccessUser,
 }

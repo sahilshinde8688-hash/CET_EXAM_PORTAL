@@ -34,6 +34,12 @@ export function downloadTestHistoryCSV(history: TestHistoryCsvRecord[], candidat
     'Duration (min)',
   ]
 
+  const csvField = (value: unknown) => {
+    let text = String(value ?? '')
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
+    return `"${text.replace(/"/g, '""')}"`
+  }
+
   const rows = history.map(t => {
     const d = new Date(t.attemptedAt)
     const dateStr = d.toLocaleDateString()
@@ -44,10 +50,10 @@ export function downloadTestHistoryCSV(history: TestHistoryCsvRecord[], candidat
     const durationMin = Math.round((Number(t.duration) || 0) / 60)
 
     return [
-      `"${(t.testName || 'Mock Test').replace(/"/g, '""')}"`,
-      `"${(t.subject || 'General').replace(/"/g, '""')}"`,
-      `"${dateStr}"`,
-      `"${timeStr}"`,
+      csvField(t.testName || 'Mock Test'),
+      csvField(t.subject || 'General'),
+      csvField(dateStr),
+      csvField(timeStr),
       score,
       totalMarks,
       pct,
@@ -115,7 +121,7 @@ export function downloadSingleTestReport(
         const p = Number(item.percentage || (m ? (s / m) * 100 : 0))
         return `
           <tr>
-            <td>${item.subject || 'General'}</td>
+            <td>${escapeHtml(String(item.subject || 'General'))}</td>
             <td>${s}/${m}</td>
             <td>${p.toFixed(1)}%</td>
             <td><span class="mini-bar"><span style="width: ${Math.min(p, 100)}%"></span></span></td>
@@ -148,7 +154,7 @@ export function downloadSingleTestReport(
 <html>
 <head>
   <meta charset="UTF-8" />
-  <title>${examName} - Detailed Performance Report</title>
+  <title>${escapeHtml(examName)} - Detailed Performance Report</title>
   <style>
     :root {
       --color-background: #F4F4F6;
@@ -653,7 +659,7 @@ export function downloadSingleTestReport(
 
     <div class="heading-row">
       <div>
-        <h1>${examName}</h1>
+        <h1>${escapeHtml(examName)}</h1>
       </div>
       <div class="right-meta">
         <div>Official Examination Scorecard</div>
@@ -663,14 +669,14 @@ export function downloadSingleTestReport(
 
     <div class="candidate-bar">
       <div class="candidate-left">
-        <div class="avatar">${candidateName.charAt(0).toUpperCase() || 'S'}</div>
+        <div class="avatar">${escapeHtml(candidateName.charAt(0).toUpperCase() || 'S')}</div>
         <div>
           <p class="candidate-name">Candidate Details</p>
-          <div class="candidate-text">${candidateName}</div>
+          <div class="candidate-text">${escapeHtml(candidateName)}</div>
           <div class="candidate-detail">
-            <span>Roll Number: ${rollNumber}</span>
+            <span>Roll Number: ${escapeHtml(rollNumber)}</span>
             <span>•</span>
-            <span>Exam Name: ${examName}</span>
+            <span>Exam Name: ${escapeHtml(examName)}</span>
           </div>
         </div>
       </div>
@@ -861,7 +867,7 @@ export function downloadCompleteSolutionBooklet(
 <html>
 <head>
   <meta charset="utf-8"/>
-  <title>${examName} - Solutions Booklet</title>
+  <title>${escapeHtml(examName)} - Solutions Booklet</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: var(--color-text-primary); max-width: 900px; margin: 0 auto; padding: 32px 20px; background: #ffffff; }
     .header { background: #fff; border: 1px solid var(--color-border); border-radius: 12px; padding: 24px; margin-bottom: 24px; text-align: center; }
@@ -888,7 +894,7 @@ export function downloadCompleteSolutionBooklet(
 <body>
   <div class="header">
     <h1 style="margin:0 0 6px; color:var(--color-primary);">CET NOVA</h1>
-    <h2 style="margin:0 0 6px; color:var(--color-text-primary);">${examName} - Complete Solutions Booklet</h2>
+    <h2 style="margin:0 0 6px; color:var(--color-text-primary);">${escapeHtml(examName)} - Complete Solutions Booklet</h2>
     <p style="margin:0; color:var(--color-text-primary); font-size:14px;">Total Questions: ${questions.length} • Generated on ${new Date().toLocaleDateString()}</p>
     <div style="margin-top:16px;">
       <button onclick="window.print()" style="padding:8px 20px; background:var(--color-primary); color:#fff; border:none; border-radius:6px; cursor:pointer; font-weight:600;">Print Report</button>
@@ -975,7 +981,7 @@ export function exportQuestionBankHTML(questions: Question[], title = 'CET Quest
 <html>
 <head>
   <meta charset="utf-8"/>
-  <title>${title} - CET NOVA</title>
+  <title>${escapeHtml(title)} - CET NOVA</title>
   <style>
     body { font-family: 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: var(--color-text-primary); max-width: 960px; margin: 0 auto; padding: 32px 24px; background: #ffffff; }
     .header { background: #fff; border: 1px solid var(--color-border); border-radius: 12px; padding: 24px; margin-bottom: 24px; text-align: center; }

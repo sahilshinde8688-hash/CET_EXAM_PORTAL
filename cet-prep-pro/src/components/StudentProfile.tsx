@@ -21,7 +21,7 @@ export default function StudentProfile({ studentId, onBack }: Props) {
   const [photoUploading, setPhotoUploading] = useState(false)
   const [photoError, setPhotoError] = useState('')
   const [showEditModal, setShowEditModal] = useState(false)
-  const [editForm, setEditForm] = useState({ name: '', email: '', phone: '', branch: '', batch: '' })
+  const [editForm, setEditForm] = useState({ name: '', email: '', phone: '', branch: '', batch: '', classLevel: '' })
   const [editSaving, setEditSaving] = useState(false)
   const [editMsg, setEditMsg] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -256,6 +256,7 @@ export default function StudentProfile({ studentId, onBack }: Props) {
       phone: student.phone || '',
       branch: student.branch || '',
       batch: student.batch?.toString() || '',
+      classLevel: student.classLevel || '',
     })
     setEditMsg('')
     setShowEditModal(true)
@@ -267,8 +268,11 @@ export default function StudentProfile({ studentId, onBack }: Props) {
     setEditMsg('')
     try {
       const batch = editForm.batch.trim() ? Number(editForm.batch) : undefined
+      const classLevel = editForm.classLevel === 'Class 11' || editForm.classLevel === 'Class 12'
+        ? editForm.classLevel
+        : null
       if (batch !== undefined && !Number.isSafeInteger(batch)) {
-        setEditMsg('Batch must be a whole number, such as 2026.')
+        setEditMsg('Batch must be a whole number.')
         return
       }
       const id = student._id || student.id || studentId
@@ -278,8 +282,9 @@ export default function StudentProfile({ studentId, onBack }: Props) {
         phone: editForm.phone,
         branch: editForm.branch,
         batch,
+        classLevel,
       })
-      setStudent(current => current ? { ...current, ...editForm, batch } : current)
+      setStudent(current => current ? { ...current, ...editForm, batch, classLevel } : current)
       setEditMsg('Profile updated successfully!')
       setTimeout(() => setShowEditModal(false), 1200)
     } catch (error) {
@@ -390,7 +395,20 @@ export default function StudentProfile({ studentId, onBack }: Props) {
                 </div>
                 <div className="sp-edit-row">
                   <label>Batch</label>
-                  <input type="text" value={editForm.batch} onChange={e => setEditForm({ ...editForm, batch: e.target.value })} placeholder="e.g. 2026" />
+                  <select value={editForm.batch} onChange={e => setEditForm({ ...editForm, batch: e.target.value })}>
+                    <option value="">Batch not set</option>
+                    <option value="1">Batch 1</option>
+                    <option value="2">Batch 2</option>
+                    {editForm.batch && editForm.batch !== '1' && editForm.batch !== '2'
+                      ? <option value={editForm.batch}>Batch {editForm.batch}</option>
+                      : null}
+                  </select>
+                  <label>Class</label>
+                  <select value={editForm.classLevel} onChange={e => setEditForm({ ...editForm, classLevel: e.target.value })}>
+                    <option value="">Class not set</option>
+                    <option value="Class 11">Class 11</option>
+                    <option value="Class 12">Class 12</option>
+                  </select>
                 </div>
               </div>
               {editMsg && <p className={`sp-edit-msg ${editMsg.includes('success') ? 'sp-edit-msg--success' : 'sp-edit-msg--error'}`}>{editMsg}</p>}

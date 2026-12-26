@@ -23,7 +23,6 @@ export default function LoginScreen() {
     setError(null);
     try {
       await beginLogin(identifier.trim(), password, rememberMe);
-      router.push('./mfa');
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : 'Unable to sign in. Please try again.');
     } finally {

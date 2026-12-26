@@ -2,7 +2,9 @@ import { lazy, startTransition, Suspense, useCallback, useEffect, useRef, useSta
 import type { Chart as ChartInstance } from 'chart.js'
 import { adminDashboardAPI, authAPI, session, usersAPI, AuthUser, type TestResult } from '../lib/api'
 import { BRAND_COLORS, THEME_CHANGE_EVENT } from '../theme'
+import ThemeToggle from './ThemeToggle'
 import { supabase } from '../lib/supabaseClient'
+import ExamIntegrityAlerts from './ExamIntegrityAlerts'
 const StudentProfile = lazy(() => import('./StudentProfile'))
 const TestInterface = lazy(() => import('./TestInterface'))
 const QuestionBank = lazy(() => import('./QuestionBank'))
@@ -68,6 +70,7 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const [resending, setResending] = useState<string | null>(null)
   const [uploading, setUploading] = useState<string | null>(null)
+  const [updatingClass, setUpdatingClass] = useState<string | null>(null)
   const [toast, setToast] = useState('')
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -75,6 +78,7 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
   const [branchFilter, setBranchFilter] = useState(
     isSuperAdmin ? 'All' : (admin?.branch || 'All')
   )
+  const [classFilter, setClassFilter] = useState('All')
   const [batchFilter, setBatchFilter] = useState('All')
   const [studentPage, setStudentPage] = useState(1)
   const [studentTotal, setStudentTotal] = useState(0)
@@ -94,6 +98,10 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
     return () => window.clearTimeout(timer)
   }, [search])
 
+  useEffect(() => {
+    setStudentPage(1)
+  }, [branchFilter, batchFilter, classFilter])
+
   const fetchStudents = useCallback(async (refresh = false, active: () => boolean = () => true, signal?: AbortSignal) => {
     try {
       setLoading(true)
@@ -103,6 +111,7 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
         search: debouncedSearch,
         branch: branchFilter,
         batch: batchFilter,
+        classLevel: classFilter,
         status: 'approved',
         refresh,
         signal,
@@ -116,7 +125,7 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
     } finally {
       if (active()) setLoading(false)
     }
-  }, [studentPage, debouncedSearch, branchFilter, batchFilter])
+  }, [studentPage, debouncedSearch, branchFilter, batchFilter, classFilter])
 
   useEffect(() => {
     let active = true
@@ -152,7 +161,11 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
     }
   }, [fetchStudents])
 
-  const distinctBatches = Array.from(new Set(students.map(s => s.batch).filter(Boolean))).sort()
+  const distinctBatches = Array.from(new Set([
+    '1',
+    '2',
+    ...students.map(s => String(s.batch || '')).filter(Boolean),
+  ])).sort((left, right) => Number(left) - Number(right))
 
   const handleExportExcel = async () => {
     try {
@@ -160,6 +173,7 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
       const allApprovedStudents = await usersAPI.getAll('approved')
       const exportable = allApprovedStudents.filter(student =>
         (batchFilter === 'All' || String(student.batch) === String(batchFilter))
+        && (classFilter === 'All' || student.classLevel === classFilter)
         && (branchFilter === 'All' || student.branch === branchFilter)
         && (!search.trim()
           || student.name.toLowerCase().includes(search.trim().toLowerCase())
@@ -168,6 +182,7 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
       )
       await exportStudentsToExcel(exportable, {
         batch: batchFilter === 'All' ? undefined : batchFilter,
+        classLevel: classFilter === 'All' ? undefined : classFilter,
         status: 'approved',
       })
       showToast('📥 Students Excel file downloaded successfully!')
@@ -201,6 +216,21 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
       showToast(`❌ ${e instanceof Error ? e.message : 'Photo upload failed'}`)
     } finally {
       setUploading(null)
+    }
+  }
+
+  const handleClassChange = async (studentId: string, classLevel: 'Class 11' | 'Class 12' | null) => {
+    setUpdatingClass(studentId)
+    try {
+      await usersAPI.updateStudent(studentId, { classLevel })
+      setStudents(prev => prev.map(student =>
+        student._id === studentId ? { ...student, classLevel } : student
+      ))
+      showToast(classLevel ? `Class updated to ${classLevel}.` : 'Class cleared.')
+    } catch (e: unknown) {
+      showToast(`❌ ${e instanceof Error ? e.message : 'Failed to update class'}`)
+    } finally {
+      setUpdatingClass(null)
     }
   }
 
@@ -249,7 +279,7 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
             title="Download Excel file of students batch-wise"
           >
             <span className="material-symbols-outlined">table_view</span>
-            Export Excel {batchFilter !== 'All' ? `(Batch ${batchFilter})` : 'Batch-wise'}
+            Export Excel {classFilter !== 'All' ? `(${classFilter}${batchFilter !== 'All' ? `, Batch ${batchFilter}` : ''})` : batchFilter !== 'All' ? `(Batch ${batchFilter})` : 'Batch-wise'}
           </button>
           <button
             type="button"
@@ -271,6 +301,11 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
             {distinctBatches.map(b => (
               <option key={b} value={b}>Batch {b}</option>
             ))}
+          </select>
+          <select className="rs2-select" value={classFilter} onChange={e => setClassFilter(e.target.value)} title="Filter by class">
+            <option value="All">All Classes</option>
+            <option value="Class 11">Class 11</option>
+            <option value="Class 12">Class 12</option>
           </select>
           <select className="rs2-select" value={branchFilter} onChange={e => setBranchFilter(e.target.value)} disabled={!isSuperAdmin}>
             {isSuperAdmin && <option value="All">All Branches</option>}
@@ -307,6 +342,7 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
                 <th className="rr-th">EMAIL ADDRESS</th>
                 <th className="rr-th">MHT-CET ID</th>
                 <th className="rr-th">BRANCH</th>
+                <th className="rr-th">CLASS / BATCH</th>
                 <th className="rr-th">REGISTERED ON</th>
                 <th className="rr-th rr-th--right">ACTIONS</th>
               </tr>
@@ -361,6 +397,27 @@ function RegisteredStudents({ onViewProfile, admin }: { onViewProfile: (id: stri
                       <span className="rs2-mhcet-id">{s.mhcetId || '—'}</span>
                     </td>
                     <td className="rr-td"><span className="rr-branch-badge">{s.branch}</span></td>
+                    <td className="rr-td">
+                      <select
+                        className="rs2-select"
+                        value={s.classLevel || ''}
+                        disabled={updatingClass === s._id}
+                        title="Select student class"
+                        onClick={e => e.stopPropagation()}
+                        onChange={e => {
+                          const value = e.target.value
+                          void handleClassChange(
+                            s._id,
+                            value === 'Class 11' || value === 'Class 12' ? value : null,
+                          )
+                        }}
+                      >
+                        <option value="">Class not set</option>
+                        <option value="Class 11">Class 11</option>
+                        <option value="Class 12">Class 12</option>
+                      </select>
+                      <p className="rr-time">Batch {s.batch || '—'}</p>
+                    </td>
                     <td className="rr-td">
                       <p className="rr-date">{dt.date}</p>
                       <p className="rr-time">{dt.time}</p>
@@ -1044,6 +1101,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
     return () => window.removeEventListener(THEME_CHANGE_EVENT, handleThemeChange)
   }, [])
   const [currentAdmin, setCurrentAdmin] = useState<AuthUser | null>(() => session.get<AuthUser>())
+  const [pendingRegistrationCount, setPendingRegistrationCount] = useState(0)
   const [dashboardBranch, setDashboardBranch] = useState('All')
   const [adminProfileForm, setAdminProfileForm] = useState({ name: '', email: '', phone: '' })
   const [adminProfileSaving, setAdminProfileSaving] = useState(false)
@@ -1053,6 +1111,52 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
   const [adminPhotoRemoving, setAdminPhotoRemoving] = useState(false)
   const isSuperAdmin = currentAdmin?.role === 'admin'
     && currentAdmin.adminRole === 'Super Admin'
+
+  useEffect(() => {
+    if (!currentAdmin) return
+    let active = true
+    let refreshTimer: number | undefined
+    const controller = new AbortController()
+
+    const loadPendingCount = async (refresh = false) => {
+      try {
+        const stats = await usersAPI.stats({
+          branch: isSuperAdmin ? 'All' : currentAdmin.branch,
+          refresh,
+          signal: controller.signal,
+        })
+        if (active) setPendingRegistrationCount(stats.pending)
+      } catch (error) {
+        if (active && !(error instanceof DOMException && error.name === 'AbortError')) {
+          console.error('Failed to load pending registration count:', error)
+        }
+      }
+    }
+    const scheduleRefresh = () => {
+      if (refreshTimer !== undefined) window.clearTimeout(refreshTimer)
+      refreshTimer = window.setTimeout(() => {
+        usersAPI.invalidateCache()
+        void loadPendingCount(true)
+      }, 250)
+    }
+
+    void loadPendingCount()
+    window.addEventListener('cet:registration', scheduleRefresh)
+    window.addEventListener('storage', scheduleRefresh)
+    const channel = supabase
+      .channel('sidebar_pending_registrations')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, scheduleRefresh)
+      .subscribe()
+
+    return () => {
+      active = false
+      controller.abort()
+      if (refreshTimer !== undefined) window.clearTimeout(refreshTimer)
+      window.removeEventListener('cet:registration', scheduleRefresh)
+      window.removeEventListener('storage', scheduleRefresh)
+      void supabase.removeChannel(channel)
+    }
+  }, [currentAdmin, isSuperAdmin])
 
   const changeView = (nextView: AdminView) => {
     setMobileMenuOpen(false)
@@ -1687,7 +1791,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
           onHome={() => onNavigate?.('landing')}
         />
       ) : (
-        <div className={`adb-root${viewProfileId ? ' adb-root--profile' : ''}`}>
+        <div className={`adb-root${viewProfileId ? ' adb-root--profile' : ''}${view === 'analytics' ? ' adb-root--analytics' : ''}`}>
           {/* Mobile Sidebar Backdrop */}
           {mobileMenuOpen && (
             <div
@@ -1726,6 +1830,8 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
               {NAV.map(item => (
                 <a key={item.label} href="#"
                   className={`adb-nav-item${view === item.view ? ' adb-nav-item--active' : ''}`}
+                  aria-label={item.label}
+                  title={item.label}
                   onClick={e => {
                     e.preventDefault()
                     if (item.label === 'Settings') {
@@ -1737,6 +1843,11 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                 >
                   <span className="material-symbols-outlined">{item.icon}</span>
                   <span>{item.label}</span>
+                  {item.view === 'registrations' && pendingRegistrationCount > 0 && (
+                    <span className="adb-nav-count" aria-label={`${pendingRegistrationCount} pending registrations`}>
+                      {pendingRegistrationCount}
+                    </span>
+                  )}
                 </a>
               ))}
             </nav>
@@ -1783,6 +1894,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                 <span className="adb-topbar-sub">{topbarTitle}</span>
               </div>
               <div className="adb-topbar-right" style={{ position: 'relative' }}>
+                <ThemeToggle />
                 <button
                   type="button"
                   className="adb-icon-btn"
@@ -1806,6 +1918,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                 <button
                   type="button"
                   className="adb-icon-btn"
+                  style={{ position: 'relative' }}
                   title="Notifications"
                   onClick={() => setShowNotifications(prev => !prev)}
                 >
@@ -1919,6 +2032,8 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                       </div>
                     ))}
                   </div>
+
+                  <ExamIntegrityAlerts />
 
                   {/* Chart + Activity */}
                   <div className="adb-mid">

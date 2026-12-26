@@ -1,0 +1,253 @@
+{
+  "planHash": "bb5781f4aa9af0ae68ac0259be088f40604f0466ee6c5a85408ecd02989776dc",
+  "phase": "standalone",
+  "recordedAtUtc": "2026-12-25T16:02:22.9932003Z",
+  "retryCount": 0,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": true,
+    "setupDurationMs": 0,
+    "setupFailureOutput": null,
+    "assertions": [
+      {
+        "name": "npm-ci-reproducibility",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": false,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 1,
+        "outputSample": "npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\nnpm error code EUSAGE\r\nnpm error\r\nnpm error \u0060npm ci\u0060 can only install packages when your package.json and package-lock.json or npm-shrinkwrap.json are in sync. Please update your lock file with \u0060npm install\u0060 before continuing.\r\nnpm error\r\nnpm error Missing: react-native-gesture-handler@3.5.2 from lock file\r\nnpm error Missing: @types/react-test-renderer@19.3.1 from lock file\r\nnpm error Missing: @react-native/metro-config@0.89.1 from lock file\r\nnpm error Missing: @react-native/js-polyfills@0.89.1 from lock file\r\nnpm error Missing: @react-native/metro-babel-transformer@0.89.1 from lock file\r\nnpm error Missing: @react-native/babel-preset@0.89.1 from lock file\r\nnpm error Missing: flow-parser@0.336.0 from lock file\r\nnpm error Missing: @babel/plugin-transform-react-jsx-self@7.29.7 from lock file\r\nnpm error Missing: @babel/plugin-transform-react-jsx-source@7.29.7 from lock file\r\nnpm error Missing: @babel/plugin-transform-unicode-property-regex@7.29.17 from lock file\r\nnpm error Missing: @react-native/babel-plugin-codegen@0.89.1 from lock file\r\nnpm error Missing: flow-parser@0.336.0 from lock file\r\nnpm error Missing: @react-native/codegen@0.89.1 from lock file\r\nnpm error Missing: flow-estree@0.336.0 from lock file\r\nnpm error Missing: flow-estree@0.336.0 from lock file\r\nnpm error\r\nnpm error Clean install a project\r\nnpm error\r\nnpm error Usage:\r\nnpm error npm ci\r\nnpm error\r\nnpm error Options:\r\nnpm error [--install-strategy \u003Choisted|nested|shallow|linked\u003E] [--legacy-bundling]\r\nnpm error [--global-style] [--omit \u003Cdev|optional|peer\u003E [--omit \u003Cdev|optional|peer\u003E ...]]\r\nnpm error [--include \u003Cprod|dev|optional|peer\u003E [--include \u003Cprod|dev|optional|peer\u003E ...]]\r\nnpm error [--strict-peer-deps] [--foreground-scripts] [--ignore-scripts]\r\nnpm error [--allow-directory \u003Call|none|root\u003E] [--allow-file \u003Call|none|root\u003E]\r\nnpm error [--allow-git \u003Call|none|root\u003E] [--allow-remote \u003Call|none|root\u003E] [--no-audit]\r\nnpm error [--no-bin-links] [--no-fund] [--dry-run]\r\nnpm error [-w|--workspace \u003Cworkspace-name\u003E [-w|--workspace \u003Cworkspace-name\u003E ...]]\r\nnpm error [--workspaces] [--include-workspace-root] [--install-links]\r\nnpm error\r\nnpm error   --install-strategy\r\nnpm error     Sets the strategy for installing packages in node_modules.\r\nnpm error\r\nnpm error   --legacy-bundling\r\nnpm error     Instead of hoisting package installs in \u0060node_modules\u0060, install packages\r\nnpm error\r\nnpm error   --global-style\r\nnpm error     Only install direct dependencies in the top level \u0060node_modules\u0060,\r\nnpm error\r\nnpm error   --omit\r\nnpm error     Dependency types to omit from the installation tree on disk.\r\nnpm error\r\nnpm error   --include\r\nnpm error     Option that allows for defining which types of dependencies to install.\r\nnpm error\r\nnpm error   --strict-peer-deps\r\nnpm error     If set to \u0060true\u0060, and \u0060--legacy-peer-deps\u0060 is not set, then _any_\r\nnpm error\r\nnpm error   --foreground-scripts\r\nnpm error     Run all build scripts (ie, \u0060preinstall\u0060, \u0060install\u0060, and\r\nnpm error\r\nnpm error   --ignore-scripts\r\nnpm error     If true, npm does not run scripts specified in package.json files.\r\nnpm error\r\nnpm error   --allow-directory\r\nnpm error     Limits the ability for npm to install dependencies from directories.\r\nnpm error\r\nnpm error   --allow-file\r\nnpm error     Limits the ability for npm to install dependencies from tarball files.\r\nnpm error\r\nnpm error   --allow-git\r\nnpm error     Limits the ability for npm to fetch dependencies from git references.\r\nnpm error\r\nnpm error   --allow-remote\r\nnpm error     Limits the ability for npm to fetch dependencies from urls.\r\nnpm error\r\nnpm error   --audit\r\nnpm error     When \u0022true\u0022 submit audit reports alongside the current npm command to the\r\nnpm error\r\nnpm error   --bin-links\r\nnpm error     Tells npm to create symlinks (or \u0060.cmd\u0060 shims on Windows) for package\r\nnpm error\r\nnpm error   --fund\r\nnpm error     When \u0022true\u0022 displays the message at the end of each \u0060npm install\u0060\r\nnpm error\r\nnpm error  \n\u2026[truncated]",
+        "durationMs": 7479
+      },
+      {
+        "name": "expo-typecheck",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\n\u003E cetnova-app@1.0.0 typecheck\r\n\u003E tsc --noEmit\r\n\r\n",
+        "durationMs": 9927
+      },
+      {
+        "name": "tests-pass",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm. See \u0060npm help npmrc\u0060 for supported config options.\r\n\r\n\u003E cetnova-app@1.0.0 test\r\n\u003E vitest run\r\n\r\n\r\n RUN  v4.1.12 C:/Users/Sahil/Downloads/CET PORTAL/CETNOVA-APP\r\n\r\n\r\n Test Files  1 passed (1)\r\n      Tests  3 passed (3)\r\n   Start at  21:30:16\r\n   Duration  1.04s (transform 147ms, setup 0ms, import 166ms, tests 160ms, environment 0ms)\r\n\r\n",
+        "durationMs": 4393,
+        "testResults": {
+          "testFramework": "vitest",
+          "runnerDetectedFrom": "package_json",
+          "testsTotal": 3,
+          "testsPassed": 3,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": false
+        }
+      },
+      {
+        "name": "expo-android-export",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "Starting Metro Bundler\r\n\r\nAndroid Bundled 30833ms node_modules\\expo-router\\entry.js (1257 modules)\r\n\r\n\u203A Assets (46):\r\nnode_modules\\@expo-google-fonts\\material-symbols\\400Regular\\MaterialSymbols_400Regular.ttf (976KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\AntDesign.ttf (130KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Entypo.ttf (66KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\EvilIcons.ttf (13KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Feather.ttf (56KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome.ttf (166KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome5_Brands.ttf (134KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome5_Regular.ttf (34KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome5_Solid.ttf (203KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome6_Brands.ttf (209KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome6_Regular.ttf (68KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome6_Solid.ttf (424KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Fontisto.ttf (314KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Foundation.ttf (57KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Ionicons.ttf (390KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\MaterialCommunityIcons.ttf (1.3MB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\MaterialIcons.ttf (357KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Octicons.ttf (69KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\SimpleLineIcons.ttf (54KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Zocial.ttf (26KB)\r\nnode_modules\\expo-router\\assets\\arrow_down.png (9.5KB)\r\nnode_modules\\expo-router\\assets\\arrow_right.xml (307B)\r\nnode_modules\\expo-router\\assets\\checkmark.xml (312B)\r\nnode_modules\\expo-router\\assets\\error.png (469B)\r\nnode_modules\\expo-router\\assets\\file.png (138B)\r\nnode_modules\\expo-router\\assets\\forward.png (188B)\r\nnode_modules\\expo-router\\assets\\pkg.png (364B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\back-icon-mask.png (653B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\back-icon.png (4 variations | 152B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\clear-icon.png (4 variations | 425B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\close-icon.png (4 variations | 235B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\search-icon.png (4 variations | 599B)\r\nnode_modules\\expo-router\\assets\\sitemap.png (465B)\r\nnode_modules\\expo-router\\assets\\unmatched.png (4.8KB)\r\n\r\n\u203A android bundles (1):\r\n_expo/static/js/android/entry-e6352aaa96a4551972ac0db681a6f593.hbc (3.6MB)\r\n\r\n\u203A Files (1):\r\nmetadata.json (3.1KB)\r\n\r\nExported: .expo/runtime-validation/android\r\n",
+        "durationMs": 43400
+      },
+      {
+        "name": "expo-web-export",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "Starting Metro Bundler\r\n\r\nServer rendering is enabled. Learn more: https://docs.expo.dev/router/web/server-rendering/\r\n\u03BB Bundled 61604ms node_modules\\expo\\node_modules\\@expo\\cli\\node_modules\\@expo\\router-server\\node\\render.js (954 modules)\r\nWeb Bundled 62972ms node_modules\\expo-router\\entry.js (917 modules)\r\n\u03BB Bundled 540ms node_modules\\expo\\node_modules\\@expo\\cli\\node_modules\\@expo\\router-server\\node\\render.js (1 module)\r\n\r\n\u203A Assets (37):\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\AntDesign.3f78af31cca60105799838a1a7a59fbd.ttf (130KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Entypo.31b5ffea3daddc69dd01a1f3d6cf63c5.ttf (66KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\EvilIcons.140c53a7643ea949007aa9a282153849.ttf (13KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Feather.ca4b48e04dc1ce10bfbddb262c8b835f.ttf (56KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome.b06871f281fee6b241d60582ae9369b9.ttf (166KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome5_Brands.3b89dd103490708d19a95adcae52210e.ttf (134KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome5_Regular.1f77739ca9ff2188b539c36f30ffa2be.ttf (34KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome5_Solid.605ed7926cf39a2ad5ec2d1f9d391d3d.ttf (203KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome6_Brands.56c8d80832e37783f12c05db7c8849e2.ttf (209KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome6_Regular.370dd5af19f8364907b6e2c41f45dbbf.ttf (68KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\FontAwesome6_Solid.adec7d6f310bc577f05e8fe06a5daccf.ttf (424KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Fontisto.b49ae8ab2dbccb02c4d11caaacf09eab.ttf (314KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Foundation.e20945d7c929279ef7a6f1db184a4470.ttf (57KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Ionicons.b4eb097d35f44ed943676fd56f6bdc51.ttf (390KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\MaterialCommunityIcons.6e435534bd35da5fef04168860a9b8fa.ttf (1.3MB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\MaterialIcons.4e85bc9ebe07e0340c9c4fc2f6c38908.ttf (357KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Octicons.871378c6eab492a3e689a9385dc45a12.ttf (69KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\SimpleLineIcons.d2285965fe34b05465047401b8595dd0.ttf (54KB)\r\nnode_modules\\@expo\\vector-icons\\build\\vendor\\react-native-vector-icons\\Fonts\\Zocial.1681f34aaca71b8dfb70756bca331eb2.ttf (26KB)\r\nnode_modules\\expo-router\\assets\\arrow_down.017bc6ba3fc25503e5eb5e53826d48a8.png (9.5KB)\r\nnode_modules\\expo-router\\assets\\error.d1ea1496f9057eb392d5bbf3732a61b7.png (469B)\r\nnode_modules\\expo-router\\assets\\file.19eeb73b9593a38f8e9f418337fc7d10.png (138B)\r\nnode_modules\\expo-router\\assets\\forward.d8b800c443b8972542883e0b9de2bdc6.png (188B)\r\nnode_modules\\expo-router\\assets\\pkg.ab19f4cbc543357183a20571f68380a3.png (364B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\back-icon-mask.0a328cd9c1afd0afe8e3b1ec5165b1b4.png (653B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\back-icon.35ba0eaec5a4f5ed12ca16fabeae451d.png (207B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\clear-icon.c94f6478e7ae0cdd9f15de1fcb9e5e55.png (4 variations | 425B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\close-icon.808e1b1b9b53114ec2838071a7e6daa7.png (4 variations | 235B)\r\nnode_modules\\expo-router\\assets\\react-navigation\\elements\\search-icon.286d67d3f74808a60a78d3ebf1a5fb57.png (928B)\r\nnode_modules\\expo-router\\assets\\si\n\u2026[truncated]",
+        "durationMs": 75347
+      },
+      {
+        "name": "expo-dependency-compatibility",
+        "kind": "process",
+        "verificationMethod": "exit-code",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "env: load .env\r\nenv: export EXPO_PUBLIC_API_URL\r\nNetworking has been disabled\r\nUnable to reach well-known versions endpoint. Using local dependency map expo/bundledNativeModules.json for version validation\r\nDependency validation is unreliable in offline-mode\r\nDependencies are up to date\r\n",
+        "durationMs": 6764
+      }
+    ],
+    "executions": [
+      {
+        "source": "npm-ci-reproducibility",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "ci"
+        ],
+        "cwd": "C:\\Users\\Sahil\\Downloads\\CET PORTAL\\CETNOVA-APP",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v24.15.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.14.1",
+        "cleanup": {
+          "RootProcessId": 16096,
+          "Completed": true,
+          "ProcessesObserved": 5,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "expo-typecheck",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "run",
+          "typecheck"
+        ],
+        "cwd": "C:\\Users\\Sahil\\Downloads\\CET PORTAL\\CETNOVA-APP",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v24.15.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.14.1",
+        "cleanup": {
+          "RootProcessId": 9752,
+          "Completed": true,
+          "ProcessesObserved": 7,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "tests-pass",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "args": [
+          "test"
+        ],
+        "cwd": "C:\\Users\\Sahil\\Downloads\\CET PORTAL\\CETNOVA-APP",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\Program Files\\nodejs\\node.EXE",
+        "nodeVersion": "v24.15.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.14.1",
+        "cleanup": {
+          "RootProcessId": 11148,
+          "Completed": true,
+          "ProcessesObserved": 8,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "expo-android-export",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npx.CMD",
+        "args": [
+          "expo",
+          "export",
+          "--platform",
+          "android",
+          "--output-dir",
+          ".expo/runtime-validation/android"
+        ],
+        "cwd": "C:\\Users\\Sahil\\Downloads\\CET PORTAL\\CETNOVA-APP",
+        "env": {
+          "EXPO_PUBLIC_API_URL": "https://cet-exam-portal-1.onrender.com"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": null,
+        "nodeVersion": null,
+        "packageManager": null,
+        "packageManagerExecutable": null,
+        "packageManagerVersion": null,
+        "cleanup": {
+          "RootProcessId": 26492,
+          "Completed": true,
+          "ProcessesObserved": 8,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "expo-web-export",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npx.CMD",
+        "args": [
+          "expo",
+          "export",
+          "--platform",
+          "web",
+          "--output-dir",
+          ".expo/runtime-validation/web"
+        ],
+        "cwd": "C:\\Users\\Sahil\\Downloads\\CET PORTAL\\CETNOVA-APP",
+        "env": {
+          "EXPO_PUBLIC_API_URL": "https://cet-exam-portal-1.onrender.com"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": null,
+        "nodeVersion": null,
+        "packageManager": null,
+        "packageManagerExecutable": null,
+        "packageManagerVersion": null,
+        "cleanup": {
+          "RootProcessId": 20900,
+          "Completed": true,
+          "ProcessesObserved": 8,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "expo-dependency-compatibility",
+        "resolvedExecutable": "C:\\Program Files\\nodejs\\npx.CMD",
+        "args": [
+          "expo",
+          "install",
+          "--check"
+        ],
+        "cwd": "C:\\Users\\Sahil\\Downloads\\CET PORTAL\\CETNOVA-APP",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": null,
+        "nodeVersion": null,
+        "packageManager": null,
+        "packageManagerExecutable": null,
+        "packageManagerVersion": null,
+        "cleanup": {
+          "RootProcessId": 24160,
+          "Completed": true,
+          "ProcessesObserved": 7,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      }
+    ]
+  }
+}

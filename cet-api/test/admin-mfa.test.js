@@ -45,15 +45,19 @@ test('TOTP secrets use authenticated encryption at rest', () => {
   }
 })
 
-test('recovery codes are random, uniquely hashed, and administrator passwords require at least 8 characters', () => {
+test('recovery codes are random, uniquely hashed, and administrator passwords require strong credentials', () => {
   const { codes, hashes } = createRecoveryCodes()
   assert.equal(codes.length, 10)
   assert.equal(new Set(codes).size, codes.length)
   assert.equal(new Set(hashes).size, hashes.length)
   assert.equal(hashRecoveryCode(codes[0]), hashes[0])
   assert.ok(codes.every(code => /^[A-F0-9]{32}$/.test(code)))
-  assert.equal(isValidAdminPassword('Sahil@upwork'), true)
-  assert.equal(isValidAdminPassword('abcdefgh'), true)
+  assert.equal(isValidAdminPassword('Sahil@upwork1'), true)
+  assert.equal(isValidAdminPassword('Abcdefghijk1@'), true)
+  assert.equal(isValidAdminPassword('abcdefgh'), false)
+  assert.equal(isValidAdminPassword('Abcdefghijk1'), false)
+  assert.equal(isValidAdminPassword('ABCDEFGHIJK1@'), false)
+  assert.equal(isValidAdminPassword('Abcdefghijk@'), false)
   assert.equal(isValidAdminPassword('1234567'), false)
   assert.equal(isValidAdminPassword(''), false)
   assert.equal(isValidAdminPassword('a'.repeat(73)), false)

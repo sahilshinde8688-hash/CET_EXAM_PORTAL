@@ -6,6 +6,7 @@ const { protect, adminOnly } = require('../middleware/auth')
 const { uploadLimiter } = require('../middleware/rateLimit')
 const { validateCsrfToken } = require('../middleware/csrf')
 const { isSupportedQuestionImage } = require('../utils/questionImageValidation')
+const { getAuthorizedAdminBranch } = require('../utils/adminRoles')
 
 const handleUploadError = (err, req, res, next) => {
   if (err) {
@@ -90,6 +91,10 @@ router.post(
 
       const student = await db.findUserById(req.params.id)
       if (!student) return res.status(404).json({ success: false, message: 'Student not found' })
+      const authorizedBranch = getAuthorizedAdminBranch(req.user)
+      if (authorizedBranch && student.branch !== authorizedBranch) {
+        return res.status(403).json({ success: false, message: 'Access denied: student belongs to another branch.' })
+      }
 
       if (student.photo) {
         const oldPublicId = `cet-students/student_${req.params.id}`

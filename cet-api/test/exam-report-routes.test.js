@@ -10,13 +10,14 @@ const assignment = {
   status: 'active',
   visibility: 'students',
   schedulingStatus: 'active',
+  branch: 'Worli',
   startDateTime: '2026-12-01T10:00:00.000Z',
   endDateTime: '2099-12-01T13:00:00.000Z',
   studentIds: ['student-1', 'student-2'],
   mockTestId: 'test-1',
   mockTestName: 'CET Mock Test',
 }
-const testDefinition = { title: 'CET Mock Test', questionIds: [] }
+const testDefinition = { _id: assignedTestId, title: 'CET Mock Test', questionIds: [] }
 const standaloneTest = { _id: standaloneTestId, title: 'Public Mock Test', questionIds: [], status: 'active' }
 const standaloneSource = {
   test: standaloneTest,
@@ -28,8 +29,20 @@ let standaloneResultsAvailable = false
 const db = {
   getMockTestAssignments: async () => [assignment],
   getMockTestAssignmentById: async () => assignment,
+  getExamReportResultsPage: async () => ({ results: [], total: 0, page: 1, pageSize: 25, summary: {} }),
+  findUserById: async id => ({ id, name: 'Student One', branch: 'Worli' }),
+  getMockTestAttemptById: async () => ({
+    assignmentId,
+    mockTestId: assignedTestId,
+    studentId: 'student-1',
+    status: 'submitted',
+    resultId: null,
+  }),
+  subscribeToTestResults: () => ({}),
+  removeTestResultsSubscription: async () => {},
   getTeacherExamReportSource: async () => ({ assignment, attempts: [], students: [], results: [] }),
   getMockTestById: async () => testDefinition,
+  getUserBranchesByIds: async ids => Object.fromEntries(ids.map(id => [String(id), 'Worli'])),
   getMockTests: async () => [standaloneTest, { ...standaloneTest, _id: assignedTestId }],
   getStandaloneMockTestReportSource: async testId => testId === standaloneTestId && standaloneResultsAvailable ? standaloneSource : null,
   getQuestions: async () => [],
@@ -69,6 +82,12 @@ const listHandler = routes.stack
   .route.stack.at(-1).handle
 const detailHandler = routes.stack
   .find(layer => layer.route?.path === '/:assignmentId' && layer.route.methods.get)
+  .route.stack.at(-1).handle
+const resultsHandler = routes.stack
+  .find(layer => layer.route?.path === '/:assignmentId/results' && layer.route.methods.get)
+  .route.stack.at(-1).handle
+const streamHandler = routes.stack
+  .find(layer => layer.route?.path === '/:assignmentId/stream' && layer.route.methods.get)
   .route.stack.at(-1).handle
 
 const makeResponse = () => ({
@@ -126,4 +145,107 @@ test('serves standalone report details using the prefixed test identifier', asyn
 
   assert.equal(response.statusCode, 200)
   assert.equal(response.body.report.assignmentId, `test:${standaloneTestId}`)
+})
+
+test('limits branch-admin result queries to their assigned branch', async () => {
+  let query
+  db.getExamReportResultsPage = async options => {
+    query = options
+    return { results: [], total: 0, page: options.page, pageSize: options.pageSize, summary: {} }
+  }
+  const user = { role: 'admin', status: 'approved', adminRole: 'ADMIN', branch: 'Worli', branchId: 'branch-worli' }
+  const response = makeResponse()
+  await resultsHandler({
+    params: { assignmentId },
+    query: { page: '2', pageSize: '10' },
+    user,
+  }, response)
+
+  assert.equal(response.statusCode, 200)
+  assert.equal(query.branch, 'Worli')
+  assert.equal(query.page, 2)
+  assert.equal(query.pageSize, 10)
+
+  const denied = makeResponse()
+  await resultsHandler({
+    params: { assignmentId },
+    query: { branch: 'Byculla' },
+    user,
+  }, denied)
+  assert.equal(denied.statusCode, 403)
+
+  assignment.branch = null
+  db.getUserBranchesByIds = async ids => Object.fromEntries(ids.map(id => [String(id), 'Worli']))
+  const branchScoped = makeResponse()
+  await resultsHandler({
+    params: { assignmentId },
+    query: {},
+    user,
+  }, branchScoped)
+  assert.equal(branchScoped.statusCode, 200)
+  assert.equal(query.branch, 'Worli')
+
+  db.getUserBranchesByIds = async ids => Object.fromEntries(ids.map((id, index) => [String(id), index ? 'Byculla' : 'Worli']))
+  const mixedBranches = makeResponse()
+  await resultsHandler({
+    params: { assignmentId },
+    query: {},
+    user,
+  }, mixedBranches)
+  assert.equal(mixedBranches.statusCode, 404)
+  assignment.branch = 'Worli'
+  db.getUserBranchesByIds = async ids => Object.fromEntries(ids.map(id => [String(id), 'Worli']))
+})
+
+test('forwards a linked result before the attempt result_id update and filters other branches', async () => {
+  let onChange
+  db.subscribeToTestResults = handler => {
+    onChange = handler
+    return { id: 'report-channel' }
+  }
+  const writes = []
+  let close
+  const response = {
+    statusCode: 200,
+    headersSent: false,
+    writableEnded: false,
+    status(code) { this.statusCode = code; return this },
+    set() { return this },
+    flushHeaders() { this.headersSent = true },
+    write(value) { writes.push(value) },
+  }
+  try {
+    await streamHandler({
+      params: { assignmentId },
+      query: {},
+      user: { role: 'admin', status: 'approved', adminRole: 'ADMIN', branch: 'Worli', branchId: 'branch-worli' },
+      on(event, handler) { if (event === 'close') close = handler },
+    }, response)
+
+    await onChange({ new: {
+      id: 'result-1',
+      user_id: 'student-1',
+      mock_test_id: assignedTestId,
+      mock_test_attempt_id: 'attempt-1',
+      test_name: 'CET Mock Test',
+      score: 78,
+      total_marks: 100,
+      attempted_at: '2026-12-01T12:00:00.000Z',
+    } })
+    assert.equal(writes.some(value => value.includes('event: submission')), true)
+
+    db.findUserById = async id => ({ id, name: 'Student Two', branch: 'Byculla' })
+    await onChange({ new: {
+      id: 'result-2',
+      user_id: 'student-2',
+      mock_test_id: assignedTestId,
+      mock_test_attempt_id: 'attempt-2',
+      test_name: 'CET Mock Test',
+      score: 90,
+      total_marks: 100,
+    } })
+    assert.equal(writes.filter(value => value.includes('event: submission')).length, 1)
+  } finally {
+    close?.()
+  }
 })

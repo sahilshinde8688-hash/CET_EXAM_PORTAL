@@ -4,6 +4,7 @@ const notifications = require('../services/notificationService')
 const { protect, adminOnly } = require('../middleware/auth')
 const { apiLimiter } = require('../middleware/rateLimit')
 const { validateCsrfToken } = require('../middleware/csrf')
+const { getAuthorizedAdminBranch } = require('../utils/adminRoles')
 
 const router = express.Router()
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -96,6 +97,7 @@ router.post('/announcements', adminOnly, validateCsrfToken, apiLimiter, async (r
       message: message.trim(),
       targetPage: targetPage || 'dashboard',
       dedupeKey: `announcement:${requestId}`,
+      branch: getAuthorizedAdminBranch(req.user) || undefined,
     })
     return res.status(201).json({ success: true, message: 'Announcement published to approved students.' })
   } catch (error) {

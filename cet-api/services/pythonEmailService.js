@@ -110,7 +110,7 @@ const validateEmailService = async () => {
   }
 }
 
-const sendEmail = async ({ to, subject, htmlContent, textContent }) => {
+const sendEmail = async ({ to, subject, htmlContent, textContent, attachments = [] }) => {
   const configurationError = getConfigurationError()
   if (configurationError) throw new EmailDeliveryError(configurationError)
   if (!Array.isArray(to) || to.length === 0
@@ -120,7 +120,7 @@ const sendEmail = async ({ to, subject, htmlContent, textContent }) => {
 
   try {
     const url = `${process.env.PYTHON_EMAIL_SERVICE_URL.replace(/\/+$/, '')}/send`
-    const { data } = await axios.post(url, { to, subject, htmlContent, textContent }, requestOptions())
+    const { data } = await axios.post(url, { to, subject, htmlContent, textContent, attachments }, requestOptions())
     return { messageId: data?.messageId || null }
   } catch (error) {
     if (error instanceof EmailDeliveryError) throw error

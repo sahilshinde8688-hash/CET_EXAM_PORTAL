@@ -59,6 +59,7 @@ const userToCamel = (row) => {
     password: row.password, // internal only, stripped before client responses
     branch: row.branch,
     branchId: row.branch_id || null,
+    classLevel: row.class_level || null,
     adminMfaSkippedAt: row.admin_mfa_skipped_at || null,
     batch: row.batch,
     examType: row.exam_type || null,
@@ -179,6 +180,7 @@ const testResultToCamel = (row) => {
     subjectWiseScores: row.subject_wise_scores || [],
     answers: row.answers || {},
     questionIds: row.question_ids || [],
+    questionTimeSpent: row.question_time_spent || {},
     mockTestAttemptId: row.mock_test_attempt_id || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -205,6 +207,20 @@ const findUserById = async (id) => {
   }
 
   return null
+}
+
+const getUserBranchesByIds = async ids => {
+  const uniqueIds = [...new Set((ids || []).map(String))]
+  const users = []
+  for (let index = 0; index < uniqueIds.length; index += 200) {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id,branch')
+      .in('id', uniqueIds.slice(index, index + 200))
+    if (error) throw error
+    users.push(...(data || []))
+  }
+  return Object.fromEntries(users.map(user => [String(user.id), user.branch || '']))
 }
 
 const findMfaUserById = async (id) => {
@@ -282,6 +298,7 @@ const createUser = async (userData) => {
     password: userData.password || null, // expects pre-hashed password if present
     branch: userData.branch,
     branch_id: branchRow?.id || null,
+    class_level: userData.classLevel || null,
     batch: Number(userData.batch),
     role: userData.role || 'student',
     status: userData.status || 'pending',
@@ -369,6 +386,7 @@ const updateUser = async (id, updates) => {
           ? (await supabase.from('branches').select('id').eq('name', updates.branch).maybeSingle()).data?.id || null
           : existingUser?.branchId || null,
       batch: Number(updatedUserObj.batch),
+      class_level: updatedUserObj.classLevel || null,
       exam_type: updatedUserObj.examType || null,
       role: updatedUserObj.role,
       status: updatedUserObj.status,
@@ -484,10 +502,10 @@ const getAllUsers = async (filters = {}) => {
   return Array.from(map.values())
 }
 
-const getUsersPage = async ({ status, search, branch, batch, limit = 50, offset = 0 } = {}) => {
+const getUsersPage = async ({ status, search, branch, batch, classLevel, limit = 50, offset = 0 } = {}) => {
   let query = supabase
     .from('users')
-    .select('id,name,email,phone,branch,batch,role,status,mhcet_id,photo,approved_at,rejected_at,rejection_reason,created_at,updated_at', { count: 'exact' })
+    .select('id,name,email,phone,branch,batch,class_level,role,status,mhcet_id,photo,approved_at,rejected_at,rejection_reason,created_at,updated_at', { count: 'exact' })
     .eq('role', 'student')
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1)
@@ -495,6 +513,7 @@ const getUsersPage = async ({ status, search, branch, batch, limit = 50, offset 
   if (status) query = query.eq('status', status)
   if (branch) query = query.eq('branch', branch)
   if (batch) query = query.eq('batch', batch)
+  if (classLevel) query = query.eq('class_level', classLevel)
   if (search) {
     const safeSearch = String(search).replace(/[,%()*\\]/g, ' ').trim().slice(0, 100)
     if (safeSearch) {
@@ -527,12 +546,14 @@ const getStudentRegistrationStats = async (branch) => {
   return Object.fromEntries(statuses.map((status, index) => [status, results[index].count || 0]))
 }
 
-const getApprovedStudentsForAssignment = async () => {
-  const { data, error } = await supabase
+const getApprovedStudentsForAssignment = async (branch) => {
+  let query = supabase
     .from('users')
     .select('*')
     .ilike('role', 'student')
     .ilike('status', 'approved')
+  if (branch) query = query.eq('branch', branch)
+  const { data, error } = await query
   if (error) throw error
   return (data || []).map(userToCamel)
 }
@@ -1137,6 +1158,7 @@ const assignmentToCamel = (row) => {
     expiredAt: row.expired_at || null,
     duration: row.duration,
     attemptLimit: row.attempt_limit,
+    maxViolations: row.max_violations ?? 3,
     visibility: row.visibility,
     resultVisibility: row.result_visibility,
     randomizeQuestions: row.randomize_questions,
@@ -1164,9 +1186,12 @@ const attemptToCamel = (row) => row && ({
   totalMarks: Number(row.total_marks),
   answers: row.answers || {},
   timeSpent: row.time_spent || 0,
+  questionTimeSpent: row.question_time_spent || {},
   questionIds: row.question_ids || [],
   optionOrders: row.option_orders || {},
   resultId: row.result_id,
+  autoSubmittedForPolicy: row.auto_submitted_for_policy === true,
+  outsideExamSeconds: row.outside_exam_seconds || 0,
 })
 
 const createMockTestAssignment = async (data) => {
@@ -1199,6 +1224,7 @@ const createMockTestAssignment = async (data) => {
     ends_at: data.endDateTime,
     duration: Number(data.duration),
     attempt_limit: data.attemptLimit,
+    max_violations: data.maxViolations,
     visibility: data.visibility,
     result_visibility: data.resultVisibility,
     randomize_questions: Boolean(data.randomizeQuestions),
@@ -1363,6 +1389,7 @@ const updateMockTestAssignment = async (id, updates, expectedSchedule) => {
     activatedAt: 'activated_at',
     expiredAt: 'expired_at',
     attemptLimit: 'attempt_limit',
+    maxViolations: 'max_violations',
     visibility: 'visibility',
     resultVisibility: 'result_visibility',
     randomizeQuestions: 'randomize_questions',
@@ -1393,6 +1420,117 @@ const getMockTestAttempts = async (assignmentId, studentId, { limit = 500 } = {}
   const { data, error } = await query
   if (error) throw error
   return (data || []).map(attemptToCamel)
+}
+
+const createMockTestFullscreenExitEvent = async event => {
+  const { data, error } = await supabase
+    .from('mock_test_fullscreen_events')
+    .insert({
+      attempt_id: event.attemptId,
+      assignment_id: event.assignmentId,
+      student_id: event.studentId,
+      student_name: event.studentName,
+      exam_name: event.examName,
+      branch: event.branch,
+      reason: event.reason,
+    })
+    .select('id,attempt_id,assignment_id,student_id,student_name,exam_name,branch,reason,created_at')
+    .single()
+  if (error) throw error
+  return {
+    id: data.id,
+    attemptId: data.attempt_id,
+    assignmentId: data.assignment_id,
+    studentId: data.student_id,
+    studentName: data.student_name,
+    examName: data.exam_name,
+    branch: data.branch,
+    reason: data.reason,
+    occurredAt: data.created_at,
+  }
+}
+
+const getMockTestFullscreenExitEvents = async (after, branch, limit = 100) => {
+  let query = supabase
+    .from('mock_test_fullscreen_events')
+    .select('id,event_id,attempt_id,assignment_id,student_id,student_name,exam_name,branch,reason,violation_number,outside_seconds,exam_status,auto_submitted,occurred_at,created_at')
+    .gt('created_at', after)
+    .order('created_at', { ascending: true })
+    .limit(Math.min(Math.max(Number(limit) || 100, 1), 500))
+  if (branch) query = query.eq('branch', branch)
+  const { data, error } = await query
+  if (error) throw error
+  const eventRows = data || []
+  const attemptIds = [...new Set(eventRows.map(row => row.attempt_id).filter(Boolean))]
+  let attemptsById = new Map()
+  if (attemptIds.length) {
+    const { data: attempts, error: attemptsError } = await supabase
+      .from('mock_test_attempts')
+      .select('id,status,outside_exam_seconds,auto_submitted_for_policy')
+      .in('id', attemptIds)
+    if (attemptsError) throw attemptsError
+    attemptsById = new Map((attempts || []).map(attempt => [attempt.id, attempt]))
+  }
+  return eventRows.map(row => {
+    const attempt = attemptsById.get(row.attempt_id)
+    return {
+      id: row.id,
+      attemptId: row.attempt_id,
+      assignmentId: row.assignment_id,
+      studentId: row.student_id,
+      studentName: row.student_name,
+      examName: row.exam_name,
+      branch: row.branch,
+      reason: row.reason,
+      violationNumber: row.violation_number,
+      outsideSeconds: row.outside_seconds || 0,
+      examStatus: attempt?.status || row.exam_status || 'in_progress',
+      outsideExamSeconds: attempt?.outside_exam_seconds || 0,
+      autoSubmitted: attempt?.auto_submitted_for_policy === true || row.auto_submitted === true,
+      occurredAt: row.occurred_at || row.created_at,
+      receivedAt: row.created_at,
+    }
+  })
+}
+
+const recordMockTestIntegrityEvent = async event => {
+  const { data, error } = await supabase.rpc('record_mock_test_integrity_event', {
+    p_event_id: event.eventId,
+    p_attempt_id: event.attemptId,
+    p_student_id: event.studentId,
+    p_reason: event.reason,
+    p_occurred_at: event.occurredAt,
+    p_answers: event.answers ?? null,
+    p_student_name: event.studentName,
+    p_exam_name: event.examName,
+    p_branch: event.branch,
+  })
+  if (error) throw error
+  const row = data?.event
+  if (!row) throw new Error('The database did not return the recorded exam integrity event.')
+  return {
+    event: {
+      id: row.id,
+      eventId: row.event_id,
+      attemptId: row.attempt_id,
+      assignmentId: row.assignment_id,
+      studentId: row.student_id,
+      studentName: row.student_name,
+      examName: row.exam_name,
+      branch: row.branch,
+      reason: row.reason,
+      violationNumber: row.violation_number,
+      outsideSeconds: row.outside_seconds || 0,
+      examStatus: row.exam_status,
+      autoSubmitted: row.auto_submitted === true,
+      occurredAt: row.occurred_at || row.created_at,
+      receivedAt: row.created_at,
+    },
+    violationCount: Number(data.violationCount) || 0,
+    maxViolations: Number(data.maxViolations) || 3,
+    autoSubmitted: data.autoSubmitted === true,
+    outsideExamSeconds: Number(data.outsideExamSeconds) || 0,
+  }
 }
 
 const getTeacherExamReportSource = async (assignmentId, { summaryOnly = false } = {}) => {
@@ -1440,7 +1578,7 @@ const getTeacherExamReportSource = async (assignmentId, { summaryOnly = false } 
       .from('test_results')
       .select(summaryOnly
         ? 'id,user_id,mock_test_attempt_id,score,total_marks,attempted_at,correct,incorrect,unanswered,total_questions'
-        : 'id,user_id,mock_test_attempt_id,score,total_marks,attempted_at,correct,incorrect,unanswered,total_questions,subject_wise_scores,answers')
+        : 'id,user_id,mock_test_attempt_id,score,total_marks,attempted_at,correct,incorrect,unanswered,total_questions,subject_wise_scores,answers,question_time_spent')
       .in('id', resultIds.slice(index, index + 200))
     if (error) throw error
     results.push(...(data || []).map(testResultToCamel))
@@ -1456,19 +1594,21 @@ const getStandaloneMockTestReportSource = async (mockTestId, { summaryOnly = fal
   const resultRows = []
   const resultFields = summaryOnly
     ? 'id,user_id,mock_test_id,score,total_marks,attempted_at,correct,incorrect,unanswered,total_questions'
-    : 'id,user_id,mock_test_id,score,total_marks,attempted_at,correct,incorrect,unanswered,total_questions,subject_wise_scores,answers,question_ids'
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase
-      .from('test_results')
-      .select(resultFields)
-      .eq('mock_test_id', mockTestId)
-      .order('attempted_at', { ascending: true })
-      .order('id', { ascending: true })
-      .range(from, from + 999)
-    if (error) throw error
-    resultRows.push(...(data || []))
-    if (!data || data.length < 1000) break
+    : 'id,user_id,mock_test_id,score,total_marks,attempted_at,correct,incorrect,unanswered,total_questions,subject_wise_scores,answers,question_ids,question_time_spent'
+  const loadRows = async query => {
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await query()
+        .order('attempted_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, from + 999)
+      if (error) throw error
+      resultRows.push(...(data || []))
+      if (!data || data.length < 1000) break
+    }
   }
+  await loadRows(() => supabase.from('test_results').select(resultFields).eq('mock_test_id', mockTestId))
+  await loadRows(() => supabase.from('test_results').select(resultFields)
+    .is('mock_test_id', null).eq('test_name', test.title))
 
   const results = resultRows.map(testResultToCamel).filter(result => result.userId)
   const studentIds = [...new Set(results.map(result => String(result.userId)))]
@@ -1512,6 +1652,136 @@ const getStandaloneMockTestReportSource = async (mockTestId, { summaryOnly = fal
   }
 }
 
+const getExamReportResultsPage = async ({
+  mockTestId,
+  testName,
+  assignmentId,
+  branch,
+  search,
+  minScore,
+  maxScore,
+  fromDate,
+  toDate,
+  sort = 'latest',
+  page = 1,
+  pageSize = 25,
+} = {}) => {
+  const safePage = Number.isInteger(page) && page > 0 ? page : 1
+  const safePageSize = Number.isInteger(pageSize) ? Math.min(Math.max(pageSize, 1), 100) : 25
+  const safeTestId = String(mockTestId || '').replace(/[^0-9a-f-]/gi, '')
+  if (!assignmentId && (!safeTestId || !testName)) {
+    throw new Error('A valid mock test is required to load examination results.')
+  }
+  const buildQuery = (fields, options) => {
+    let query = supabase.from('test_results').select(fields, options)
+    if (assignmentId) {
+      query = query
+        .eq('mock_test_attempts.assignment_id', assignmentId)
+        .not('mock_test_attempts.result_id', 'is', null)
+    } else {
+      query = query
+        .eq('test_name', testName)
+        .or(`mock_test_id.eq.${safeTestId},mock_test_id.is.null`)
+    }
+    if (branch) query = query.eq('users.branch', branch)
+    return query
+  }
+  const fields = [
+    'id,user_id,test_name,subject,score,total_marks,percentile,duration,attempted_at,correct,incorrect,unanswered,total_questions,mock_test_id,mock_test_attempt_id',
+    'users!test_results_user_id_fkey!inner(id,name,email,mhcet_id,branch)',
+    `mock_test_attempts!test_results_mock_test_attempt_id_fkey${assignmentId ? '!inner' : ''}(id,assignment_id,started_at,time_spent,status,result_id)`,
+  ].join(',')
+  let query = buildQuery(fields, { count: 'exact' })
+  if (search) {
+    const safeSearch = String(search).replace(/[,%()*\\]/g, ' ').trim().slice(0, 100).replace(/"/g, '')
+    if (safeSearch) {
+      query = query.or(`name.ilike."%${safeSearch}%",email.ilike."%${safeSearch}%",mhcet_id.ilike."%${safeSearch}%"`, { foreignTable: 'users' })
+    }
+  }
+  if (Number.isFinite(minScore)) query = query.gte('score', minScore)
+  if (Number.isFinite(maxScore)) query = query.lte('score', maxScore)
+  if (fromDate) query = query.gte('attempted_at', fromDate)
+  if (toDate) query = query.lte('attempted_at', toDate)
+  if (sort === 'highest') query = query.order('score', { ascending: false })
+  if (sort === 'lowest') query = query.order('score', { ascending: true })
+  if (sort === 'name') query = query.order('name', { ascending: true, foreignTable: 'users' })
+  query = query
+    .order('attempted_at', { ascending: sort === 'oldest' })
+    .order('id', { ascending: false })
+    .range((safePage - 1) * safePageSize, safePage * safePageSize - 1)
+
+  const { data, error, count } = await query
+  if (error) throw error
+
+  const statsQuery = buildQuery(
+    `id,score,total_marks,mock_test_attempts!test_results_mock_test_attempt_id_fkey${assignmentId ? '!inner' : ''}(result_id),users!test_results_user_id_fkey!inner(id)`,
+  )
+  const statistics = []
+  for (let from = 0; ; from += 1000) {
+    const { data: rows, error: statsError } = await statsQuery.range(from, from + 999)
+    if (statsError) throw statsError
+    statistics.push(...(rows || []).filter(row => {
+      const attempt = Array.isArray(row.mock_test_attempts) ? row.mock_test_attempts[0] : row.mock_test_attempts
+      return !assignmentId || String(attempt?.result_id) === String(row.id)
+    }))
+    if (!rows || rows.length < 1000) break
+  }
+
+  const results = (data || []).flatMap(row => {
+    const user = Array.isArray(row.users) ? row.users[0] : row.users
+    const attempt = Array.isArray(row.mock_test_attempts) ? row.mock_test_attempts[0] : row.mock_test_attempts
+    if (!user || (assignmentId && (!attempt || String(attempt.result_id) !== String(row.id)))) return []
+    return [{
+      ...testResultToCamel(row),
+      userId: {
+        _id: user.id,
+        name: user.name || 'Student',
+        email: user.email || '',
+        mhcetId: user.mhcet_id || '',
+        branch: user.branch || '',
+      },
+      branch: user.branch || '',
+      startedAt: attempt?.started_at || null,
+      timeSpent: Number(attempt?.time_spent ?? row.duration ?? 0),
+      attemptStatus: attempt?.status || 'submitted',
+    }]
+  })
+
+  const scores = statistics.map(row => Number(row.score) || 0)
+  const average = scores.length ? scores.reduce((sum, score) => sum + score, 0) / scores.length : 0
+  const scoreBounds = scores.reduce((bounds, score) => ({
+    highest: Math.max(bounds.highest, score),
+    lowest: Math.min(bounds.lowest, score),
+  }), { highest: Number.NEGATIVE_INFINITY, lowest: Number.POSITIVE_INFINITY })
+  return {
+    results,
+    total: count || 0,
+    page: safePage,
+    pageSize: safePageSize,
+    summary: {
+      appeared: scores.length,
+      averageScore: scores.length ? Math.round(average * 100) / 100 : null,
+      highestScore: scores.length ? scoreBounds.highest : null,
+      lowestScore: scores.length ? scoreBounds.lowest : null,
+      maximumMarks: statistics.length ? Number(statistics[0].total_marks) || 0 : 0,
+    },
+  }
+}
+
+const subscribeToTestResults = (onChange, onStatus) => {
+  const channel = supabase
+    .channel(`admin-exam-results-${require('crypto').randomUUID()}`)
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'test_results',
+    }, onChange)
+  channel.subscribe(onStatus)
+  return channel
+}
+
+const removeTestResultsSubscription = channel => supabase.removeChannel(channel)
+
 const deleteMockTestAssignment = async (id) => {
   const { data, error } = await supabase
     .from('mock_test_assignments')
@@ -1553,6 +1823,7 @@ const updateMockTestAttempt = async (id, updates) => {
   const payload = { updated_at: new Date().toISOString() }
   if (updates.answers !== undefined) payload.answers = updates.answers
   if (updates.timeSpent !== undefined) payload.time_spent = updates.timeSpent
+  if (updates.questionTimeSpent !== undefined) payload.question_time_spent = updates.questionTimeSpent
   if (updates.status !== undefined) payload.status = updates.status
   if (updates.submittedAt !== undefined) payload.submitted_at = updates.submittedAt
   if (updates.score !== undefined) payload.score = updates.score
@@ -1562,15 +1833,17 @@ const updateMockTestAttempt = async (id, updates) => {
   return attemptToCamel(data)
 }
 
-const expireMockTestAttempt = async (id, expiredAt, timeSpent) => {
+const expireMockTestAttempt = async (id, expiredAt, timeSpent, questionTimeSpent) => {
+  const updates = {
+    status: 'expired',
+    submitted_at: expiredAt,
+    time_spent: timeSpent,
+    updated_at: new Date().toISOString(),
+  }
+  if (questionTimeSpent !== undefined) updates.question_time_spent = questionTimeSpent
   const { data, error } = await supabase
     .from('mock_test_attempts')
-    .update({
-      status: 'expired',
-      submitted_at: expiredAt,
-      time_spent: timeSpent,
-      updated_at: new Date().toISOString(),
-    })
+    .update(updates)
     .eq('id', id)
     .eq('status', 'in_progress')
     .select()
@@ -1587,6 +1860,7 @@ const claimMockTestAttemptSubmission = async (id, studentId, updates) => {
       submitted_at: updates.submittedAt,
       answers: updates.answers,
       time_spent: updates.timeSpent,
+      question_time_spent: updates.questionTimeSpent || {},
       score: updates.score,
       updated_at: new Date().toISOString(),
     })
@@ -1631,6 +1905,7 @@ const createTestResult = async (resultData) => {
     total_questions: resultData.totalQuestions ? Number(resultData.totalQuestions) : 0,
     subject_wise_scores: resultData.subjectWiseScores || [],
     answers: resultData.answers || {},
+    question_time_spent: resultData.questionTimeSpent || {},
     question_ids: resultData.questionIds || [],
     ...(resultData.mockTestId ? { mock_test_id: resultData.mockTestId } : {}),
     ...(resultData.mockTestAttemptId ? { mock_test_attempt_id: resultData.mockTestAttemptId } : {}),
@@ -1687,7 +1962,7 @@ const createTestResult = async (resultData) => {
  * Authoritative server-side test scoring
  * Calculates official score and breakdown from verified questions and submitted answers
  */
-const calculateAndCreateTestResult = async ({ userId, testName, answers = {}, duration = 0, questionIds = [], mockTestId = null, submissionKey = null }) => {
+const calculateAndCreateTestResult = async ({ userId, testName, answers = {}, duration = 0, questionIds = [], questionTimeSpent = {}, mockTestId = null, submissionKey = null }) => {
   let mockTest = null
   if (mockTestId) {
     mockTest = await getMockTestById(mockTestId)
@@ -1766,6 +2041,18 @@ const calculateAndCreateTestResult = async ({ userId, testName, answers = {}, du
     percentage: data.maxMarks > 0 ? Math.round((data.marks / data.maxMarks) * 100) : 0,
   }))
 
+  const maxQuestionTime = Math.min(Math.max(Number(duration) || 0, 0), 36000)
+  const validQuestionIds = new Set(allQuestions.map(question => String(question._id || question.id)))
+  const questionTimeEntries = Object.entries(questionTimeSpent || {})
+  if (questionTimeEntries.some(([id, seconds]) =>
+    !validQuestionIds.has(id)
+    || !Number.isInteger(Number(seconds))
+    || Number(seconds) < 0
+    || Number(seconds) > maxQuestionTime)
+    || questionTimeEntries.reduce((sum, [, seconds]) => sum + Number(seconds), 0) > maxQuestionTime) {
+    throw Object.assign(new Error('Question timings contain an invalid question or time value.'), { status: 400 })
+  }
+
   const payload = {
     userId,
     submissionKey,
@@ -1782,6 +2069,7 @@ const calculateAndCreateTestResult = async ({ userId, testName, answers = {}, du
     totalQuestions: allQuestions.length,
     subjectWiseScores,
     answers,
+    questionTimeSpent: Object.fromEntries(questionTimeEntries.map(([id, seconds]) => [id, Number(seconds)])),
     questionIds: allQuestions.map((question) => String(question._id || question.id)),
   }
 
@@ -1793,7 +2081,7 @@ const getTestResultsByUserId = async (userId, { page = 1, limit = 100, summaryOn
   const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 500) : 100
   const fields = summaryOnly
     ? 'id,user_id,test_name,subject,score,total_marks,percentile,duration,attempted_at,correct,incorrect,unanswered,total_questions,subject_wise_scores,mock_test_id,mock_test_attempt_id,created_at,updated_at'
-    : 'id,user_id,test_name,subject,score,total_marks,percentile,duration,attempted_at,correct,incorrect,unanswered,total_questions,subject_wise_scores,answers,question_ids,mock_test_id,mock_test_attempt_id,created_at,updated_at'
+    : 'id,user_id,test_name,subject,score,total_marks,percentile,duration,attempted_at,correct,incorrect,unanswered,total_questions,subject_wise_scores,answers,question_ids,question_time_spent,mock_test_id,mock_test_attempt_id,created_at,updated_at'
   const { data, error } = await supabase
     .from('test_results')
     .select(fields)
@@ -2039,6 +2327,7 @@ module.exports = {
   getSystemSetting,
   // User
   findUserById,
+  getUserBranchesByIds,
   findMfaUserById,
   findUserByEmail,
   findUserByMhcetId,
@@ -2103,6 +2392,9 @@ module.exports = {
   createMockTestAssignment,
   getMockTestAssignments,
   getStandaloneMockTestReportSource,
+  getExamReportResultsPage,
+  subscribeToTestResults,
+  removeTestResultsSubscription,
   getMockTestAssignmentsToProcess,
   activateDueScheduledMockTests,
   activateScheduledMockTest,
@@ -2111,6 +2403,9 @@ module.exports = {
   transitionMockTestAssignment,
   deleteMockTestAssignment,
   getMockTestAttempts,
+  createMockTestFullscreenExitEvent,
+  getMockTestFullscreenExitEvents,
+  recordMockTestIntegrityEvent,
   getTeacherExamReportSource,
   getExpiredMockTestAttemptsNeedingEvaluation,
   getSubmittedMockTestAttemptsNeedingEvaluation,

@@ -22,5 +22,20 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
+    build: {
+      chunkSizeWarningLimit: 1000,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'exceljs', test: /node_modules[\\/]+exceljs[\\/]/ },
+              { name: 'mathlive', test: /node_modules[\\/]+mathlive[\\/]/ },
+              { name: 'katex', test: /node_modules[\\/]+katex[\\/]/ },
+              { name: 'charts', test: /node_modules[\\/]+(?:chart\.js|react-chartjs-2)[\\/]/ },
+            ],
+          },
+        },
+      },
+    },
   }
 })

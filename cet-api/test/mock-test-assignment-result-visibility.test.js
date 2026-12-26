@@ -14,6 +14,7 @@ let emailNotificationsSent
 let recoveryCount
 let resultCreationError
 let assignmentsForStudent
+let assignmentStudentBranch
 let testForStudentAssignment
 let questionsForStudentAssignment
 let attemptsForStudentAssignment
@@ -23,6 +24,7 @@ const db = {
   getMockTestAssignmentById: async () => ({ ...assignment }),
   getMockTestAssignments: async () => assignmentsForStudent,
   getMockTestAttempts: async (_assignmentId, targetStudentId) => targetStudentId ? attemptsForStudentAssignment : [],
+  getUserBranchesByIds: async ids => Object.fromEntries(ids.map(id => [String(id), assignmentStudentBranch])),
   getMockTestById: async () => testForStudentAssignment,
   getTestResultById: async () => savedResult,
   getQuestions: async () => questionsForStudentAssignment || [{
@@ -97,9 +99,10 @@ Module._load = function (request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain)
 }
 
+let adminRouter
 let studentRouter
 try {
-  ;({ studentRouter } = require('../routes/mockTestAssignmentRoutes'))
+  ;({ adminRouter, studentRouter } = require('../routes/mockTestAssignmentRoutes'))
 } finally {
   Module._load = originalLoad
 }
@@ -109,6 +112,9 @@ const submitHandler = studentRouter.stack
   .route.stack.at(-1).handle
 const assignedHandler = studentRouter.stack
   .find(layer => layer.route?.path === '/assigned' && layer.route.methods.get)
+  .route.stack.at(-1).handle
+const adminAssignmentsHandler = adminRouter.stack
+  .find(layer => layer.route?.path === '/assignments' && layer.route.methods.get)
   .route.stack.at(-1).handle
 
 const resetState = ({ resultVisibility = 'hidden', attemptStatus = 'in_progress' } = {}) => {
@@ -146,6 +152,7 @@ const resetState = ({ resultVisibility = 'hidden', attemptStatus = 'in_progress'
   recoveryCount = 0
   resultCreationError = null
   assignmentsForStudent = []
+  assignmentStudentBranch = 'Worli'
   testForStudentAssignment = null
   questionsForStudentAssignment = null
   attemptsForStudentAssignment = []
@@ -216,6 +223,41 @@ test('student assigned tests include chapter names, question count, and total ma
   assert.deepEqual(response.body.assignments[0].chapters, ['Chemical Bonding', 'Periodic Table'])
   assert.equal(response.body.assignments[0].questionCount, 2)
   assert.equal(response.body.assignments[0].totalMarks, 2)
+})
+
+test('branch admins only see branchless assignments whose entire recipient set is in their branch', async () => {
+  resetState()
+  assignmentsForStudent = [{
+    ...assignment,
+    branch: null,
+    studentIds: [studentId],
+    startDateTime: new Date(Date.now() - 60_000).toISOString(),
+    endDateTime: new Date(Date.now() + 60_000).toISOString(),
+    visibility: 'available',
+  }]
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) { this.statusCode = code; return this },
+    json(body) { this.body = body; return this },
+  }
+  const request = {
+    user: { role: 'admin', status: 'approved', adminRole: 'ADMIN', branch: 'Worli' },
+  }
+  await adminAssignmentsHandler(request, response)
+  assert.equal(response.statusCode, 200)
+  assert.equal(response.body.assignments.length, 1)
+
+  assignmentStudentBranch = 'Byculla'
+  const denied = {
+    statusCode: 200,
+    body: null,
+    status(code) { this.statusCode = code; return this },
+    json(body) { this.body = body; return this },
+  }
+  await adminAssignmentsHandler(request, denied)
+  assert.equal(denied.statusCode, 200)
+  assert.equal(denied.body.assignments.length, 0)
 })
 
 test('hidden results stay hidden in the attempt response and result emails', async () => {

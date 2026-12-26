@@ -23,6 +23,8 @@ type AdminMockTestsProps = {
 export default function AdminMockTests({ initialQuestionIds = [], onInitialQuestionSelectionConsumed }: AdminMockTestsProps) {
   const [mockTests, setMockTests] = useState<MockTest[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [metricsWarning, setMetricsWarning] = useState('')
   const [activeTab, setActiveTab] = useState<TabType>('all')
   const [search, setSearch] = useState('')
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -98,14 +100,20 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
 
   const loadMockTests = async () => {
     try {
-      const [data, resultData] = await Promise.all([
-        mockTestsAPI.getAllAdmin(),
-        testsAPI.getAllAdmin(),
-      ])
-
-      setMockTests(applyMockTestAttemptMetrics(data, resultData))
+      const data = await mockTestsAPI.getAllAdmin()
+      setMockTests(data)
+      setLoadError('')
+      setMetricsWarning('')
+      try {
+        const resultData = await testsAPI.getAllAdmin()
+        setMockTests(applyMockTestAttemptMetrics(data, resultData))
+      } catch (error) {
+        console.error('Failed to load mock-test attempt metrics:', error)
+        setMetricsWarning('Tests loaded, but attempt statistics could not be refreshed.')
+      }
     } catch (error) {
       console.error('Failed to load mock tests:', error)
+      setLoadError('Could not load mock tests. Check your connection and try again.')
     } finally {
       setLoading(false)
     }
@@ -1346,6 +1354,11 @@ Example:
       </div>
 
       {/* Tests Table */}
+      {metricsWarning && (
+        <p role="status" style={{ margin: '0 0 12px', color: 'var(--color-warning)', fontSize: 13 }}>
+          {metricsWarning}
+        </p>
+      )}
       <div className="amt-table-container">
         <table className="amt-table">
           <thead>
@@ -1370,8 +1383,17 @@ Example:
             ) : filtered.length === 0 ? (
               <tr>
                 <td colSpan={10} className="amt-empty">
-                  <FileText size={48} />
-                  <p>No tests found</p>
+                  {loadError ? (
+                    <>
+                      <p role="alert">{loadError}</p>
+                      <button type="button" className="amt-create-btn" onClick={() => void loadMockTests()}>Try again</button>
+                    </>
+                  ) : (
+                    <>
+                      <FileText size={48} />
+                      <p>No tests found</p>
+                    </>
+                  )}
                 </td>
               </tr>
             ) : (

@@ -45,10 +45,13 @@ const reportRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/r
 const reportHandler = reportRoute.stack[reportRoute.stack.length - 1].handle
 const usersListRoute = userRoutes.stack.find(layer => layer.route?.path === '/').route
 const usersListHandler = usersListRoute.stack[usersListRoute.stack.length - 1].handle
+const profileRoute = userRoutes.stack.find(layer => layer.route?.path === '/profile').route
+const profileHandler = profileRoute.stack[profileRoute.stack.length - 1].handle
 const userStatsRoute = userRoutes.stack.find(layer => layer.route?.path === '/stats').route
 const userStatsHandler = userStatsRoute.stack[userStatsRoute.stack.length - 1].handle
 const temporaryPasswordStatusRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/temporary-password/status')
 const temporaryPasswordRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/temporary-password')
+const temporaryPasswordHandler = temporaryPasswordRoute.route.stack[temporaryPasswordRoute.route.stack.length - 1].handle
 const deleteStudentRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id' && layer.route.methods.delete).route
 const deleteStudentHandler = deleteStudentRoute.stack[deleteStudentRoute.stack.length - 1].handle
 const resetTemporaryPasswordRoute = userRoutes.stack.find(layer => layer.route?.path === '/:id/temporary-password/reset').route
@@ -80,6 +83,12 @@ const createResponse = () => ({
 })
 
 const student = { id: 'student-1', role: 'student', name: 'Riya', password: 'hidden', mhcetPassword: 'hidden' }
+const superAdmin = {
+  role: 'admin',
+  status: 'approved',
+  adminRole: 'Super Admin',
+  email: 'cetnova26@gmail.com',
+}
 const result = {
   _id: 'result-1',
   testName: 'Assigned mock test',
@@ -228,6 +237,46 @@ test('registration stats are scoped to branch admins and filtered by Super Admin
   assert.deepEqual(requestedBranches, ['Worli', 'Byculla'])
 })
 
+test('branch administrators cannot read or reveal credentials for students from another branch', async t => {
+  t.after(restoreDb)
+  const branchAdmin = {
+    role: 'admin',
+    status: 'approved',
+    adminRole: 'ADMIN',
+    branch: 'Worli',
+    email: 'worli-admin@example.test',
+  }
+  db.findUserById = async () => ({ ...student, branch: 'Byculla' })
+
+  const reportResponse = createResponse()
+  await reportHandler({ user: branchAdmin, params: { id: student.id }, query: {} }, reportResponse)
+  assert.equal(reportResponse.statusCode, 403)
+
+  const credentialResponse = createResponse()
+  await temporaryPasswordHandler({ user: branchAdmin, params: { id: student.id } }, credentialResponse)
+  assert.equal(credentialResponse.statusCode, 403)
+})
+
+test('self-service profile updates ignore branch changes', async t => {
+  t.after(restoreDb)
+  let update
+  db.findUserById = async () => ({ ...student, branch: 'Worli' })
+  db.updateUser = async (id, values) => {
+    update = { id, values }
+    return { ...student, branch: 'Worli', ...values }
+  }
+
+  const response = createResponse()
+  await profileHandler({
+    user: { id: student.id },
+    body: { name: 'Updated name', branch: 'Byculla' },
+  }, response)
+
+  assert.equal(response.statusCode, 200)
+  assert.equal(update.values.name, 'Updated name')
+  assert.equal(update.values.branch, undefined)
+})
+
 test('temporary-password reset requires explicit confirmation', async t => {
   t.after(restoreDb)
   let lookupCalled = false
@@ -237,7 +286,7 @@ test('temporary-password reset requires explicit confirmation', async t => {
   }
 
   const response = createResponse()
-  await resetTemporaryPasswordHandler({ params: { id: 'student-1' }, body: {} }, response)
+  await resetTemporaryPasswordHandler({ user: superAdmin, params: { id: 'student-1' }, body: {} }, response)
 
   assert.equal(response.statusCode, 400)
   assert.equal(lookupCalled, false)
@@ -273,6 +322,7 @@ test('admin reset uses the assigned MHT-CET ID as the hashed temporary password'
   const response = createResponse()
 
   await resetTemporaryPasswordHandler({
+    user: superAdmin,
     params: { id: approvedStudent.id },
     body: { confirm: true },
   }, response)
@@ -320,7 +370,7 @@ test('student approval uses the newly assigned MHT-CET ID as the temporary passw
   }
   const response = createResponse()
 
-  await approveStudentHandler({ params: { id: pendingStudent.id } }, response)
+  await approveStudentHandler({ user: superAdmin, params: { id: pendingStudent.id } }, response)
 
   assert.equal(response.statusCode, 200)
   assert.match(update.values.mhcetId, /^MHC-\d{4}-\d{5}$/)
@@ -352,7 +402,7 @@ test('student report is scoped to the requested student and retains assigned att
   db.getQuestions = async () => [{ _id: 'question-1', subject: 'Physics', correctIndex: 0 }]
 
   const response = createResponse()
-  await reportHandler({ params: { id: student.id }, query: {} }, response)
+  await reportHandler({ user: superAdmin, params: { id: student.id }, query: {} }, response)
 
   assert.equal(response.statusCode, 200)
   assert.deepEqual(requestedIds, [student.id])
@@ -373,7 +423,7 @@ test('student report rejects impossible dates before reading student data', asyn
   }
 
   const response = createResponse()
-  await reportHandler({ params: { id: student.id }, query: { from: '2026-02-30' } }, response)
+  await reportHandler({ user: superAdmin, params: { id: student.id }, query: { from: '2026-02-30' } }, response)
 
   assert.equal(response.statusCode, 400)
   assert.equal(lookupCalled, false)
@@ -384,7 +434,7 @@ test('student report returns not found for non-students or missing IDs', async t
   db.findUserById = async () => ({ id: 'admin-1', role: 'admin' })
 
   const response = createResponse()
-  await reportHandler({ params: { id: 'admin-1' }, query: {} }, response)
+  await reportHandler({ user: superAdmin, params: { id: 'admin-1' }, query: {} }, response)
 
   assert.equal(response.statusCode, 404)
   assert.match(response.body.message, /Student not found/)
@@ -438,7 +488,7 @@ test('rejection does not delete an applicant if its email cannot be queued', asy
   emailNotifications.sendRejectionEmail = async () => { throw new Error('outbox unavailable') }
 
   const response = createResponse()
-  await rejectStudentHandler({ params: { id: student.id }, body: {} }, response)
+  await rejectStudentHandler({ user: superAdmin, params: { id: student.id }, body: {} }, response)
 
   assert.equal(response.statusCode, 500)
   assert.equal(deleteCalled, false)

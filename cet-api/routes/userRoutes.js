@@ -9,7 +9,13 @@ const { validateCsrfToken } = require('../middleware/csrf')
 const emailNotifications = require('../services/emailNotificationService')
 const { isValidAdminPassword } = require('../utils/adminMfa')
 const supabase = require('../config/supabase')
-const { getAuthorizedAdminBranch, isSuperAdminUser } = require('../utils/adminRoles')
+const { getAuthorizedAdminBranch, isSuperAdminUser, canAdminAccessUser } = require('../utils/adminRoles')
+
+const denyCrossBranchUser = (req, res, user) => {
+  if (canAdminAccessUser(req.user, user)) return false
+  res.status(403).json({ success: false, message: 'Access denied: user belongs to another branch.' })
+  return true
+}
 
 // Generate the next MHT-CET ID from the highest assigned number, not total
 // users, because IDs can remain after users are deleted.
@@ -142,7 +148,7 @@ router.get('/me', protect, apiLimiter, async (req, res) => {
 // PUT /api/users/profile — Update user profile
 router.put('/profile', protect, validateCsrfToken, apiLimiter, async (req, res) => {
   try {
-    const { name, email, phone, branch, batch, examType, guardianEmail, parentResultEmailConsent } = req.body
+    const { name, email, phone, batch, examType, guardianEmail, parentResultEmailConsent } = req.body
     const userId = req.user.id || req.user._id
 
     const user = await db.findUserById(userId)
@@ -168,7 +174,6 @@ router.put('/profile', protect, validateCsrfToken, apiLimiter, async (req, res) 
     }
 
     if (name) updates.name = String(name).trim().slice(0, 100)
-    if (branch && ['Byculla', 'Worli', 'Prabhadevi'].includes(branch)) updates.branch = branch
     if (batch) updates.batch = Number(batch)
     if (examType !== undefined) {
       if (examType !== null && !['PCM', 'PCB', 'PCMB'].includes(examType)) {
@@ -210,8 +215,8 @@ router.put('/profile', protect, validateCsrfToken, apiLimiter, async (req, res) 
 // GET /api/users — ADMIN ONLY: list students
 router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
   try {
-    const { status, page, pageSize, search, branch, batch } = req.query
-    const isPaged = page !== undefined || pageSize !== undefined || search !== undefined || branch !== undefined || batch !== undefined
+    const { status, page, pageSize, search, branch, batch, classLevel } = req.query
+    const isPaged = page !== undefined || pageSize !== undefined || search !== undefined || branch !== undefined || batch !== undefined || classLevel !== undefined
     if (isPaged) {
       const parsedPage = Number(page || 1)
       const parsedPageSize = Number(pageSize || 50)
@@ -230,18 +235,24 @@ router.get('/', protect, adminOnly, apiLimiter, async (req, res) => {
         return res.status(403).json({ success: false, message: 'Access denied: outside your branch.' })
       }
       const effectiveBranch = authorizedBranch || (typeof branch === 'string' && branch !== 'All' ? branch : undefined)
-      if (batch && batch !== 'All' && (!/^\d{4}$/.test(String(batch)) || Number(batch) < 2000 || Number(batch) > 2100)) {
+      if (batch && batch !== 'All' && !['1', '2'].includes(String(batch))
+        && (!/^\d{4}$/.test(String(batch)) || Number(batch) < 2000 || Number(batch) > 2100)) {
         return res.status(400).json({ success: false, message: 'Unsupported student batch filter.' })
       }
+      if (classLevel && classLevel !== 'All' && !['Class 11', 'Class 12'].includes(String(classLevel))) {
+        return res.status(400).json({ success: false, message: 'Unsupported student class filter.' })
+      }
 
-      const result = await db.getUsersPage({
+      const filters = {
         status: typeof status === 'string' ? status : undefined,
         search: typeof search === 'string' ? search : undefined,
         branch: effectiveBranch,
         batch: typeof batch === 'string' && batch !== 'All' ? Number(batch) : undefined,
         limit: parsedPageSize,
         offset: (parsedPage - 1) * parsedPageSize,
-      })
+      }
+      if (typeof classLevel === 'string' && classLevel !== 'All') filters.classLevel = classLevel
+      const result = await db.getUsersPage(filters)
       const sanitizedUsers = result.users.map(user => {
         const userObj = { ...user, _id: user.id }
         delete userObj.password
@@ -289,6 +300,7 @@ router.get('/:id/report', protect, adminOnly, apiLimiter, async (req, res) => {
     if (!student || student.role !== 'student') {
       return res.status(404).json({ success: false, message: 'Student not found.' })
     }
+    if (denyCrossBranchUser(req, res, student)) return
     const inRange = value => {
       const time = Date.parse(value || '')
       return Number.isFinite(time) && (fromTime === null || time >= fromTime) && (toTime === null || time <= toTime)
@@ -390,6 +402,7 @@ router.get('/:id/temporary-password/status', protect, adminOnly, apiLimiter, asy
   try {
     const user = await db.findUserById(req.params.id)
     if (!user || user.role !== 'student') return res.status(404).json({ success: false, message: 'Student not found.' })
+    if (denyCrossBranchUser(req, res, user)) return
     res.set('Cache-Control', 'no-store')
     return res.json({
       available: user.status === 'approved' && user.mustResetPassword === true && user.initialPasswordAvailable === true,
@@ -403,6 +416,7 @@ router.get('/:id/temporary-password', protect, adminOnly, apiLimiter, async (req
   try {
     const user = await db.findUserById(req.params.id)
     if (!user || user.role !== 'student') return res.status(404).json({ success: false, message: 'Student not found.' })
+    if (denyCrossBranchUser(req, res, user)) return
     const credential = await emailNotifications.getInitialTemporaryPasswordForAdmin(user.id || user._id)
     res.set('Cache-Control', 'no-store')
     if (!credential.available) return res.json({ available: false, password: null })
@@ -423,6 +437,7 @@ router.post('/:id/temporary-password/reset', protect, adminOnly, validateCsrfTok
     if (!user || user.role !== 'student') {
       return res.status(404).json({ success: false, message: 'Student not found.' })
     }
+    if (denyCrossBranchUser(req, res, user)) return
     if (user.status !== 'approved' || !user.mhcetId) {
       return res.status(400).json({ success: false, message: 'Only an approved student with an assigned CET ID can receive a temporary password.' })
     }
@@ -553,6 +568,8 @@ router.post('/:id/approve', protect, adminOnly, validateCsrfToken, apiLimiter, a
   try {
     const user = await db.findUserById(req.params.id)
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
+    if (denyCrossBranchUser(req, res, user)) return
+    if (user.role !== 'student') return res.status(400).json({ success: false, message: 'Only student accounts can be approved.' })
     if (user.status === 'approved') return res.status(400).json({ success: false, message: 'Already approved' })
 
     const { user: updatedUser, mhcetId, initialPasswordCiphertext } = await approveStudent(user)
@@ -589,6 +606,8 @@ router.post('/:id/resend-credentials', protect, adminOnly, validateCsrfToken, as
   try {
     const user = await db.findUserById(req.params.id)
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
+    if (denyCrossBranchUser(req, res, user)) return
+    if (user.role !== 'student') return res.status(400).json({ success: false, message: 'Only student accounts can receive setup credentials.' })
     if (user.status !== 'approved' || !user.mhcetId) {
       return res.status(400).json({ success: false, message: 'User is not approved yet' })
     }
@@ -646,6 +665,8 @@ router.post('/:id/reject', protect, adminOnly, validateCsrfToken, apiLimiter, as
     const { reason } = req.body
     const user = await db.findUserById(req.params.id)
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
+    if (denyCrossBranchUser(req, res, user)) return
+    if (user.role !== 'student') return res.status(400).json({ success: false, message: 'Only student accounts can be rejected.' })
 
     const rejectionReason = reason || 'Application did not meet requirements'
 
@@ -666,12 +687,19 @@ router.post('/bulk-approve', protect, adminOnly, validateCsrfToken, apiLimiter, 
       return res.status(400).json({ success: false, message: 'No student IDs provided' })
     }
 
+    const users = []
+    for (const id of ids) {
+      const user = await db.findUserById(id)
+      if (!user || user.role !== 'student') continue
+      if (denyCrossBranchUser(req, res, user)) return
+      users.push(user)
+    }
+
     const results = []
     let emailFailures = 0
-    for (const id of ids) {
+    for (const user of users) {
       try {
-        const user = await db.findUserById(id)
-        if (!user || user.status === 'approved') continue
+        if (user.status === 'approved') continue
 
         const { user: updatedUser, initialPasswordCiphertext } = await approveStudent(user)
 
@@ -689,7 +717,7 @@ router.post('/bulk-approve', protect, adminOnly, validateCsrfToken, apiLimiter, 
 
         results.push(sanitized)
       } catch (innerErr) {
-        console.error(`Error approving user ${id}:`, innerErr.message)
+        console.error(`Error approving user ${user.id}:`, innerErr.message)
       }
     }
 
@@ -712,20 +740,25 @@ router.post('/bulk-reject', protect, adminOnly, validateCsrfToken, apiLimiter, a
       return res.status(400).json({ success: false, message: 'No student IDs provided' })
     }
 
-    let count = 0
+    const users = []
     for (const id of ids) {
-      try {
-        const user = await db.findUserById(id)
-        if (!user) continue
+      const user = await db.findUserById(id)
+      if (!user || user.role !== 'student') continue
+      if (denyCrossBranchUser(req, res, user)) return
+      users.push(user)
+    }
 
+    let count = 0
+    for (const user of users) {
+      try {
         await emailNotifications.sendRejectionEmail(
           user,
           reason || 'Application did not meet requirements',
         )
-        await db.deleteUser(id)
+        await db.deleteUser(user.id)
         count++
       } catch (innerErr) {
-        console.error(`Error rejecting user ${id}:`, innerErr.message)
+        console.error(`Error rejecting user ${user.id}:`, innerErr.message)
       }
     }
 
@@ -804,7 +837,7 @@ router.get('/export', protect, adminOnly, async (req, res) => {
 // PUT /api/users/:id — ADMIN ONLY: update any student details
 router.put('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, res) => {
   try {
-    const { name, email, phone, branch, batch, status } = req.body
+    const { name, email, phone, branch, batch, classLevel, status } = req.body
     const user = await db.findUserById(req.params.id)
     if (!user) return res.status(404).json({ success: false, message: 'User not found' })
     const authorizedBranch = getAuthorizedAdminBranch(req.user)
@@ -824,6 +857,12 @@ router.put('/:id', protect, adminOnly, validateCsrfToken, apiLimiter, async (req
     if (phone) updates.phone = String(phone).trim()
     if (branch) updates.branch = branch
     if (batch) updates.batch = Number(batch)
+    if (classLevel !== undefined) {
+      if (classLevel !== null && !['Class 11', 'Class 12'].includes(classLevel)) {
+        return res.status(400).json({ success: false, message: 'Select a valid class.' })
+      }
+      updates.classLevel = classLevel
+    }
     if (status) updates.status = status
 
     const updatedUser = await db.updateUser(req.params.id, updates)

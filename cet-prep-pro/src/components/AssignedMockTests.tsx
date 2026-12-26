@@ -134,21 +134,21 @@ export default function AssignedMockTests({ onBack, embedded = false, toolbarAct
     }
   }
 
-  const saveProgress = useCallback(async (answers: Record<string, number>, timeSpent: number) => {
+  const saveProgress = useCallback(async (answers: Record<string, number>, timeSpent: number, questionTimeSpent?: Record<string, number>) => {
     if (!active || active.attempt.status !== 'in_progress') return
     const request = progressQueue.current
       .catch(() => undefined)
-      .then(() => mockTestAssignmentsAPI.saveProgress(active.attempt._id, answers, timeSpent))
+      .then(() => mockTestAssignmentsAPI.saveProgress(active.attempt._id, answers, timeSpent, questionTimeSpent))
     progressQueue.current = request
     await request
   }, [active])
 
-  const submitAttempt = useCallback(async (answers: Record<string, number>, timeSpent: number) => {
+  const submitAttempt = useCallback(async (answers: Record<string, number>, timeSpent: number, questionTimeSpent?: Record<string, number>) => {
     if (!active) throw new Error('The active assignment could not be found. Refresh and resume the test.')
     await progressQueue.current.catch(progressError => {
       console.error('Assigned-test progress save failed before submission:', progressError)
     })
-    const response = await mockTestAssignmentsAPI.submit(active.attempt._id, answers, timeSpent)
+    const response = await mockTestAssignmentsAPI.submit(active.attempt._id, answers, timeSpent, questionTimeSpent)
     setActive(current => current ? { ...current, attempt: response.attempt } : current)
     return response
   }, [active])
@@ -248,7 +248,15 @@ export default function AssignedMockTests({ onBack, embedded = false, toolbarAct
                   : assignment.status === 'Completed'
                     ? 'Submitted'
                     : 'Available'
-          const canStart = status === 'Available' || status === 'In Progress'
+          const canResume = status === 'In Progress' && assignment.allowResume
+          const canStart = status === 'Available' || canResume
+          const attemptStatusText = status === 'In Progress'
+            ? assignment.allowResume
+              ? 'In-progress attempt · resume available'
+              : 'Resume disabled for this test'
+            : assignment.attemptsRemaining === null
+              ? 'Unlimited attempts'
+              : `${assignment.attemptsRemaining ?? 0} attempts left`
           const isFocused = assignment._id === focusAssignmentId
           const chapterNames = assignment.chapters?.length ? assignment.chapters.join(', ') : 'Not specified'
           return <article
@@ -289,12 +297,12 @@ export default function AssignedMockTests({ onBack, embedded = false, toolbarAct
                 </div>
                 <div className="mt-test-footer">
                   <span className="mt-attempt-status">
-                    {assignment.attemptsRemaining === null ? 'Unlimited attempts' : `${assignment.attemptsRemaining ?? 0} attempts left`}
+                    {attemptStatusText}
                   </span>
                   <button
                     type="button"
                     className={`mt-start-btn${canStart ? ' mt-start-btn--primary' : ''}`}
-                    disabled={!canStart || assignment.attemptsRemaining === 0 || startingAssignmentId === assignment._id}
+                    disabled={!canStart || (status !== 'In Progress' && assignment.attemptsRemaining === 0) || startingAssignmentId === assignment._id}
                     onClick={() => status === 'In Progress' ? void start(assignment) : void prepareAssignment(assignment)}
                   >
                     {startingAssignmentId === assignment._id ? 'Starting…' : status === 'In Progress' ? 'Resume Test' : status === 'Upcoming' ? 'Starts Soon' : status === 'Available' ? 'View Instructions' : status === 'Submitted' ? 'Submitted' : 'Test Expired'}
@@ -313,7 +321,7 @@ export default function AssignedMockTests({ onBack, embedded = false, toolbarAct
                   <span><span className="material-symbols-outlined">format_list_bulleted</span>{assignment.questionCount ?? '—'} Questions</span>
                   <span><span className="material-symbols-outlined">schedule</span>{assignment.duration} Mins</span>
                   <span><span className="material-symbols-outlined">grade</span>{assignment.totalMarks ?? '—'} Total Marks</span>
-                  <span>Attempts: {assignment.attemptsRemaining === null ? 'Unlimited' : `${assignment.attemptsRemaining ?? 0} left`}</span>
+                  <span>Attempts: {attemptStatusText}</span>
                 </div>
                 <p><strong>Chapters:</strong> {chapterNames}</p>
                 <div style={{ marginBottom: 14 }}>
@@ -325,7 +333,7 @@ export default function AssignedMockTests({ onBack, embedded = false, toolbarAct
                 </div>
                 <button
                   type="button"
-                  disabled={!canStart || assignment.attemptsRemaining === 0 || startingAssignmentId === assignment._id}
+                  disabled={!canStart || (status !== 'In Progress' && assignment.attemptsRemaining === 0) || startingAssignmentId === assignment._id}
                   style={{ ...button, opacity: canStart && assignment.attemptsRemaining !== 0 ? 1 : 0.5 }}
                   onClick={() => status === 'In Progress' ? void start(assignment) : void prepareAssignment(assignment)}
                 >

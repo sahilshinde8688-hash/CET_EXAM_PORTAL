@@ -5,22 +5,16 @@ import {
   ClipboardList,
   LayoutDashboard,
   LogOut,
-  QrCode,
   Settings,
   Trophy,
-  Award,
-  Target,
-  NotebookTabs,
-  RotateCcw,
   X,
-  Plus,
   type LucideIcon,
 } from 'lucide-react'
 import { authAPI, session } from '../lib/api'
 import ThemeToggle from './ThemeToggle'
 import '../dashboard.css'
 
-export type Page = 'landing' | 'signin' | 'dashboard' | 'mocktests' | 'performance' | 'practice' | 'results' | 'weaknesses' | 'mistakes' | 'revision' | 'achievements' | 'analytics' | 'settings' | 'integrity' | 'admin' | 'unauthorized'
+export type Page = 'landing' | 'signin' | 'dashboard' | 'mocktests' | 'performance' | 'practice' | 'results' | 'weaknesses' | 'mistakes' | 'revision' | 'achievements' | 'analytics' | 'settings' | 'integrity' | 'admin' | 'unauthorized' | 'notfound'
 export type MockTestTab = 'Full Length' | 'Subject-wise' | 'Chapter-wise' | 'Previous Year'
 export interface NavigationOptions {
   mockTestsTab?: MockTestTab
@@ -34,12 +28,11 @@ export interface MobileNavigationProps {
 interface SidebarProps {
   activePage: Page
   onNavigate?: (page: Page, options?: NavigationOptions) => void
-  onStartTest?: () => void
   mobileOpen: boolean
   onCloseMobile: () => void
 }
 
-type AnimatedPage = Exclude<Page, 'landing' | 'signin' | 'admin' | 'unauthorized'>
+type AnimatedPage = Exclude<Page, 'landing' | 'signin' | 'admin' | 'unauthorized' | 'notfound'>
 type NavItem = { icon: LucideIcon; label: string; page: Page }
 
 const NAV_ITEMS: NavItem[] = [
@@ -47,13 +40,6 @@ const NAV_ITEMS: NavItem[] = [
   { icon: ClipboardList, label: 'Mock Tests', page: 'mocktests' },
   { icon: BarChart3, label: 'Performance', page: 'performance' },
   { icon: Trophy, label: 'Results & History', page: 'results' },
-  { icon: Target, label: 'Weakness Intelligence', page: 'weaknesses' },
-  { icon: NotebookTabs, label: 'Mistake Notebook', page: 'mistakes' },
-  { icon: RotateCcw, label: 'Adaptive Revision', page: 'revision' },
-  { icon: BookOpen, label: 'Practice & Papers', page: 'practice' },
-  { icon: Award, label: 'Achievements', page: 'achievements' },
-  { icon: Settings, label: 'Settings', page: 'settings' },
-  { icon: Settings, label: 'Admin', page: 'admin' },
 ]
 
 const BOTTOM_NAV_ITEMS: Array<NavItem & { page: AnimatedPage }> = [
@@ -88,10 +74,24 @@ function NavItemList({ items, activePage, onSelect }: NavItemListProps) {
   })
 }
 
+function SettingsNavButton({ activePage, onSelect }: { activePage: Page; onSelect: () => void }) {
+  const isActive = activePage === 'settings'
+  return (
+    <button
+      type="button"
+      className={`db-nav-item${isActive ? ' db-nav-item--active' : ''}`}
+      onClick={onSelect}
+      aria-current={isActive ? 'page' : undefined}
+    >
+      <Settings size={18} aria-hidden="true" />
+      <span>Settings</span>
+    </button>
+  )
+}
+
 export default function Sidebar({
   activePage,
   onNavigate,
-  onStartTest,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -99,11 +99,6 @@ export default function Sidebar({
   const [loggingOut, setLoggingOut] = useState(false)
   const drawerRef = useRef<HTMLDivElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
-  const user = session.get<{ role: string }>()
-  const navItems = user?.role === 'admin'
-    ? NAV_ITEMS
-    : NAV_ITEMS.filter(item => item.page !== 'admin')
-
   const closeDrawer = useCallback(() => {
     onCloseMobile()
   }, [onCloseMobile])
@@ -165,15 +160,6 @@ export default function Sidebar({
     else onNavigate?.(page)
   }
 
-  const handleStartTest = () => {
-    closeDrawer()
-    if (onStartTest) {
-      onStartTest()
-      return
-    }
-    onNavigate?.('mocktests')
-  }
-
   const handleLogout = async () => {
     if (loggingOut) return
     setLoggingOut(true)
@@ -191,11 +177,6 @@ export default function Sidebar({
       window.dispatchEvent(new CustomEvent('app:loading', { detail: false }))
       setLoggingOut(false)
     }
-  }
-
-  const handleOpenQr = () => {
-    closeDrawer()
-    window.dispatchEvent(new CustomEvent('cet:open-qr'))
   }
 
   const logoutFeedback = logoutError && (
@@ -222,7 +203,7 @@ export default function Sidebar({
 
         <nav className="db-sidebar-nav" aria-label="Main navigation">
           <NavItemList
-            items={navItems}
+            items={NAV_ITEMS}
             activePage={activePage}
             onSelect={page => onNavigate?.(page)}
           />
@@ -230,19 +211,7 @@ export default function Sidebar({
 
         <div className="db-sidebar-bottom">
           {logoutFeedback}
-          <button
-            type="button"
-            className="db-nav-item db-sidebar-action"
-            onClick={handleOpenQr}
-            title="Scan QR to open portal on your mobile phone or scan codes"
-          >
-            <QrCode size={18} aria-hidden="true" />
-            <span>Phone QR</span>
-          </button>
-          <button type="button" className="db-start-btn" onClick={handleStartTest}>
-            <Plus size={17} aria-hidden="true" />
-            Start New Test
-          </button>
+          <SettingsNavButton activePage={activePage} onSelect={() => handleNavClick('settings')} />
           <button
             type="button"
             className="db-nav-item db-logout"
@@ -299,7 +268,7 @@ export default function Sidebar({
 
             <nav className="db-mobile-drawer-items" aria-label="Mobile navigation">
               <NavItemList
-                items={navItems}
+                items={NAV_ITEMS}
                 activePage={activePage}
                 onSelect={page => handleNavClick(page)}
               />
@@ -311,22 +280,7 @@ export default function Sidebar({
                 <span>Appearance</span>
                 <ThemeToggle className="db-drawer-theme-toggle" />
               </div>
-              <button
-                type="button"
-                className="db-nav-item db-sidebar-action"
-                onClick={handleOpenQr}
-              >
-                <QrCode size={18} aria-hidden="true" />
-                <span>Phone QR / Scanner</span>
-              </button>
-              <button
-                type="button"
-                className="db-start-btn"
-                onClick={handleStartTest}
-              >
-                <Plus size={17} aria-hidden="true" />
-                Start New Test
-              </button>
+              <SettingsNavButton activePage={activePage} onSelect={() => handleNavClick('settings')} />
               <button
                 type="button"
                 className="db-nav-item db-logout"

@@ -1573,7 +1573,8 @@
   font-weight: 600;
   color: var(--color-text-primary);
 }
-.sp-edit-row input {
+.sp-edit-row input,
+.sp-edit-row select {
   padding: 10px 14px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
@@ -1583,7 +1584,8 @@
   transition: border-color 0.2s, box-shadow 0.2s;
   outline: none;
 }
-.sp-edit-row input:focus {
+.sp-edit-row input:focus,
+.sp-edit-row select:focus {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px rgba(var(--color-primary-rgb), 0.1);
   background: var(--color-surface);

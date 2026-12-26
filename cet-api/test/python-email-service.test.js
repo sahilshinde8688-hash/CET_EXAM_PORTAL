@@ -80,6 +80,31 @@ test('sends messages to the authenticated Python mailer service', async t => {
   assert.equal(requests[0][2].timeout, 45_000)
 })
 
+test('forwards inline GIF attachments to the Python mailer', async t => {
+  t.after(restoreEnvironment)
+  configure()
+
+  await emailService.sendEmail({
+    to: [{ email: 'student@example.test' }],
+    subject: 'Welcome',
+    htmlContent: '<img src="cid:welcome-animation">',
+    textContent: 'Welcome',
+    attachments: [{
+      filename: 'welcome-animation.gif',
+      contentType: 'image/gif',
+      contentId: 'welcome-animation',
+      data: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+    }],
+  })
+
+  assert.deepEqual(requests[0][1].attachments, [{
+    filename: 'welcome-animation.gif',
+    contentType: 'image/gif',
+    contentId: 'welcome-animation',
+    data: 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+  }])
+})
+
 test('accepts EMAIL_FROM aliases used by Brevo SMTP configuration', async t => {
   t.after(restoreEnvironment)
   delete process.env.EMAIL_SENDER_EMAIL

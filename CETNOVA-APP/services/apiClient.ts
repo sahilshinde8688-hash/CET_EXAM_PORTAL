@@ -62,6 +62,20 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const CSRF_TTL_MS = 2 * 60 * 60 * 1000;
 let csrfToken: string | null = null;
 
+function isPrivateIpv4(hostname: string): boolean {
+  const parts = hostname.split('.');
+  if (parts.length !== 4 || parts.some((part) => !/^(0|[1-9]\d{0,2})$/.test(part))) {
+    return false;
+  }
+
+  const [first = -1, second = -1, third = -1, fourth = -1] = parts.map(Number);
+  if ([first, second, third, fourth].some((octet) => octet > 255)) return false;
+
+  return first === 10
+    || (first === 172 && second >= 16 && second <= 31)
+    || (first === 192 && second === 168);
+}
+
 function getApiBaseUrl(): string {
   const configuredUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (!configuredUrl) {
@@ -76,7 +90,9 @@ function getApiBaseUrl(): string {
   }
 
   const localHosts = new Set(['localhost', '127.0.0.1', '10.0.2.2']);
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && localHosts.has(url.hostname))) {
+  const allowsLocalHttp = __DEV__
+    && (localHosts.has(url.hostname) || isPrivateIpv4(url.hostname));
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && allowsLocalHttp)) {
     throw new Error('The CETNova API must use HTTPS except for local development.');
   }
 
@@ -265,7 +281,188 @@ export type RegistrationInput = {
   phone: string;
   branch: 'Byculla' | 'Worli' | 'Prabhadevi';
   batch: 1 | 2;
+  classLevel: 'Class 11' | 'Class 12';
 };
+
+export type AssignedExam = {
+  _id: string;
+  mockTestId: string;
+  mockTestName: string;
+  subject?: string;
+  examType?: string;
+  chapters?: string[];
+  questionCount?: number;
+  totalMarks?: number;
+  startDateTime: string;
+  endDateTime: string;
+  timeZone?: string;
+  duration: number;
+  attemptLimit: number | null;
+  maxViolations?: number;
+  attemptsRemaining?: number | null;
+  hasSubmittedAttempt?: boolean;
+  status: string;
+  activeAttemptId?: string | null;
+  allowResume: boolean;
+  allowBackNavigation: boolean;
+}
+
+export type AssignedExamQuestion = {
+  _id: string;
+  text: string;
+  options: unknown[];
+  imageUrl?: string;
+  imageAltText?: string;
+  subject?: string;
+  chapter?: string;
+  topic?: string;
+  marks?: number;
+  negativeMarks?: number;
+}
+
+export type StartedAssignedExam = {
+  success: boolean;
+  assignment: AssignedExam;
+  attempt: {
+    _id: string;
+    startedAt: string;
+    attemptNumber?: number;
+    status: 'in_progress' | 'submitted' | 'expired';
+    questionIds: string[];
+    answers: Record<string, number>;
+    timeSpent: number;
+  };
+  questions: AssignedExamQuestion[];
+  resumed: boolean;
+}
+
+export type SubmittedAssignedExam = {
+  success: boolean;
+  message: string;
+  attempt: {
+    _id: string;
+    status: 'submitted' | 'expired';
+  };
+  result?: {
+    score: number;
+    totalMarks: number;
+  };
+}
+
+export async function getAssignedExams(accessToken: string): Promise<AssignedExam[]> {
+  const response = await request<{ success: boolean; assignments: AssignedExam[] }>(
+    '/student/mock-tests/assigned',
+    { accessToken },
+  );
+  if (response.success !== true || !Array.isArray(response.assignments)) {
+    throw new Error('The API did not return assigned exams.');
+  }
+  return response.assignments;
+}
+
+export async function startAssignedExam(
+  assignmentId: string,
+  accessToken: string,
+): Promise<StartedAssignedExam> {
+  const response = await request<StartedAssignedExam>(
+    `/student/mock-tests/${encodeURIComponent(assignmentId)}/start`,
+    { method: 'POST', accessToken, body: {} },
+  );
+  if (
+    response.success !== true
+    || !response.attempt?._id
+    || !Array.isArray(response.attempt.questionIds)
+    || !Array.isArray(response.questions)
+    || response.questions.length !== response.attempt.questionIds.length
+    || response.questions.some((question, index) => question._id !== response.attempt.questionIds[index])
+  ) {
+    throw new Error('The assigned exam questions could not be loaded completely. Please retry.');
+  }
+  return response;
+}
+
+export async function saveAssignedExamProgress(
+  attemptId: string,
+  answers: Record<string, number>,
+  timeSpent: number,
+  accessToken: string,
+): Promise<void> {
+  const response = await request<{ success: boolean }>(
+    `/student/mock-tests/attempts/${encodeURIComponent(attemptId)}/progress`,
+    { method: 'PUT', accessToken, body: { answers, timeSpent } },
+  );
+  if (response.success !== true) {
+    throw new Error('The API did not confirm that your exam progress was saved.');
+  }
+}
+
+export type ExamIntegrityEventReason =
+  | 'app_background'
+  | 'app_foreground'
+  | 'system_ui_visible'
+  | 'screenshot_detected'
+  | 'screen_recording_detected'
+  | 'screen_recording_stopped'
+  | 'network_disconnected'
+  | 'network_reconnected'
+  | 'unexpected_exam_exit';
+
+export type ReportedExamIntegrityEvent = {
+  success: boolean;
+  event: {
+    id: string;
+    reason: ExamIntegrityEventReason;
+    violationNumber: number | null;
+    outsideSeconds: number;
+    examStatus: string;
+    autoSubmitted: boolean;
+    occurredAt: string;
+    receivedAt?: string;
+  };
+  violationCount: number;
+  maxViolations: number;
+  autoSubmitted: boolean;
+  outsideExamSeconds: number;
+};
+
+export async function reportAssignedExamIntegrityEvent(
+  attemptId: string,
+  eventId: string,
+  reason: ExamIntegrityEventReason,
+  answers: Record<string, number>,
+  occurredAt: string,
+  accessToken: string,
+): Promise<ReportedExamIntegrityEvent> {
+  const response = await request<ReportedExamIntegrityEvent>(
+    `/student/mock-tests/attempts/${encodeURIComponent(attemptId)}/integrity-event`,
+    { method: 'POST', accessToken, body: { eventId, reason, answers, occurredAt } },
+  );
+  if (
+    response.success !== true
+    || !response.event?.id
+    || !Number.isInteger(response.violationCount)
+    || !Number.isInteger(response.maxViolations)
+  ) {
+    throw new Error('The API did not confirm the exam integrity event.');
+  }
+  return response;
+}
+
+export async function submitAssignedExam(
+  attemptId: string,
+  answers: Record<string, number>,
+  timeSpent: number,
+  accessToken: string,
+): Promise<SubmittedAssignedExam> {
+  const response = await request<SubmittedAssignedExam>(
+    `/student/mock-tests/attempts/${encodeURIComponent(attemptId)}/submit`,
+    { method: 'POST', accessToken, body: { answers, timeSpent } },
+  );
+  if (response.success !== true || !response.attempt?._id) {
+    throw new Error('The API did not confirm that your exam was submitted.');
+  }
+  return response;
+}
 
 export async function register(input: RegistrationInput): Promise<void> {
   const response = await request<{ success?: boolean }>('/auth/register', {

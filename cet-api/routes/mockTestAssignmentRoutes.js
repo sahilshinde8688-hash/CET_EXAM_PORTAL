@@ -1,4 +1,5 @@
 const express = require('express')
+const { randomUUID } = require('crypto')
 const db = require('../services/dbService')
 const { protect, adminOnly } = require('../middleware/auth')
 const { apiLimiter } = require('../middleware/rateLimit')
@@ -15,11 +16,47 @@ const branches = new Set(['Byculla', 'Worli', 'Prabhadevi'])
 const examTypes = new Set(['PCM', 'PCB', 'PCMB'])
 const visibilities = new Set(['scheduled', 'available', 'draft'])
 const resultVisibilities = new Set(['immediate', 'after_close', 'admin_only', 'hidden'])
+const integrityEventReasons = new Set([
+  'app_background',
+  'app_foreground',
+  'system_ui_visible',
+  'screenshot_detected',
+  'screen_recording_detected',
+  'screen_recording_stopped',
+  'network_disconnected',
+  'network_reconnected',
+  'unexpected_exam_exit',
+])
+
+const normalizeQuestionTimeSpent = (value, attempt, durationSeconds) => {
+  const timings = value === undefined ? attempt.questionTimeSpent || {} : value
+  if (!timings || typeof timings !== 'object' || Array.isArray(timings)
+    || Object.entries(timings).some(([questionId, seconds]) =>
+      !attempt.questionIds.includes(questionId)
+      || !Number.isInteger(Number(seconds))
+      || Number(seconds) < 0
+      || Number(seconds) > Math.min(durationSeconds, 36000))) {
+    throw Object.assign(new Error('Question timings contain an invalid question or time value.'), { status: 400 })
+  }
+  if (Object.values(timings).reduce((sum, seconds) => sum + Number(seconds), 0) > Math.min(durationSeconds, 36000)) {
+    throw Object.assign(new Error('Total question time cannot exceed the assigned test duration.'), { status: 400 })
+  }
+  return timings
+}
 
 const currentAssignmentScheduleStatus = assignment => {
   if (assignment.status !== 'active' || assignment.schedulingStatus === 'cancelled') return 'cancelled'
   if (assignment.visibility === 'draft') return 'draft'
   return getMockTestScheduleState(assignment.startDateTime, assignment.endDateTime)
+}
+
+const canAccessAssignmentBranch = async (req, assignment, studentBranches) => {
+  const authorizedBranch = getAuthorizedAdminBranch(req.user)
+  if (!authorizedBranch) return true
+  if (assignment.branch && assignment.branch !== authorizedBranch) return false
+  if (!Array.isArray(assignment.studentIds) || assignment.studentIds.length === 0) return false
+  const branches = studentBranches || await db.getUserBranchesByIds(assignment.studentIds)
+  return assignment.studentIds.every(studentId => branches[String(studentId)] === authorizedBranch)
 }
 
 const safeError = (res, status, message, error) =>
@@ -34,6 +71,7 @@ const normalizeRequest = (body, test) => {
   const attemptLimit = body.attemptLimit === null || body.attemptLimit === 'unlimited'
     ? null
     : Number(body.attemptLimit)
+  const maxViolations = Number(body.maxViolations ?? 3)
   const duration = Number(test.duration)
 
   if (!Number.isFinite(startsAt.getTime()) || !Number.isFinite(endsAt.getTime())) {
@@ -50,6 +88,9 @@ const normalizeRequest = (body, test) => {
   if (attemptLimit !== null && (!Number.isInteger(attemptLimit) || attemptLimit < 1)) {
     throw Object.assign(new Error('Attempt limit must be a positive number or unlimited.'), { status: 400 })
   }
+  if (!Number.isInteger(maxViolations) || maxViolations < 1 || maxViolations > 20) {
+    throw Object.assign(new Error('Maximum permitted exam violations must be between 1 and 20.'), { status: 400 })
+  }
   if (!visibilities.has(body.visibility)) throw Object.assign(new Error('Select a valid test visibility.'), { status: 400 })
   if (!resultVisibilities.has(body.resultVisibility)) throw Object.assign(new Error('Select a valid result visibility.'), { status: 400 })
 
@@ -59,6 +100,7 @@ const normalizeRequest = (body, test) => {
     timeZone,
     duration,
     attemptLimit,
+    maxViolations,
     visibility: body.visibility,
     resultVisibility: body.resultVisibility,
     randomizeQuestions: Boolean(body.randomizeQuestions),
@@ -174,6 +216,29 @@ const prepareAssignment = async (body, existing, req) => {
 
 adminRouter.use(protect, adminOnly)
 
+adminRouter.get('/fullscreen-exit-events', apiLimiter, async (req, res) => {
+  const rawAfter = req.query.after
+  const parsedAfter = typeof rawAfter === 'string' ? Date.parse(rawAfter) : Number.NaN
+  if (rawAfter !== undefined && !Number.isFinite(parsedAfter)) {
+    return safeError(res, 400, 'Invalid fullscreen alert cursor.')
+  }
+
+  const after = new Date(Number.isFinite(parsedAfter) ? parsedAfter : Date.now() - 15_000).toISOString()
+  const branch = getAuthorizedAdminBranch(req.user)
+  try {
+    const events = await db.getMockTestFullscreenExitEvents(after, branch)
+    return res.json({
+      success: true,
+      events,
+      nextCursor: events.length
+        ? events[events.length - 1].receivedAt || events[events.length - 1].occurredAt
+        : after,
+    })
+  } catch (error) {
+    return safeError(res, 500, 'Failed to load fullscreen exit alerts.')
+  }
+})
+
 adminRouter.post('/assign', validateCsrfToken, apiLimiter, async (req, res) => {
   try {
     const payload = await prepareAssignment(req.body, null, req)
@@ -202,7 +267,16 @@ adminRouter.get('/assignments', apiLimiter, async (req, res) => {
   try {
     let assignments = await db.getMockTestAssignments()
     const authorizedBranch = getAuthorizedAdminBranch(req.user)
-    if (authorizedBranch) assignments = assignments.filter(assignment => assignment.branch === authorizedBranch)
+    const studentBranches = authorizedBranch
+      ? await db.getUserBranchesByIds(assignments
+        .filter(assignment => !assignment.branch || assignment.branch === authorizedBranch)
+        .flatMap(assignment => assignment.studentIds || []))
+      : null
+    const accessibleAssignments = []
+    for (const assignment of assignments) {
+      if (await canAccessAssignmentBranch(req, assignment, studentBranches)) accessibleAssignments.push(assignment)
+    }
+    assignments = accessibleAssignments
     const enriched = await Promise.all(assignments.map(async assignment => {
       const attempts = await db.getMockTestAttempts(assignment._id)
       return {
@@ -223,8 +297,7 @@ adminRouter.get('/assignments/:id', apiLimiter, async (req, res) => {
     if (!UUID_RE.test(req.params.id)) return safeError(res, 400, 'Invalid assignment ID.')
     const assignment = await db.getMockTestAssignmentById(req.params.id)
     if (!assignment) return safeError(res, 404, 'Assignment not found.')
-    const authorizedBranch = getAuthorizedAdminBranch(req.user)
-    if (authorizedBranch && assignment.branch !== authorizedBranch) {
+    if (!await canAccessAssignmentBranch(req, assignment)) {
       return safeError(res, 403, 'Access denied: assignment belongs to another branch.')
     }
     return res.json({
@@ -242,6 +315,9 @@ adminRouter.put('/assignments/:id', validateCsrfToken, apiLimiter, async (req, r
     if (!UUID_RE.test(req.params.id)) return safeError(res, 400, 'Invalid assignment ID.')
     const existing = await db.getMockTestAssignmentById(req.params.id)
     if (!existing) return safeError(res, 404, 'Assignment not found.')
+    if (!await canAccessAssignmentBranch(req, existing)) {
+      return safeError(res, 403, 'Access denied: assignment belongs to another branch.')
+    }
     if (existing.status !== 'active') return safeError(res, 409, 'Cancelled or archived assignments cannot be edited.')
     const test = await db.getMockTestById(existing.mockTestId)
     if (!test) return safeError(res, 404, 'Source mock test not found.')
@@ -298,6 +374,9 @@ adminRouter.delete('/assignments/:id', validateCsrfToken, apiLimiter, async (req
     if (!UUID_RE.test(req.params.id)) return safeError(res, 400, 'Invalid assignment ID.')
     const assignment = await db.getMockTestAssignmentById(req.params.id)
     if (!assignment) return safeError(res, 404, 'Assignment not found.')
+    if (!await canAccessAssignmentBranch(req, assignment)) {
+      return safeError(res, 403, 'Access denied: assignment belongs to another branch.')
+    }
     const attempts = await db.getMockTestAttempts(assignment._id)
     if (attempts.length === 0) {
       const deleted = await db.deleteMockTestAssignment(assignment._id)
@@ -321,6 +400,9 @@ adminRouter.get('/assignments/:id/attempts', apiLimiter, async (req, res) => {
     if (!UUID_RE.test(req.params.id)) return safeError(res, 400, 'Invalid assignment ID.')
     const assignment = await db.getMockTestAssignmentById(req.params.id)
     if (!assignment) return safeError(res, 404, 'Assignment not found.')
+    if (!await canAccessAssignmentBranch(req, assignment)) {
+      return safeError(res, 403, 'Access denied: assignment belongs to another branch.')
+    }
     const attempts = await db.getMockTestAttempts(assignment._id)
     return res.json({ success: true, attempts })
   } catch (error) {
@@ -407,6 +489,97 @@ const questionsForAttempt = async (attempt) => {
 studentRouter.use(protect, (req, res, next) => {
   if (req.user.role !== 'student') return safeError(res, 403, 'Student access is required.')
   return next()
+})
+
+studentRouter.post('/attempts/:attemptId/fullscreen-exit', validateCsrfToken, apiLimiter, async (req, res) => {
+  try {
+    if (!UUID_RE.test(req.params.attemptId)) return safeError(res, 400, 'Invalid attempt ID.')
+    const reason = req.body?.reason
+    if (!['app_background', 'system_ui_visible'].includes(reason)) {
+      return safeError(res, 400, 'Invalid fullscreen exit reason.')
+    }
+
+    const studentId = studentIdFor(req)
+    const attempt = await db.getMockTestAttemptById(req.params.attemptId)
+    if (!attempt || attempt.studentId !== studentId) return safeError(res, 404, 'Attempt not found.')
+    if (attempt.status !== 'in_progress') return safeError(res, 409, 'This exam attempt is no longer active.')
+
+    const assignment = await db.getMockTestAssignmentById(attempt.assignmentId)
+    if (!studentCanAccess(assignment, studentId)) return safeError(res, 403, 'This exam is no longer assigned to you.')
+
+    const branches = await db.getUserBranchesByIds([studentId])
+    const result = await db.recordMockTestIntegrityEvent({
+      eventId: randomUUID(),
+      attemptId: attempt._id,
+      assignmentId: assignment._id,
+      studentId,
+      occurredAt: new Date().toISOString(),
+      studentName: String(req.user.name || 'Student').trim().slice(0, 100),
+      examName: String(assignment.mockTestName || 'Assigned exam').trim().slice(0, 200),
+      branch: branches[studentId] || null,
+      reason,
+    })
+    return res.status(201).json({ success: true, ...result })
+  } catch (error) {
+    return safeError(res, error.status || 500, error.status ? error.message : 'Failed to report the fullscreen exit.')
+  }
+})
+
+studentRouter.post('/attempts/:attemptId/integrity-event', validateCsrfToken, apiLimiter, async (req, res) => {
+  try {
+    if (!UUID_RE.test(req.params.attemptId)) return safeError(res, 400, 'Invalid attempt ID.')
+    const { eventId, reason, occurredAt } = req.body || {}
+    if (
+      !UUID_RE.test(eventId || '')
+      || !integrityEventReasons.has(reason)
+      || typeof occurredAt !== 'string'
+      || !Number.isFinite(Date.parse(occurredAt))
+    ) {
+      return safeError(res, 400, 'Invalid exam integrity event.')
+    }
+
+    const studentId = studentIdFor(req)
+    const attempt = await db.getMockTestAttemptById(req.params.attemptId)
+    if (!attempt || attempt.studentId !== studentId) return safeError(res, 404, 'Attempt not found.')
+
+    const assignment = await db.getMockTestAssignmentById(attempt.assignmentId)
+    if (!studentCanAccess(assignment, studentId)) return safeError(res, 403, 'This exam is no longer assigned to you.')
+
+    let answers
+    if (attempt.status === 'in_progress' && req.body.answers !== undefined) {
+      if (!req.body.answers || typeof req.body.answers !== 'object' || Array.isArray(req.body.answers)) {
+        return safeError(res, 400, 'Attempt answers must be an object.')
+      }
+      answers = {}
+      for (const [questionId, value] of Object.entries(req.body.answers)) {
+        const optionCount = attempt.optionOrders[questionId]?.length || 0
+        if (!attempt.questionIds.includes(questionId) || !Number.isInteger(Number(value))
+          || Number(value) < 0 || Number(value) >= optionCount) {
+          return safeError(res, 400, 'Attempt answers contain an invalid question or option.')
+        }
+        answers[questionId] = Number(value)
+      }
+    }
+
+    const branches = await db.getUserBranchesByIds([studentId])
+    const result = await db.recordMockTestIntegrityEvent({
+      eventId,
+      attemptId: attempt._id,
+      studentId,
+      occurredAt,
+      answers,
+      studentName: String(req.user.name || 'Student').trim().slice(0, 100),
+      examName: String(assignment.mockTestName || 'Assigned exam').trim().slice(0, 200),
+      branch: branches[studentId] || null,
+      reason,
+    })
+    return res.status(201).json({
+      success: true,
+      ...result,
+    })
+  } catch (error) {
+    return safeError(res, error.status || 500, error.status ? error.message : 'Failed to record the exam integrity event.')
+  }
 })
 
 studentRouter.get('/assigned', apiLimiter, async (req, res) => {
@@ -542,6 +715,7 @@ studentRouter.put('/attempts/:attemptId/progress', validateCsrfToken, apiLimiter
     if (attempt.status !== 'in_progress') return safeError(res, 409, attempt.status === 'expired' ? 'This attempt has expired.' : 'This attempt has already been submitted.')
     const assignment = await db.getMockTestAssignmentById(attempt.assignmentId)
     if (!studentCanAccess(assignment, studentIdFor(req))) return safeError(res, 403, 'This assignment is no longer active.')
+    const questionTimeSpent = normalizeQuestionTimeSpent(req.body.questionTimeSpent, attempt, assignment.duration * 60)
     const now = Date.now()
     const deadline = Math.min(
       new Date(assignment.endDateTime).getTime(),
@@ -549,7 +723,7 @@ studentRouter.put('/attempts/:attemptId/progress', validateCsrfToken, apiLimiter
     )
     if (now >= deadline) {
       const timeSpent = Math.max(0, Math.floor((deadline - new Date(attempt.startedAt).getTime()) / 1000))
-      const expired = await db.expireMockTestAttempt(attempt._id, new Date(deadline).toISOString(), timeSpent)
+      const expired = await db.expireMockTestAttempt(attempt._id, new Date(deadline).toISOString(), timeSpent, questionTimeSpent)
       if (expired) {
         try {
           await evaluateAndSaveMockTestAttempt(expired, assignment)
@@ -573,10 +747,11 @@ studentRouter.put('/attempts/:attemptId/progress', validateCsrfToken, apiLimiter
     const updated = await db.updateMockTestAttempt(attempt._id, {
       answers,
       timeSpent: Math.min(elapsedSeconds, assignment.duration * 60),
+      questionTimeSpent,
     })
     return res.json({ success: true, message: 'Attempt progress saved.', attempt: updated })
   } catch (error) {
-    return safeError(res, 500, 'Failed to save attempt progress.')
+    return safeError(res, error.status || 500, error.status ? error.message : 'Failed to save attempt progress.')
   }
 })
 
@@ -616,6 +791,12 @@ studentRouter.post('/attempts/:attemptId/submit', validateCsrfToken, apiLimiter,
       return safeError(res, 409, attempt.status === 'expired' ? 'This attempt has expired.' : 'This attempt has already been submitted.')
     }
     const elapsedSeconds = Math.max(0, Math.floor((Date.now() - new Date(attempt.startedAt).getTime()) / 1000))
+    let questionTimeSpent
+    try {
+      questionTimeSpent = normalizeQuestionTimeSpent(req.body.questionTimeSpent, attempt, assignment.duration * 60)
+    } catch (error) {
+      return safeError(res, error.status || 400, error.message)
+    }
     if (Date.now() >= new Date(assignment.endDateTime).getTime() || assignment.schedulingStatus === 'expired') {
       const deadline = Math.min(
         new Date(assignment.endDateTime).getTime(),
@@ -625,6 +806,7 @@ studentRouter.post('/attempts/:attemptId/submit', validateCsrfToken, apiLimiter,
         attempt._id,
         new Date(deadline).toISOString(),
         Math.max(0, Math.floor((deadline - new Date(attempt.startedAt).getTime()) / 1000)),
+        questionTimeSpent,
       )
       let expiration = null
       if (expired) {
@@ -654,7 +836,7 @@ studentRouter.post('/attempts/:attemptId/submit', validateCsrfToken, apiLimiter,
     const timeSpent = Math.min(elapsedSeconds, assignment.duration * 60)
     let resultData
     try {
-      resultData = await evaluateMockTestAttempt({ ...attempt, answers, timeSpent }, assignment)
+      resultData = await evaluateMockTestAttempt({ ...attempt, answers, timeSpent, questionTimeSpent }, assignment)
     } catch (error) {
       if (error.status) return safeError(res, error.status, error.message)
       throw error
@@ -663,6 +845,7 @@ studentRouter.post('/attempts/:attemptId/submit', validateCsrfToken, apiLimiter,
     const claimedAttempt = await db.claimMockTestAttemptSubmission(attempt._id, studentIdFor(req), {
       answers,
       timeSpent,
+      questionTimeSpent,
       submittedAt,
       score: resultData.score,
     })
@@ -687,7 +870,7 @@ studentRouter.post('/attempts/:attemptId/submit', validateCsrfToken, apiLimiter,
       ...(canViewResult ? { result } : {}),
     })
   } catch (error) {
-    return safeError(res, 500, 'Failed to submit mock test.', 'Your attempt could not be submitted. Please retry.')
+    return safeError(res, error.status || 500, error.status ? error.message : 'Failed to submit mock test.', error.status ? error.message : 'Your attempt could not be submitted. Please retry.')
   }
 })
 

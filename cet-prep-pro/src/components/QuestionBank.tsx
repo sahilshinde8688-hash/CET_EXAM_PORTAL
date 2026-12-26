@@ -26,6 +26,30 @@ type QuestionBankProps = {
   searchQuery?: string
 }
 
+function ImportPublicationChoice({
+  publish,
+  onChange,
+}: {
+  publish: boolean
+  onChange: (publish: boolean) => void
+}) {
+  return (
+    <fieldset style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 16, margin: '16px 0' }}>
+      <legend style={{ fontWeight: 600, padding: '0 6px' }}>Question visibility after import</legend>
+      <div role="radiogroup" aria-label="Question visibility after import" style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input type="radio" name="question-import-visibility" checked={publish} onChange={() => onChange(true)} />
+          Publish all selected questions
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input type="radio" name="question-import-visibility" checked={!publish} onChange={() => onChange(false)} />
+          Keep all selected questions in draft
+        </label>
+      </div>
+    </fieldset>
+  )
+}
+
 const MATHEMATICS_CHAPTERS_BY_CLASS: Record<'11' | '12', string[]> = {
   '11': [
     'Basic Math',
@@ -84,6 +108,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
   const [uploadResult, setUploadResult] = useState<{ imported: number; total: number; errors: Array<{ row?: number; message: string }> } | null>(null)
   const [uploadError, setUploadError] = useState<{ message: string; details?: any } | null>(null)
   const [spreadsheetReview, setSpreadsheetReview] = useState<SpreadsheetImportPreview | null>(null)
+  const [publishImportedQuestions, setPublishImportedQuestions] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const pdfInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -130,6 +155,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
     setUploadResult(null)
     setUploadError(null)
     setSpreadsheetReview(null)
+    setPublishImportedQuestions(false)
     setUploading(true)
     try {
       const result = await questionsAPI.upload(file)
@@ -156,7 +182,10 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
     const summary = { imported: 0, replaced: 0, skipped: 0, failed: 0, errors: [] as Array<{ row?: number; message: string }> }
     try {
       for (let offset = 0; offset < selected.length; offset += 300) {
-        const batch = await questionsAPI.importBatch(selected.slice(offset, offset + 300))
+        const batch = await questionsAPI.importBatch(selected.slice(offset, offset + 300).map(question => ({
+          ...question,
+          isActive: publishImportedQuestions,
+        })))
         summary.imported += batch.imported
         summary.replaced += batch.replaced
         summary.skipped += batch.skipped
@@ -198,6 +227,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
     setUploadResult(null)
     setUploadError(null)
     setPdfError(null)
+    setPublishImportedQuestions(false)
     setPdfStage('working')
     setPdfStatus('Uploading PDF… 0%')
     try {
@@ -228,7 +258,10 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
   const handlePdfImport = async () => {
     setImportingPdf(true)
     try {
-      const result = await questionsAPI.importBatch(pdfQuestions)
+      const result = await questionsAPI.importBatch(pdfQuestions.map(question => ({
+        ...question,
+        isActive: publishImportedQuestions,
+      })))
       const parts = [`imported ${result.imported}`]
       if (result.replaced) parts.push(`replaced ${result.replaced}`)
       if (result.skipped) parts.push(`skipped ${result.skipped} duplicates`)
@@ -1154,8 +1187,9 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
               <div className="qb-card" style={{maxWidth: 1000, margin: '0 auto', padding: 28}}>
                 <h2 style={{fontSize: 22, marginBottom: 8}}>Review spreadsheet import</h2>
                 <p style={{color: 'var(--text-muted)', marginTop: 0}}>
-                  Nothing is saved until you confirm. New rows default to Draft; rows marked Published are published only when that status was explicitly set in the file.
+                  Nothing is saved until you confirm. Choose whether all selected questions should be published or saved as drafts. This choice overrides any status in the spreadsheet.
                 </p>
+                <ImportPublicationChoice publish={publishImportedQuestions} onChange={setPublishImportedQuestions} />
                 <div style={{display: 'flex', gap: 16, flexWrap: 'wrap', margin: '16px 0'}}>
                   <span><strong>{spreadsheetReview.questions.length}</strong> valid questions</span>
                   <span><strong>{spreadsheetReview.duplicateCount}</strong> possible duplicates (skipped by default)</span>
@@ -1189,7 +1223,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                         </label>
                         <span className="qb-badge medium">{question.subject}</span>
                         <span>{question.chapter || question.topic}</span>
-                        <span>{question.isActive ? 'Will publish' : 'Will save as draft'}</span>
+                        <span>{publishImportedQuestions ? 'Will publish' : 'Will save as draft'}</span>
                         {question.duplicate && (
                           <label style={{marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8}}>
                             Duplicate: {question.duplicateType}
@@ -1234,6 +1268,10 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                 </div>
               </div>
             ) : pdfStage === 'review' ? (
+              <>
+                <div className="qb-card" style={{maxWidth: 1000, margin: '0 auto 16px', padding: '8px 20px'}}>
+                  <ImportPublicationChoice publish={publishImportedQuestions} onChange={setPublishImportedQuestions} />
+                </div>
               <Suspense fallback={<div role="status">Loading PDF review…</div>}>
                 <PdfImportReview
                   questions={pdfQuestions}
@@ -1244,6 +1282,7 @@ export default function QuestionBank({ onCreateTest, searchQuery = '' }: Questio
                   onCancel={resetPdfReview}
                 />
               </Suspense>
+              </>
             ) : (
             <div className="qb-card" style={{maxWidth: 800, margin: '0 auto', textAlign: 'center', padding: '60px 40px'}}>
               <div style={{width: 80, height: 80, borderRadius: '50%', background: 'var(--primary-light)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px'}}>

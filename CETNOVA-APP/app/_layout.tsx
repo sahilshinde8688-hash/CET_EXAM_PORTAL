@@ -33,6 +33,23 @@ function AppNavigation() {
     );
   }
 
+  if (status === 'authenticating' && firstSegment !== 'login') {
+    return <Redirect href="/login" />;
+  }
+
+  if (status === 'mfa-required') {
+    if (!challenge) {
+      return (
+        <SessionRestoreScreen
+          loading
+          error={null}
+          onRetry={() => void retryRestore()}
+        />
+      );
+    }
+    if (firstSegment !== 'mfa') return <Redirect href="/mfa" />;
+  }
+
   if (status === 'signed-in') {
     const showingRecoveryCodes = firstSegment === 'mfa' && Boolean(recoveryCodes?.length);
     if (user?.mustResetPassword && firstSegment !== 'reset-password' && !showingRecoveryCodes) {
@@ -41,10 +58,15 @@ function AppNavigation() {
     if (!user?.mustResetPassword && firstSegment === 'reset-password') {
       return <Redirect href="/(tabs)" />;
     }
-    if (firstSegment !== '(tabs)' && !showingRecoveryCodes && firstSegment !== 'reset-password') {
+    if (
+      firstSegment !== '(tabs)'
+      && firstSegment !== 'exam'
+      && !showingRecoveryCodes
+      && firstSegment !== 'reset-password'
+    ) {
       return <Redirect href="/(tabs)" />;
     }
-  } else {
+  } else if (status === 'signed-out') {
     const publicRoutes = new Set(['login', 'register', 'mfa']);
     if (!firstSegment || !publicRoutes.has(firstSegment)) {
       return <Redirect href="./login" />;
@@ -68,6 +90,7 @@ function AppNavigation() {
         <Stack.Screen name="register" />
         <Stack.Screen name="mfa" />
         <Stack.Screen name="reset-password" />
+        <Stack.Screen name="exam/[assignmentId]" options={{ headerShown: false }} />
         <Stack.Screen name="+not-found" options={{ headerShown: true, title: 'Not found' }} />
       </Stack>
     </>

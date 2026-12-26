@@ -19,6 +19,10 @@ const logoUrl = () => {
   return baseUrl ? `${baseUrl}/logo.png` : null
 }
 
+const welcomeAnimation = () => `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 24px">
+  <tr><td align="center"><img src="cid:welcome-animation" alt="Welcome to CETNova" width="536" style="display:block;width:100%;max-width:536px;height:auto;border-radius:12px"></td></tr>
+</table>`
+
 const layout = (title, content) => `<!doctype html>
 <html lang="en">
   <head><meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>
@@ -43,6 +47,72 @@ const layout = (title, content) => `<!doctype html>
 </html>`
 
 const button = (label, url) => `<p style="margin:24px 0"><a href="${escapeHtml(url)}" style="display:inline-block;padding:13px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;font-weight:700">${escapeHtml(label)}</a></p>`
+
+const idCardLayout = (title, content) => `<!doctype html>
+<html lang="en">
+  <head><meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>
+  <body style="margin:0;background:#f4633a;font-family:'Trebuchet MS',Verdana,Arial,sans-serif;color:#172033">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4633a;padding:24px 12px 34px">
+      <tr><td align="center">
+        <table role="presentation" width="380" cellspacing="0" cellpadding="0" style="width:380px;max-width:100%">
+          <tr><td>${content}</td></tr>
+          <tr><td style="padding:24px 8px 0;color:#fff;font-size:12px;line-height:1.7;text-align:center">
+            Keep this card private and do not forward this email.<br>
+            If you did not expect this account, contact your institution's support team.
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>`
+
+const idCardWelcomeContent = ({ studentName, username, loginUrl, setupUrl, temporaryPassword }) => {
+  const initial = escapeHtml(String(studentName || 'S').trim().charAt(0).toUpperCase() || 'S')
+  const hasTemporaryPassword = Boolean(temporaryPassword)
+  const credentialLabel = hasTemporaryPassword ? 'TEMPORARY PASSWORD' : 'PASSWORD SETUP'
+  const credentialValue = hasTemporaryPassword ? temporaryPassword : 'Secure link ready'
+  const actionUrl = hasTemporaryPassword ? loginUrl : setupUrl
+  const actionLabel = hasTemporaryPassword ? 'Activate my ID card' : 'Set up my password'
+  const instruction = hasTemporaryPassword
+    ? 'Enter the User ID and temporary password from your card, then choose a new password.'
+    : 'Use your User ID and the secure setup link below to create your private password.'
+
+  return `${welcomeAnimation()}
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fff;border-radius:22px;overflow:hidden">
+      <tr><td align="center" style="padding:14px 0 10px"><div style="width:70px;height:12px;background:#1d2430;border-radius:8px"></div></td></tr>
+      <tr><td style="background:#1d2430;padding:9px;text-align:center;font-size:12px;letter-spacing:3px;font-weight:bold;color:#fff">STUDENT ID &middot; ACCESS LEVEL 1</td></tr>
+      <tr><td style="padding:22px 24px 8px">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+          <tr>
+            <td width="92" valign="middle"><div style="width:80px;height:80px;line-height:80px;text-align:center;background:#1d2430;border:4px solid #f4633a;border-radius:50%;font-size:36px;font-weight:bold;color:#fff">${initial}</div></td>
+            <td valign="middle">
+              <div style="font-size:11px;letter-spacing:2px;color:#b8390f;font-weight:bold">NAME</div>
+              <div style="font-size:24px;font-weight:bold;color:#1d2430;line-height:1.2">${escapeHtml(studentName)}</div>
+              <div style="font-size:13px;color:#5b6270">CETNova student account</div>
+            </td>
+          </tr>
+        </table>
+      </td></tr>
+      <tr><td style="padding:16px 24px 0">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+          <tr><td style="background:#fff1ec;border-left:7px solid #f4633a;padding:12px 16px">
+            <div style="font-size:11px;letter-spacing:2px;font-weight:bold;color:#b8390f">USER ID</div>
+            <div style="font-family:'Courier New',monospace;font-weight:bold;font-size:25px;color:#1d2430;word-break:break-all">${escapeHtml(username)}</div>
+          </td></tr>
+          <tr><td height="10" style="font-size:0">&nbsp;</td></tr>
+          <tr><td style="background:#fff1ec;border-left:7px solid #f4633a;padding:12px 16px">
+            <div style="font-size:11px;letter-spacing:2px;font-weight:bold;color:#b8390f">${credentialLabel}</div>
+            <div style="font-family:'Courier New',monospace;font-weight:bold;font-size:${hasTemporaryPassword ? '25px' : '18px'};color:#1d2430;word-break:break-all">${escapeHtml(credentialValue)}</div>
+          </td></tr>
+        </table>
+      </td></tr>
+      <tr><td style="padding:20px 24px 24px">
+        <div style="font-size:13px;letter-spacing:3px;font-weight:bold;color:#b8390f">HOW TO ACTIVATE</div>
+        <div style="margin-top:12px;font-size:15px;line-height:1.45;color:#1d2430">${instruction}</div>
+        <a href="${escapeHtml(actionUrl)}" style="display:block;margin-top:20px;background:#f4633a;color:#fff;text-align:center;text-decoration:none;font-size:18px;font-weight:bold;padding:18px;border-radius:40px">${escapeHtml(actionLabel)}</a>
+      </td></tr>
+    </table>`
+}
 
 const resultEmail = ({ studentName, testName, result, reportUrl }) => {
   const total = Number(result.totalMarks) || 0
@@ -93,22 +163,14 @@ const parentResultEmail = ({ studentName, testName, result, reportUrl }) => {
 
 const welcomeEmail = ({ studentName, username, loginUrl, setupUrl, temporaryPassword }) => {
   if (temporaryPassword) {
-    const content = `<h1 style="margin:0 0 12px;font-size:24px">Welcome to CETNova, ${escapeHtml(studentName)}!</h1>
-      <p style="line-height:1.6">Your student account is ready. Sign in with your username <strong>${escapeHtml(username)}</strong> and this temporary password:</p>
-      <p style="margin:20px 0;padding:16px;background:#f1f5f9;border-radius:8px;font-family:monospace;font-size:18px;word-break:break-all"><strong>${escapeHtml(temporaryPassword)}</strong></p>
-      ${button('Sign in to CETNova', loginUrl)}
-      <p style="line-height:1.6"><strong>You’ll be prompted to set a new password after signing in. This temporary password remains active until you change it.</strong> Do not share it. If you did not expect this account, contact your institution's support team.</p>`
+    const content = idCardWelcomeContent({ studentName, username, loginUrl, temporaryPassword })
     const text = `Welcome to CETNova, ${studentName}!\nUsername: ${username}\nTemporary password: ${temporaryPassword}\nSign in: ${loginUrl}\nYou’ll be prompted to set a new password after signing in. This temporary password remains active until you change it. Do not share it.`
-    return { subject: 'Welcome to CETNova — your temporary password', htmlContent: layout('Welcome to CETNova', content), textContent: text }
+    return { subject: 'Welcome to CETNova — your temporary password', htmlContent: idCardLayout('Your CETNova student ID card', content), textContent: text }
   }
 
-  const content = `<h1 style="margin:0 0 12px;font-size:24px">Welcome to CETNova, ${escapeHtml(studentName)}!</h1>
-    <p style="line-height:1.6">Your student account is ready. Your username is <strong>${escapeHtml(username)}</strong>.</p>
-    <p style="line-height:1.6">Choose a private password using the secure, single-use setup link below. This link expires in 24 hours.</p>
-    ${button('Set up your password', setupUrl)}
-    <p style="line-height:1.6">After setup, sign in at <a href="${escapeHtml(loginUrl)}" style="color:#2563eb">${escapeHtml(loginUrl)}</a>. If the link has expired, ask your administrator to resend the setup email. Contact your institution's support team if you need help.</p>`
+  const content = idCardWelcomeContent({ studentName, username, loginUrl, setupUrl })
   const text = `Welcome to CETNova, ${studentName}!\nUsername: ${username}\nSet your password using this single-use link (expires in 24 hours): ${setupUrl}\nLogin: ${loginUrl}\nIf the link expires, ask your administrator to resend the setup email.`
-  return { subject: 'Welcome to CETNova — set up your account', htmlContent: layout('Welcome to CETNova', content), textContent: text }
+  return { subject: 'Welcome to CETNova — set up your account', htmlContent: idCardLayout('Your CETNova student ID card', content), textContent: text }
 }
 
 const passwordChangedEmail = ({ studentName, loginUrl }) => {

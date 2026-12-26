@@ -309,7 +309,7 @@ export function reconstructDisconnectedMatrices(text: string): string {
 
   // 1. First normalize inline bracketed / semicolon matrix notation like [3 -2; 1 -1] or (3 -2; 1 -1)
   let normalized = text.replace(
-    /([(\[{\|])\s*([^()[\]{}|;]+(?:\s*;\s*[^()[\]{}|;]+)+)\s*([)\]}|])/g,
+    /([(\x5b{|])\s*([^()[\]{}|;]+(?:\s*;\s*[^()[\]{}|;]+)+)\s*([)\]}|])/g,
     (match, openBracket, matrixContent: string, closeBracket) => {
       const rawRows = matrixContent.split(/\s*;\s*|\r?\n/).map(r => r.trim()).filter(Boolean)
       if (rawRows.length < 2) return match
@@ -351,7 +351,7 @@ export function reconstructDisconnectedMatrices(text: string): string {
 
     if (pendingRows.length > 0) {
       // Pattern: "... = (1      −1)..." or "... = [1      −1]..."
-      const match = trimmed.match(/^([\s\S]*?[=≈]\s*)([\(\[\{])([^\(\)\[\]\{\};]+)([\)\]\}])([\s\S]*)$/)
+      const match = trimmed.match(/^([\s\S]*?[=≈]\s*)([(\x5b{])([^()\x5b\x5d{};]+)([)\x5d}])([\s\S]*)$/)
       if (match) {
         const prefix = match[1]
         const openBracket = match[2]
@@ -728,8 +728,8 @@ export function ensureMathDelimiters(content: string): string {
 const bareLatexPatterns = [
   /\\(?:d?frac|tfrac)\s*\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}\s*\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/g,
   /\\sqrt(?:\[[^\]]+\])?\s*\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}/g,
-  /\\(?:sin|cos|tan|cot|sec|csc|log|ln)\s*(?:\^\s*(?:\{[^{}]*\}|[A-Za-z0-9]))?\s*(?:\\left\s*[(\[][\s\S]*?\\right\s*[)\]]|\([^()\n]*\)|\{[^{}]*\}|[A-Za-z0-9])/g,
-  /\\left\s*[(\[{|.][\s\S]*?\\right\s*[)\]}|.]/g,
+  /\\(?:sin|cos|tan|cot|sec|csc|log|ln)\s*(?:\^\s*(?:\{[^{}]*\}|[A-Za-z0-9]))?\s*(?:\\left\s*[(\x5b][\s\S]*?\\right\s*[)\]]|\([^()\n]*\)|\{[^{}]*\}|[A-Za-z0-9])/g,
+  /\\left\s*[(\x5b{|.][\s\S]*?\\right\s*[)\]}|.]/g,
   /\\begin\{(?:pmatrix|bmatrix|vmatrix|Vmatrix|matrix|Bmatrix|cases|aligned)\}[\s\S]*?\\end\{(?:pmatrix|bmatrix|vmatrix|matrix|Bmatrix|cases|aligned)\}/g,
   /[A-Za-z0-9]\s*[\^_]\s*(?:\{(?:[^{}]|\{[^{}]*\})*\}|[A-Za-z0-9]+)/g,
 ]

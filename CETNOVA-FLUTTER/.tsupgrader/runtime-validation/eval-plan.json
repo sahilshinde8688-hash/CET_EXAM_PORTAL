@@ -1,0 +1,53 @@
+{
+  "generatedOnPlatform": "win32",
+  "projectType": "other",
+  "setup": [
+    {
+      "command": "flutter",
+      "args": [
+        "pub",
+        "get",
+        "--enforce-lockfile"
+      ],
+      "timeoutSeconds": 600
+    }
+  ],
+  "assertions": [
+    {
+      "name": "flutter-analyze",
+      "kind": "process",
+      "command": "flutter",
+      "args": [
+        "analyze"
+      ],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "tests-pass",
+      "kind": "process",
+      "command": "flutter",
+      "args": [
+        "test"
+      ],
+      "verificationMethod": "test-results",
+      "expected": "0",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "android-debug-apk",
+      "kind": "process",
+      "command": "flutter",
+      "args": [
+        "build",
+        "apk",
+        "--debug",
+        "--dart-define=EXPO_PUBLIC_API_URL=https://cet-exam-portal-1.onrender.com"
+      ],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 900
+    }
+  ]
+}
