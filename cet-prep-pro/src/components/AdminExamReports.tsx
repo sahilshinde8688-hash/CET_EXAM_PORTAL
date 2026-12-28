@@ -124,6 +124,10 @@ export default function AdminExamReports() {
   const [sort, setSort] = useState<ResultSort>('latest')
   const [connection, setConnection] = useState<'connecting' | 'connected' | 'reconnecting' | 'unavailable'>('connecting')
   const [notification, setNotification] = useState('')
+  const [completionAssignmentId, setCompletionAssignmentId] = useState('')
+  const [completionRetryAssignmentIds, setCompletionRetryAssignmentIds] = useState<Set<string>>(new Set())
+  const [completionNotice, setCompletionNotice] = useState('')
+  const [completionError, setCompletionError] = useState('')
   const [studentReview, setStudentReview] = useState<StudentReview | null>(null)
   const [reviewLoading, setReviewLoading] = useState(false)
   const [reviewError, setReviewError] = useState('')
@@ -154,6 +158,43 @@ export default function AdminExamReports() {
   }, [])
 
   useEffect(() => { void loadCards() }, [loadCards])
+
+  const completeTest = async (card: ReportCard, retry = false) => {
+    if (!card.assignment || (!retry && card.status !== 'Live') || completionAssignmentId) return
+    const assignmentId = card.assignment._id
+    if (!retry) {
+      const confirmed = window.confirm(
+        `Complete "${card.title}" now? Any test currently in progress will be submitted using its saved answers. Every assigned student will receive an individual PDF report and booklet by email. This cannot be undone.`,
+      )
+      if (!confirmed) return
+    }
+    setCompletionAssignmentId(assignmentId)
+    setCompletionNotice('')
+    setCompletionError('')
+    try {
+      const response = await mockTestAssignmentsAPI.complete(assignmentId)
+      setCompletionNotice(
+        `${card.title} completed. ${response.emailSummary.queued} student email${response.emailSummary.queued === 1 ? '' : 's'} queued`
+        + `${response.emailSummary.skipped ? `; ${response.emailSummary.skipped} skipped` : ''}`
+        + `${response.emailSummary.failed ? `; ${response.emailSummary.failed} could not be queued` : ''}.`,
+      )
+      setCompletionRetryAssignmentIds(previous => {
+        const next = new Set(previous)
+        if (response.emailSummary.failed) next.add(assignmentId)
+        else next.delete(assignmentId)
+        return next
+      })
+      await loadCards()
+      setSelected(current => current?.id === card.id
+        ? { ...current, assignment: response.assignment, status: 'Completed' }
+        : current)
+    } catch (error) {
+      setCompletionError(error instanceof Error ? error.message : 'The test could not be completed.')
+      await loadCards()
+    } finally {
+      setCompletionAssignmentId('')
+    }
+  }
 
   const cards = useMemo(() => {
     const reportById = new Map(reportSummaries.map(report => [report.assignmentId, report]))
@@ -520,6 +561,8 @@ export default function AdminExamReports() {
       </header>
 
       {pageError && <div className="aer-message aer-message--error" role="alert"><CircleAlert size={16} />{pageError}<button onClick={() => void loadCards()}>Retry</button></div>}
+      {completionNotice && <div className="aer-message aer-message--success" role="status"><CheckCircle2 size={16} />{completionNotice}<button onClick={() => setCompletionNotice('')}>Dismiss</button></div>}
+      {completionError && <div className="aer-message aer-message--error" role="alert"><CircleAlert size={16} />{completionError}<button onClick={() => setCompletionError('')}>Dismiss</button></div>}
 
       {!selected ? (
         <section className="aer-tests">
@@ -548,16 +591,34 @@ export default function AdminExamReports() {
           ) : filteredCards.length ? (
             <div className="aer-test-grid">
               {filteredCards.map(card => (
-                <button type="button" className="aer-test-card" key={card.id} onClick={() => selectReport(card)}>
-                  <div className="aer-test-card-top"><span className={`aer-test-status aer-test-status--${card.status.toLowerCase()}`}>{card.status === 'Live' && <i />}{card.status}</span><span>{card.branch}</span></div>
-                  <h3>{card.title}</h3>
-                  <p>{card.subject}{chaptersFor(card.test) ? ` · ${chaptersFor(card.test)}` : ''}{card.test.config?.category ? ` · ${String(card.test.config.category)}` : ''}</p>
-                  <div className="aer-test-meta">
-                    <span><Users size={15} />{card.attempted.toLocaleString()} attempted</span>
-                    <span><CalendarDays size={15} />{reportDate(card.date)}</span>
-                  </div>
-                  <div className="aer-test-card-footer"><span>{card.totalMarks ? `${card.totalMarks} marks` : `${card.test.questions} questions`}</span><span>Open report <ChevronRight size={14} /></span></div>
-                </button>
+                <div className="aer-test-card-item" key={card.id}>
+                  <button type="button" className="aer-test-card" onClick={() => selectReport(card)}>
+                    <div className="aer-test-card-top"><span className={`aer-test-status aer-test-status--${card.status.toLowerCase()}`}>{card.status === 'Live' && <i />}{card.status}</span><span>{card.branch}</span></div>
+                    <h3>{card.title}</h3>
+                    <p>{card.subject}{chaptersFor(card.test) ? ` · ${chaptersFor(card.test)}` : ''}{card.test.config?.category ? ` · ${String(card.test.config.category)}` : ''}</p>
+                    <div className="aer-test-meta">
+                      <span><Users size={15} />{card.attempted.toLocaleString()} attempted</span>
+                      <span><CalendarDays size={15} />{reportDate(card.date)}</span>
+                    </div>
+                    <div className="aer-test-card-footer"><span>{card.totalMarks ? `${card.totalMarks} marks` : `${card.test.questions} questions`}</span><span>Open report <ChevronRight size={14} /></span></div>
+                  </button>
+                  {card.assignment && <div className="aer-complete-test">
+                    <span>{card.status === 'Completed' ? 'Test completed' : 'Complete test'}</span>
+                    <label className="aer-switch">
+                      <input
+                        type="checkbox"
+                        checked={card.status === 'Completed'}
+                        disabled={card.status !== 'Live' || Boolean(completionAssignmentId)}
+                        aria-label={`Complete ${card.title}`}
+                        onChange={() => void completeTest(card)}
+                      />
+                      <i aria-hidden="true" />
+                    </label>
+                    {completionAssignmentId === card.assignment._id && <small role="status">Completing…</small>}
+                    {completionRetryAssignmentIds.has(card.assignment._id) && completionAssignmentId !== card.assignment._id
+                      && <button type="button" className="aer-retry-completion" onClick={() => void completeTest(card, true)}>Retry email queue</button>}
+                  </div>}
+                </div>
               ))}
             </div>
           ) : (

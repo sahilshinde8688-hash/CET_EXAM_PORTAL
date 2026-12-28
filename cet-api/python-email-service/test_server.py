@@ -1,3 +1,4 @@
+import base64
 import http.client
 import io
 import json
@@ -96,6 +97,43 @@ class MailerTests(unittest.TestCase):
         urlopen.assert_called_once_with(request, timeout=20)
         smtp_class.assert_not_called()
 
+    @patch("server.urllib.request.urlopen")
+    @patch("server.smtplib.SMTP")
+    def test_brevo_api_key_includes_pdf_as_base64_attachment(self, smtp_class, urlopen):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b'{"messageId":"<brevo-message-id>"}'
+        urlopen.return_value = response
+        api_env = {
+            "BREVO_API_KEY": "test-only-api-key",
+            "EMAIL_FROM": "sender@example.test",
+            "EMAIL_FROM_NAME": "CETNova Security",
+            "EMAIL_ASSET_BASE_URL": "https://cetnova.vercel.app",
+            "PYTHON_EMAIL_SERVICE_TOKEN": "test-only-token",
+        }
+        pdf_data = b"%PDF-1.7\nbooklet\n%%EOF"
+        payload = {
+            "to": [{"email": "student@example.test"}],
+            "subject": "Exam result",
+            "htmlContent": "<p>Your report is attached.</p>",
+            "textContent": "Your report is attached.",
+            "attachments": [{
+                "filename": "Practice_report_booklet.pdf",
+                "contentType": "application/pdf",
+                "data": base64.b64encode(pdf_data).decode("ascii"),
+            }],
+        }
+
+        server.send_email(payload, api_env)
+
+        request = urlopen.call_args.args[0]
+        request_body = json.loads(request.data)
+        self.assertEqual(request_body["attachment"], [{
+            "name": "Practice_report_booklet.pdf",
+            "content": base64.b64encode(pdf_data).decode("ascii"),
+        }])
+        smtp_class.assert_not_called()
+
     def test_mailer_startup_fails_when_required_environment_is_missing(self):
         output = io.StringIO()
         with patch.dict(server.os.environ, {}, clear=True), patch.object(
@@ -188,6 +226,57 @@ class MailerTests(unittest.TestCase):
         self.assertIn("cid:welcome-animation", html_part.get_content())
         self.assertEqual(gif_part.get("Content-ID"), "welcome-animation")
         self.assertEqual(gif_part.get_filename(), "welcome-animation.gif")
+
+    @patch("server.smtplib.SMTP")
+    def test_sends_pdf_as_a_standard_attachment(self, smtp_class):
+        smtp = MagicMock()
+        smtp_class.return_value.__enter__.return_value = smtp
+        pdf_data = b"%PDF-1.7\nbooklet\n%%EOF"
+        payload = {
+            "to": [{"email": "student@example.test"}],
+            "subject": "Exam result",
+            "htmlContent": "<p>Your report is attached.</p>",
+            "textContent": "Your report is attached.",
+            "attachments": [{
+                "filename": "Practice_report_booklet.pdf",
+                "contentType": "application/pdf",
+                "data": base64.b64encode(pdf_data).decode("ascii"),
+            }],
+        }
+
+        server.send_email(payload, TEST_ENV)
+
+        message = smtp.send_message.call_args.args[0]
+        pdf_part = next(part for part in message.walk() if part.get_content_type() == "application/pdf")
+        self.assertEqual(pdf_part.get_filename(), "Practice_report_booklet.pdf")
+        self.assertEqual(pdf_part.get_content_disposition(), "attachment")
+        self.assertEqual(pdf_part.get_payload(decode=True), pdf_data)
+
+    def test_rejects_invalid_pdf_content_and_unsafe_filename(self):
+        invalid_attachments = [
+            {
+                "filename": "report.pdf",
+                "contentType": "application/pdf",
+                "data": base64.b64encode(b"not a PDF").decode("ascii"),
+            },
+            {
+                "filename": "../report.pdf",
+                "contentType": "application/pdf",
+                "data": base64.b64encode(b"%PDF-1.7\n%%EOF").decode("ascii"),
+            },
+        ]
+        for attachment in invalid_attachments:
+            with self.subTest(filename=attachment["filename"]), patch("server.smtplib.SMTP") as smtp_class:
+                with self.assertRaises(server.EmailDeliveryError) as raised:
+                    server.send_email({
+                        "to": [{"email": "student@example.test"}],
+                        "subject": "Exam result",
+                        "htmlContent": "<p>Your report is attached.</p>",
+                        "textContent": "Your report is attached.",
+                        "attachments": [attachment],
+                    }, TEST_ENV)
+                self.assertEqual(raised.exception.category, "request_validation")
+                smtp_class.assert_not_called()
 
     @patch("server.smtplib.SMTP_SSL")
     def test_port_465_uses_implicit_tls(self, smtp_class):

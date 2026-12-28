@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
-import { questionsAPI, usersAPI, testsAPI, mockTestsAPI, mockTestAssignmentsAPI, session, Question, type AuthUser, type StartedMockTest, type TestResult } from '../lib/api'
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { ApiResponseError, questionsAPI, usersAPI, testsAPI, mockTestsAPI, mockTestAssignmentsAPI, session, Question, type AuthUser, type StartedMockTest, type TestResult } from '../lib/api'
 import ExamSuccessPage from './ExamSuccessPage'
 import ExamResultDashboard from './ExamResultDashboard'
 import FormattedSolution from './FormattedSolution'
@@ -750,6 +750,16 @@ export default function TestInterface({
     submitTestRef.current = submitTest
   })
 
+  const handleAssignedSaveError = useCallback((error: unknown) => {
+    if (!(error instanceof ApiResponseError) || error.status !== 410) return false
+    if (!autoExpirySubmitStartedRef.current) {
+      autoExpirySubmitStartedRef.current = true
+      setExpiryNoticeVisible(true)
+      void submitTestRef.current()
+    }
+    return true
+  }, [])
+
   const handleViewResults = () => {
     setShowSuccessPage(false)
     setShowResultPage(true)
@@ -908,7 +918,7 @@ export default function TestInterface({
         await onAssignedSave(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt), captureQuestionTimeSpent())
         if (!cancelled) setAssignedSaveError(null)
       } catch (saveError) {
-        if (!cancelled) {
+        if (!handleAssignedSaveError(saveError) && !cancelled) {
           setAssignedSaveError(`Progress could not be saved. Check your connection and retry. ${saveError instanceof Error ? saveError.message : 'Please try again.'}`)
         }
       }
@@ -918,13 +928,15 @@ export default function TestInterface({
       cancelled = true
       window.clearTimeout(timeout)
     }
-  }, [answers, assignedAttempt, onAssignedSave, submitted])
+  }, [answers, assignedAttempt, onAssignedSave, submitted, handleAssignedSaveError])
 
   useEffect(() => {
     if (!assignedAttempt || !onAssignedSave || submitted) return
     const save = () => {
       void onAssignedSave(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt), captureQuestionTimeSpent()).catch(saveError => {
-        setAssignedSaveError(`Progress could not be saved. Check your connection and retry. ${saveError instanceof Error ? saveError.message : 'Please try again.'}`)
+        if (!handleAssignedSaveError(saveError)) {
+          setAssignedSaveError(`Progress could not be saved. Check your connection and retry. ${saveError instanceof Error ? saveError.message : 'Please try again.'}`)
+        }
       })
     }
     const onHidden = () => {
@@ -941,7 +953,7 @@ export default function TestInterface({
       document.removeEventListener('visibilitychange', onHidden)
       window.removeEventListener('beforeunload', onBeforeUnload)
     }
-  }, [answers, assignedAttempt, onAssignedSave, submitted])
+  }, [answers, assignedAttempt, onAssignedSave, submitted, handleAssignedSaveError])
 
   useEffect(() => {
     if (reviewMode || loading || submitted || isSubmitting || timeRemaining > 0 || autoExpirySubmitStartedRef.current) return
@@ -1437,7 +1449,9 @@ export default function TestInterface({
         await onAssignedSave(answers, getAssignedElapsedSeconds(assignedAttempt.attempt.startedAt), captureQuestionTimeSpent())
         onClose()
       } catch (saveError) {
-        setAssignedSaveError(`Progress could not be saved. Stay on this page and retry. ${saveError instanceof Error ? saveError.message : 'Please try again.'}`)
+        if (!handleAssignedSaveError(saveError)) {
+          setAssignedSaveError(`Progress could not be saved. Stay on this page and retry. ${saveError instanceof Error ? saveError.message : 'Please try again.'}`)
+        }
       }
       return
     }

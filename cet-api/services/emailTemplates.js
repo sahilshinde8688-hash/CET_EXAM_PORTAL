@@ -141,6 +141,28 @@ const resultEmail = ({ studentName, testName, result, reportUrl }) => {
   return { subject: `Your ${testName} result is ready`, htmlContent: layout('Exam result', content), textContent: text }
 }
 
+const assignmentCompletionEmail = ({ studentName, testName, result, reportUrl }) => {
+  const content = result
+    ? `<h1 style="margin:0 0 12px;font-size:24px">Your final test report is ready</h1>
+      <p style="line-height:1.6">Hello ${escapeHtml(studentName)}, <strong>${escapeHtml(testName)}</strong> has been completed.</p>
+      <p style="line-height:1.6">Your individual report and complete solutions booklet are attached as a PDF.</p>
+      <p style="line-height:1.6"><strong>Score:</strong> ${escapeHtml(result.score)} / ${escapeHtml(result.totalMarks)}<br>
+      <strong>Correct:</strong> ${escapeHtml(result.correct ?? 0)} &nbsp; <strong>Incorrect:</strong> ${escapeHtml(result.incorrect ?? 0)} &nbsp; <strong>Unanswered:</strong> ${escapeHtml(result.unanswered ?? 0)}</p>
+      ${button('Open your results', reportUrl)}`
+    : `<h1 style="margin:0 0 12px;font-size:24px">Your test booklet is ready</h1>
+      <p style="line-height:1.6">Hello ${escapeHtml(studentName)}, <strong>${escapeHtml(testName)}</strong> has been completed.</p>
+      <p style="line-height:1.6">No attempt was recorded for you. The attached PDF contains the test booklet and solutions, with no student answers or score.</p>
+      ${button('Open CETNova', reportUrl)}`
+  const text = result
+    ? `Hello ${studentName},\n\n${testName} has been completed. Your individual report and full solutions booklet are attached as a PDF.\nScore: ${result.score}/${result.totalMarks}\nCorrect: ${result.correct ?? 0}; incorrect: ${result.incorrect ?? 0}; unanswered: ${result.unanswered ?? 0}\n\nOpen your results: ${reportUrl}\n\nCETNova`
+    : `Hello ${studentName},\n\n${testName} has been completed. No attempt was recorded for you. The attached PDF contains the test booklet and solutions, without student answers or a score.\nOpen CETNova: ${reportUrl}\n\nCETNova`
+  return {
+    subject: `Final ${testName} report and booklet`,
+    htmlContent: layout('Final test report', content),
+    textContent: text,
+  }
+}
+
 const parentResultEmail = ({ studentName, testName, result, reportUrl }) => {
   const total = Number(result.totalMarks) || 0
   const score = Number(result.score) || 0
@@ -205,6 +227,7 @@ const adminTestEmail = ({ adminName, loginUrl }) => {
 module.exports = {
   escapeHtml,
   resultEmail,
+  assignmentCompletionEmail,
   parentResultEmail,
   welcomeEmail,
   passwordChangedEmail,

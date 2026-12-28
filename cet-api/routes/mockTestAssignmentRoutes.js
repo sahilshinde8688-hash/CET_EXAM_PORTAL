@@ -48,6 +48,7 @@ const normalizeQuestionTimeSpent = (value, attempt, durationSeconds) => {
 const currentAssignmentScheduleStatus = assignment => {
   if (assignment.status !== 'active' || assignment.schedulingStatus === 'cancelled') return 'cancelled'
   if (assignment.visibility === 'draft') return 'draft'
+  if (assignment.schedulingStatus === 'expired') return 'expired'
   return getMockTestScheduleState(assignment.startDateTime, assignment.endDateTime)
 }
 
@@ -411,6 +412,86 @@ adminRouter.get('/assignments/:id/attempts', apiLimiter, async (req, res) => {
   }
 })
 
+adminRouter.post('/assignments/:id/complete', validateCsrfToken, apiLimiter, async (req, res) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return safeError(res, 400, 'Invalid assignment ID.')
+    let assignment = await db.getMockTestAssignmentById(req.params.id)
+    if (!assignment) return safeError(res, 404, 'Assignment not found.')
+    if (!await canAccessAssignmentBranch(req, assignment)) {
+      return safeError(res, 403, 'Access denied: assignment belongs to another branch.')
+    }
+    if (assignment.status !== 'active' || assignment.visibility === 'draft') {
+      return safeError(res, 409, 'This assignment cannot be completed.')
+    }
+    if (Date.parse(assignment.startDateTime) > Date.now()) {
+      return safeError(res, 409, 'A scheduled test cannot be completed before it starts.')
+    }
+    if (assignment.schedulingStatus !== 'expired') {
+      const now = new Date().toISOString()
+      const updated = await db.updateMockTestAssignment(req.params.id, {
+        endDateTime: now,
+        schedulingStatus: 'expired',
+        expiredAt: now,
+      }, {
+        schedulingStatus: assignment.schedulingStatus,
+        startDateTime: assignment.startDateTime,
+        endDateTime: assignment.endDateTime,
+      })
+      if (!updated) {
+        assignment = await db.getMockTestAssignmentById(req.params.id)
+        if (!assignment || assignment.schedulingStatus !== 'expired') {
+          return safeError(res, 409, 'The assignment changed while it was being completed. Refresh and retry.')
+        }
+      } else {
+        assignment = updated
+      }
+    }
+
+    const attempts = await db.getMockTestAttempts(assignment._id, undefined, { limit: 1000 })
+    let finalizationFailures = 0
+    for (const attempt of attempts) {
+      if (!['in_progress', 'submitted', 'expired'].includes(attempt.status)) continue
+      try {
+        let currentAttempt = attempt
+        if (attempt.status === 'in_progress') {
+          const submittedAt = assignment.expiredAt || assignment.endDateTime || new Date().toISOString()
+          const elapsed = Math.floor((Date.parse(submittedAt) - Date.parse(attempt.startedAt)) / 1000)
+          currentAttempt = await db.expireMockTestAttempt(
+            attempt._id,
+            submittedAt,
+            Math.max(0, Math.min(Number(assignment.duration) * 60, elapsed)),
+          ) || await db.getMockTestAttemptById(attempt._id)
+        }
+        if (currentAttempt && !currentAttempt.resultId) {
+          await evaluateAndSaveMockTestAttempt(currentAttempt, assignment)
+        }
+      } catch (error) {
+        finalizationFailures += 1
+        console.error(`[mock-test] Could not finalize attempt ${attempt._id} after admin completion:`, error.message)
+      }
+    }
+    let emailSummary = { queued: 0, skipped: 0, failed: 0 }
+    try {
+      emailSummary = await emailNotifications.sendAssignmentCompletionNotifications(assignment._id)
+    } catch (error) {
+      emailSummary.failed = Math.max(1, emailSummary.failed)
+      console.error(`[email] Could not queue completion reports for assignment ${assignment._id}:`, error.message)
+    }
+    if (finalizationFailures) emailSummary.failed += finalizationFailures
+    return res.json({
+      success: true,
+      message: finalizationFailures
+        ? 'The test is closed. Some saved attempts still need result finalization; retry completion to finish processing.'
+        : 'The test is closed and student report emails have been queued.',
+      assignment,
+      emailSummary,
+    })
+  } catch (error) {
+    console.error('[mock-test] Could not complete assignment:', error)
+    return safeError(res, 500, 'The test could not be completed.')
+  }
+})
+
 const studentIdFor = req => String(req.user.id || req.user._id)
 const studentCanAccess = (assignment, studentId) =>
   assignment && assignment.status === 'active' && assignment.studentIds.includes(studentId)
@@ -716,6 +797,7 @@ studentRouter.put('/attempts/:attemptId/progress', validateCsrfToken, apiLimiter
     if (attempt.status !== 'in_progress') return safeError(res, 409, attempt.status === 'expired' ? 'This attempt has expired.' : 'This attempt has already been submitted.')
     const assignment = await db.getMockTestAssignmentById(attempt.assignmentId)
     if (!studentCanAccess(assignment, studentIdFor(req))) return safeError(res, 403, 'This assignment is no longer active.')
+    if (assignment.schedulingStatus === 'expired') return safeError(res, 410, 'This test has been completed by an administrator.')
     const questionTimeSpent = normalizeQuestionTimeSpent(req.body.questionTimeSpent, attempt, assignment.duration * 60)
     const now = Date.now()
     const deadline = Math.min(

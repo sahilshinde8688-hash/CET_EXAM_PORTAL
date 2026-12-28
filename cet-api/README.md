@@ -217,6 +217,8 @@ Set these backend-only environment variables in Render:
 mailer environment, not Supabase. Supabase stores delivery/outbox state in
 `email_notifications`, setup-token hashes and encrypted token copies in
 `account_setup_tokens`, and email feature toggles in `system_settings`.
+Student result emails attach an individual PDF report and solutions booklet.
+The mailer supports these PDF attachments over SMTP and the Brevo HTTPS API.
 
 Do not put secrets in Vite variables, the frontend, or committed files. Use a
 fresh, long random `PYTHON_EMAIL_SERVICE_TOKEN` on the mailer, API, and

@@ -344,11 +344,12 @@ test('welcome delivery reports SMTP acceptance, not mailbox delivery', async t =
   assert.equal(sentMessages[0].attachments[0].contentType, 'image/gif')
 })
 
-test('saved result emails are durably queued without waiting for SMTP delivery', async t => {
+test('saved result emails are sent through the durable outbox immediately', async t => {
   t.after(() => {
     resetState()
     delete db.getTestResultById
     delete db.findUserById
+    delete db.getQuestions
     if (originalEncryptionKey === undefined) delete process.env.EMAIL_TOKEN_ENCRYPTION_KEY
     else process.env.EMAIL_TOKEN_ENCRYPTION_KEY = originalEncryptionKey
   })
@@ -360,15 +361,107 @@ test('saved result emails are durably queued without waiting for SMTP delivery',
     score: 8,
     totalMarks: 10,
     percentile: 80,
+    questionIds: ['question-1'],
+    answers: { 'question-1': 0 },
   })
   db.findUserById = async () => ({ ...student, role: 'student' })
+  db.getQuestions = async () => [{
+    _id: 'question-1',
+    text: 'Which option is correct?',
+    options: ['Correct', 'Incorrect'],
+    correctIndex: 0,
+    solution: 'The first option is verified.',
+  }]
 
   await emailNotifications.sendSavedResultNotifications('result-1')
 
   assert.equal(rows.email_notifications.length, 1)
   assert.equal(rows.email_notifications[0].notification_type, 'exam_result')
-  assert.equal(rows.email_notifications[0].status, 'pending')
-  assert.equal(sentMessages.length, 0)
+  assert.equal(rows.email_notifications[0].status, 'accepted')
+  assert.equal(sentMessages.length, 1)
+  assert.equal(sentMessages[0].attachments[0].contentType, 'application/pdf')
+  assert.match(Buffer.from(sentMessages[0].attachments[0].data, 'base64').toString('ascii'), /^%PDF-1\./)
+})
+
+test('assignment completion sends one private report per assigned student, including no-attempt students', async t => {
+  t.after(() => {
+    resetState()
+    delete db.getMockTestAssignmentById
+    delete db.getMockTestById
+    delete db.getMockTestAttempts
+    delete db.getMockTestAttemptById
+    delete db.getTestResultById
+    delete db.findUserById
+    delete db.getQuestions
+    if (originalEncryptionKey === undefined) delete process.env.EMAIL_TOKEN_ENCRYPTION_KEY
+    else process.env.EMAIL_TOKEN_ENCRYPTION_KEY = originalEncryptionKey
+  })
+  resetState()
+  const noAttemptStudent = {
+    id: 'student-2',
+    name: 'Student Two',
+    email: 'student2@example.test',
+    role: 'student',
+  }
+  const result = {
+    _id: 'result-1',
+    userId: student.id,
+    mockTestAttemptId: 'attempt-1',
+  }
+  db.getMockTestAssignmentById = async () => ({
+    _id: 'assignment-1',
+    status: 'active',
+    mockTestId: 'test-1',
+    mockTestName: 'CET practice',
+    studentIds: [student.id, noAttemptStudent.id],
+  })
+  db.getMockTestById = async () => ({
+    _id: 'test-1',
+    title: 'CET practice',
+    questionIds: ['question-1'],
+  })
+  db.getMockTestAttempts = async () => [{
+    _id: 'attempt-1',
+    studentId: student.id,
+    startedAt: '2026-12-28T12:00:00.000Z',
+    status: 'submitted',
+    resultId: result._id,
+    questionIds: ['question-1'],
+  }]
+  db.getMockTestAttemptById = async () => ({
+    _id: 'attempt-1',
+    assignmentId: 'assignment-1',
+    studentId: student.id,
+    status: 'submitted',
+    questionIds: ['question-1'],
+  })
+  db.getTestResultById = async () => result
+  db.findUserById = async id => id === student.id ? { ...student, role: 'student' } : noAttemptStudent
+  db.getQuestions = async () => [{
+    _id: 'question-1',
+    text: 'Which option is correct?',
+    options: ['Correct', 'Incorrect'],
+    correctIndex: 0,
+    solution: 'The first option is verified.',
+  }]
+
+  const summary = await emailNotifications.sendAssignmentCompletionNotifications('assignment-1')
+  await emailNotifications.sendAssignmentCompletionNotifications('assignment-1')
+
+  assert.deepEqual(summary, { queued: 2, skipped: 0, failed: 0 })
+  assert.equal(rows.email_notifications.length, 2)
+  assert.deepEqual(rows.email_notifications.map(row => row.recipient_email), [
+    'student@example.test',
+    'student2@example.test',
+  ])
+  assert.equal(rows.email_notifications[0].test_result_id, result._id)
+  assert.equal(rows.email_notifications[0].payload.completionStudentId, student.id)
+  assert.equal(rows.email_notifications[0].payload.completionAttemptId, 'attempt-1')
+  assert.equal(rows.email_notifications[1].test_result_id, null)
+  assert.equal(rows.email_notifications[1].payload.completionStudentId, noAttemptStudent.id)
+  assert.equal(rows.email_notifications[1].payload.completionAttemptId, null)
+  assert.deepEqual(rows.email_notifications.map(row => row.status), ['accepted', 'accepted'])
+  assert.equal(sentMessages.length, 2)
 })
 
 test('manual resend creates a new delivery attempt after an uncertain initial send', async t => {

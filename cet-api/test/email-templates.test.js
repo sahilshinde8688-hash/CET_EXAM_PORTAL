@@ -2,6 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
   resultEmail,
+  assignmentCompletionEmail,
   parentResultEmail,
   welcomeEmail,
   passwordChangedEmail,
@@ -33,6 +34,27 @@ test('result template escapes untrusted labels and reports saved score metrics',
   assert.match(email.textContent, /Accuracy: 77\.8%/)
   assert.doesNotMatch(email.htmlContent, /must not appear in email/)
   assert.match(email.htmlContent, /https:\/\/example\.test\/results/)
+})
+
+test('assignment completion email distinguishes a personal result from a no-attempt booklet', () => {
+  const submitted = assignmentCompletionEmail({
+    studentName: '<Student>',
+    testName: 'CET practice',
+    result: { score: 8, totalMarks: 10, correct: 4, incorrect: 1, unanswered: 0 },
+    reportUrl: 'https://example.test/results',
+  })
+  const absent = assignmentCompletionEmail({
+    studentName: 'Student',
+    testName: 'CET practice',
+    result: null,
+    reportUrl: 'https://example.test/results',
+  })
+
+  assert.match(submitted.htmlContent, /&lt;Student&gt;/)
+  assert.match(submitted.htmlContent, /8 \/ 10/)
+  assert.match(submitted.textContent, /full solutions booklet are attached as a PDF/)
+  assert.match(absent.textContent, /No attempt was recorded for you/)
+  assert.doesNotMatch(absent.textContent, /Score:/)
 })
 
 test('parent, welcome, and password notifications include secure setup and report links only', () => {

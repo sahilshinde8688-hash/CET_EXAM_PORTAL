@@ -2563,6 +2563,20 @@ export const mockTestAssignmentsAPI = {
       assignment?: MockTestAssignment
     }
   },
+  async complete(id: string) {
+    const res = await fetch(`${BASE}/admin/mock-tests/assignments/${encodeURIComponent(id)}/complete`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify({}),
+    })
+    return await handle(res).then(response => response.json()) as {
+      success: boolean
+      message: string
+      assignment: MockTestAssignment
+      emailSummary: { queued: number; skipped: number; failed: number }
+    }
+  },
   async cancel(id: string) {
     const res = await fetch(`${BASE}/admin/mock-tests/assignments/${encodeURIComponent(id)}`, {
       method: 'DELETE',

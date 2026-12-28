@@ -17,9 +17,11 @@ from urllib.parse import urlparse
 
 
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-MAX_REQUEST_BYTES = 2 * 1024 * 1024
-MAX_ATTACHMENT_BYTES = 1024 * 1024
+MAX_REQUEST_BYTES = 15 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+MAX_INLINE_GIF_BYTES = 1024 * 1024
 CONTENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+PDF_FILENAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}\.pdf$", re.IGNORECASE)
 
 
 class EmailDeliveryError(Exception):
@@ -111,7 +113,52 @@ def configuration_diagnostics(environ=None):
     return {"configured": not missing, "missing": missing}
 
 
-def send_with_brevo_api(payload, config):
+def decode_attachment(attachment):
+    if not isinstance(attachment, dict) or not isinstance(attachment.get("data"), str):
+        raise EmailDeliveryError("The email attachment is invalid.", category="request_validation", status_code=400)
+
+    content_type = attachment.get("contentType")
+    if content_type == "image/gif":
+        max_bytes = MAX_INLINE_GIF_BYTES
+        filename = "welcome-animation.gif"
+    elif content_type == "application/pdf":
+        max_bytes = MAX_ATTACHMENT_BYTES
+        filename = attachment.get("filename")
+        if not isinstance(filename, str) or not PDF_FILENAME_PATTERN.fullmatch(filename):
+            raise EmailDeliveryError("The PDF attachment filename is invalid.", category="request_validation", status_code=400)
+    else:
+        raise EmailDeliveryError("The email attachment type is not supported.", category="request_validation", status_code=400)
+
+    encoded_data = attachment["data"]
+    if len(encoded_data) > 4 * ((max_bytes + 2) // 3):
+        raise EmailDeliveryError("The email attachment is too large.", category="request_validation", status_code=413)
+    try:
+        attachment_data = base64.b64decode(encoded_data, validate=True)
+    except (binascii.Error, ValueError):
+        raise EmailDeliveryError("The email attachment is invalid.", category="request_validation", status_code=400)
+    if len(attachment_data) > max_bytes:
+        raise EmailDeliveryError("The email attachment is too large.", category="request_validation", status_code=413)
+
+    if content_type == "image/gif":
+        content_id = attachment.get("contentId")
+        if (
+            not isinstance(content_id, str)
+            or not CONTENT_ID_PATTERN.fullmatch(content_id)
+            or not attachment_data.startswith((b"GIF87a", b"GIF89a"))
+        ):
+            raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
+    elif not attachment_data.startswith(b"%PDF-"):
+        raise EmailDeliveryError("The PDF attachment is invalid.", category="request_validation", status_code=400)
+
+    return {
+        "content_type": content_type,
+        "content_id": attachment.get("contentId"),
+        "data": attachment_data,
+        "filename": filename,
+    }
+
+
+def send_with_brevo_api(payload, config, attachments):
     api_payload = {
         "sender": {"email": config["sender"], "name": config["sender_name"]},
         "to": [
@@ -122,27 +169,21 @@ def send_with_brevo_api(payload, config):
         "htmlContent": payload["htmlContent"],
         "textContent": payload["textContent"],
     }
-    if payload.get("attachments"):
-        for attachment in payload["attachments"]:
-            if (
-                not isinstance(attachment, dict)
-                or attachment.get("contentType") != "image/gif"
-                or not isinstance(attachment.get("contentId"), str)
-                or not CONTENT_ID_PATTERN.fullmatch(attachment["contentId"])
-                or not isinstance(attachment.get("data"), str)
-            ):
-                raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
-            try:
-                attachment_data = base64.b64decode(attachment["data"], validate=True)
-            except (binascii.Error, ValueError):
-                raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
-            if len(attachment_data) > MAX_ATTACHMENT_BYTES or not attachment_data.startswith((b"GIF87a", b"GIF89a")):
-                raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
+    pdf_attachments = []
+    for attachment in attachments:
+        if attachment["content_type"] == "image/gif":
             image_url = f'{config["asset_base_url"]}/welcome-animation.gif'
             api_payload["htmlContent"] = api_payload["htmlContent"].replace(
-                f'cid:{attachment["contentId"]}',
+                f'cid:{attachment["content_id"]}',
                 image_url,
             )
+        else:
+            pdf_attachments.append({
+                "name": attachment["filename"],
+                "content": base64.b64encode(attachment["data"]).decode("ascii"),
+            })
+    if pdf_attachments:
+        api_payload["attachment"] = pdf_attachments
 
     request = urllib.request.Request(
         "https://api.brevo.com/v3/smtp/email",
@@ -245,8 +286,9 @@ def send_email(payload, environ=None):
         raise EmailDeliveryError("Email subject and message content are required.", category="request_validation", status_code=400)
     if not isinstance(attachments, list):
         raise EmailDeliveryError("Email attachments must be an array.", category="request_validation", status_code=400)
+    validated_attachments = [decode_attachment(attachment) for attachment in attachments]
     if config["brevo_api_key"]:
-        return send_with_brevo_api(payload, config)
+        return send_with_brevo_api(payload, config, validated_attachments)
 
     message = EmailMessage()
     message["Subject"] = subject.strip()
@@ -264,32 +306,23 @@ def send_email(payload, environ=None):
     message["Message-ID"] = make_msgid()
     message.set_content(text_content)
     message.add_alternative(html_content, subtype="html")
-    for attachment in attachments:
-        if (
-            not isinstance(attachment, dict)
-            or attachment.get("contentType") != "image/gif"
-            or not isinstance(attachment.get("contentId"), str)
-            or not CONTENT_ID_PATTERN.fullmatch(attachment["contentId"])
-            or not isinstance(attachment.get("data"), str)
-        ):
-            raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
-        try:
-            attachment_data = base64.b64decode(attachment["data"], validate=True)
-        except (binascii.Error, ValueError):
-            raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
-        if (
-            len(attachment_data) > MAX_ATTACHMENT_BYTES
-            or not attachment_data.startswith((b"GIF87a", b"GIF89a"))
-        ):
-            raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
-        html_part = message.get_payload()[1]
-        html_part.add_related(
-            attachment_data,
-            maintype="image",
-            subtype="gif",
-            cid=attachment["contentId"],
-            filename=attachment.get("filename") or "welcome-animation.gif",
-        )
+    for attachment in validated_attachments:
+        if attachment["content_type"] == "image/gif":
+            html_part = message.get_payload()[1]
+            html_part.add_related(
+                attachment["data"],
+                maintype="image",
+                subtype="gif",
+                cid=attachment["content_id"],
+                filename=attachment["filename"],
+            )
+        else:
+            message.add_attachment(
+                attachment["data"],
+                maintype="application",
+                subtype="pdf",
+                filename=attachment["filename"],
+            )
 
     send_started = False
     try:

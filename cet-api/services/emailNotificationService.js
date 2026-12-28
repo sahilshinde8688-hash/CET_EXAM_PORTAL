@@ -11,12 +11,14 @@ const {
 } = require('./pythonEmailService')
 const {
   resultEmail,
+  assignmentCompletionEmail,
   parentResultEmail,
   welcomeEmail,
   passwordChangedEmail,
   applicationRejectionEmail,
   adminTestEmail,
 } = require('./emailTemplates')
+const { createStudentReportBookletPdf } = require('./studentReportBookletPdf')
 
 const MAX_RETRIES = 5
 const SETUP_TOKEN_TTL_MS = 24 * 60 * 60 * 1000
@@ -172,15 +174,110 @@ const createNotification = async (values) => {
   return data
 }
 
+const createStudentReportBookletAttachment = async ({ studentName, testName, result, questionIds }) => {
+  if (!Array.isArray(questionIds) || !questionIds.length) {
+    throw new Error('The full test booklet cannot be prepared because question data is unavailable.')
+  }
+  const questions = await db.getQuestions({ ids: questionIds }, { isAdmin: true })
+  if (!questions.length || questions.length !== questionIds.length) {
+    throw new Error('The full test booklet cannot be prepared because some questions are unavailable.')
+  }
+  const questionsById = new Map(questions.map(question => [String(question._id), question]))
+  const orderedQuestions = questionIds.map(questionId => questionsById.get(String(questionId)))
+  if (orderedQuestions.some(question => !question)) {
+    throw new Error('The full test booklet cannot be prepared because some questions are unavailable.')
+  }
+  const booklet = await createStudentReportBookletPdf({
+    studentName,
+    testName,
+    result,
+    questions: orderedQuestions,
+  })
+  const safeTestName = String(testName || 'Test').replace(/[^\w.-]+/g, '_').slice(0, 60) || 'Test'
+  return {
+    filename: `${safeTestName}_report_booklet.pdf`,
+    contentType: 'application/pdf',
+    data: booklet.toString('base64'),
+  }
+}
+
 const templateFor = async notification => {
   const payload = notification.payload || {}
   if (notification.notification_type === 'exam_result') {
-    return resultEmail({
-      studentName: payload.studentName,
-      testName: payload.testName,
-      result: payload.result,
-      reportUrl: payload.reportUrl,
+    if (payload.completionAssignmentId) {
+      const [assignment, student, test] = await Promise.all([
+        db.getMockTestAssignmentById(payload.completionAssignmentId),
+        db.findUserById(payload.completionStudentId),
+        db.getMockTestById(payload.completionMockTestId),
+      ])
+      if (!assignment || !student || student.role !== 'student'
+        || !assignment.studentIds.includes(String(payload.completionStudentId))
+        || String(assignment.mockTestId) !== String(payload.completionMockTestId)
+        || String(student.email || '').trim().toLowerCase() !== String(notification.recipient_email).trim().toLowerCase()
+        || !test || String(test._id) !== String(assignment.mockTestId)) {
+        throw new Error('The student or assignment could not be verified for the completion booklet.')
+      }
+
+      let attempt = null
+      let result = null
+      if (payload.completionAttemptId) {
+        attempt = await db.getMockTestAttemptById(payload.completionAttemptId)
+        if (!attempt || String(attempt.assignmentId) !== String(assignment._id)
+          || String(attempt.studentId) !== String(student.id || student._id)
+          || !['submitted', 'expired'].includes(attempt.status)
+          || !notification.test_result_id) {
+          throw new Error('The student attempt could not be verified for the completion booklet.')
+        }
+        result = await db.getTestResultById(notification.test_result_id)
+        if (!result || String(result.userId) !== String(student.id || student._id)
+          || String(result.mockTestAttemptId) !== String(attempt._id)) {
+          throw new Error('The saved result does not belong to this student attempt.')
+        }
+      } else if (notification.test_result_id) {
+        throw new Error('A completion email without an attempt cannot reference a test result.')
+      }
+
+      const attachment = await createStudentReportBookletAttachment({
+        studentName: student.name || 'Student',
+        testName: assignment.mockTestName || test.title || 'Mock test',
+        result,
+        questionIds: attempt?.questionIds?.length ? attempt.questionIds : test.questionIds || [],
+      })
+      return {
+        ...assignmentCompletionEmail({
+          studentName: student.name || 'Student',
+          testName: assignment.mockTestName || test.title || 'Mock test',
+          result,
+          reportUrl: `${frontendUrl()}/results`,
+        }),
+        attachments: [attachment],
+      }
+    }
+    const [result, student] = await Promise.all([
+      notification.test_result_id ? db.getTestResultById(notification.test_result_id) : null,
+      notification.student_id ? db.findUserById(notification.student_id) : null,
+    ])
+    if (!result || !student || student.role !== 'student'
+      || String(result.userId) !== String(notification.student_id)
+      || String(student.email || '').trim().toLowerCase() !== String(notification.recipient_email).trim().toLowerCase()) {
+      throw new Error('The student and saved result could not be verified for the report booklet.')
+    }
+    const testName = result.testName || payload.testName || 'MHT-CET Mock Test'
+    const attachment = await createStudentReportBookletAttachment({
+      studentName: student.name || payload.studentName || 'Student',
+      testName,
+      result,
+      questionIds: result.questionIds,
     })
+    return {
+      ...resultEmail({
+        studentName: student.name || payload.studentName,
+        testName,
+        result: payload.result,
+        reportUrl: payload.reportUrl,
+      }),
+      attachments: [attachment],
+    }
   }
   if (notification.notification_type === 'parent_result') {
     const token = crypto.randomBytes(32).toString('base64url')
@@ -427,7 +524,7 @@ const sendSavedResultNotifications = async resultId => {
   }
 
   if (enabled && emailPattern.test(String(student.email || ''))) {
-    await enqueueNotification({
+    await deliverQueuedNotification({
       type: 'exam_result',
       studentId: student.id || student._id,
       resultId,
@@ -439,7 +536,7 @@ const sendSavedResultNotifications = async resultId => {
 
   const guardianEmail = String(student.guardianEmail || '').trim().toLowerCase()
   if (parentEnabled && student.parentResultEmailConsent === true && emailPattern.test(guardianEmail)) {
-    await enqueueNotification({
+    await deliverQueuedNotification({
       type: 'parent_result',
       studentId: student.id || student._id,
       resultId,
@@ -448,6 +545,63 @@ const sendSavedResultNotifications = async resultId => {
       payload: { ...sharedPayload, recipientName: student.name },
     })
   }
+}
+
+const sendAssignmentCompletionNotifications = async assignmentId => {
+  const assignment = await db.getMockTestAssignmentById(assignmentId)
+  if (!assignment || assignment.status !== 'active') throw new Error('The completed assignment could not be found.')
+  const test = await db.getMockTestById(assignment.mockTestId)
+  if (!test) throw new Error('The source test for the completed assignment could not be found.')
+  const attempts = await db.getMockTestAttempts(assignment._id, undefined, { limit: 1000 })
+  const summary = { queued: 0, skipped: 0, failed: 0 }
+
+  for (const studentId of assignment.studentIds) {
+    try {
+      const student = await db.findUserById(String(studentId))
+      const recipient = String(student?.email || '').trim().toLowerCase()
+      if (!student || student.role !== 'student' || !emailPattern.test(recipient)) {
+        summary.skipped += 1
+        continue
+      }
+
+      const studentAttempts = attempts
+        .filter(attempt => String(attempt.studentId) === String(studentId))
+        .sort((left, right) => Date.parse(right.startedAt || 0) - Date.parse(left.startedAt || 0))
+      const latestAttempt = studentAttempts[0] || null
+      if (latestAttempt && (!['submitted', 'expired'].includes(latestAttempt.status) || !latestAttempt.resultId)) {
+        throw new Error('The student has an attempt that is still being finalized.')
+      }
+      let resultId = latestAttempt?.resultId || null
+      if (resultId) {
+        const result = await db.getTestResultById(resultId)
+        if (!result || String(result.userId) !== String(studentId)
+          || String(result.mockTestAttemptId) !== String(latestAttempt._id)) {
+          throw new Error('The saved result does not match the student attempt.')
+        }
+      }
+
+      await deliverQueuedNotification({
+        type: 'exam_result',
+        studentId: student.id || student._id,
+        resultId,
+        recipient,
+        idempotencyKey: `assignment-completion:${assignment._id}:${String(studentId)}`,
+        payload: {
+          recipientName: student.name,
+          completionAssignmentId: assignment._id,
+          completionStudentId: String(studentId),
+          completionMockTestId: assignment.mockTestId,
+          completionAttemptId: latestAttempt?._id || null,
+        },
+      })
+      summary.queued += 1
+    } catch (error) {
+      summary.failed += 1
+      const diagnostic = emailOperationError(error, 'assignment_completion_enqueue')
+      logEmailFailure(diagnostic.operation, diagnostic)
+    }
+  }
+  return summary
 }
 
 const createAccountSetupInvitation = async (userId, { resetUnrecoverableToken = false } = {}) => {
@@ -732,6 +886,7 @@ module.exports = {
   validatePythonEmailService,
   sendPasswordChangedNotification,
   sendSavedResultNotifications,
+  sendAssignmentCompletionNotifications,
   sendStudentWelcome,
   sendInitialTemporaryPassword,
 }
