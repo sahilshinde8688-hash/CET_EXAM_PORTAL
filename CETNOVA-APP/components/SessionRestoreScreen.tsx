@@ -1,4 +1,5 @@
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import LottieView from 'lottie-react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { AuthButton, AuthError, AuthLayout } from '@/components/AuthComponents';
 import { AppPalette, spacing } from '@/constants/theme';
@@ -21,7 +22,12 @@ export function SessionRestoreScreen({ loading, error, onRetry }: {
     >
       {loading ? (
         <View style={styles.loading}>
-          <ActivityIndicator size="large" color={colors.accent} />
+          <LottieView
+            source={require('../assets/animations/cetnova-animation.json')}
+            autoPlay
+            loop
+            style={styles.animation}
+          />
           <Text style={styles.loadingText}>Verifying with CETNova</Text>
         </View>
       ) : (
@@ -36,5 +42,6 @@ export function SessionRestoreScreen({ loading, error, onRetry }: {
 
 const createStyles = (colors: AppPalette) => StyleSheet.create({
   loading: { alignItems: 'center', padding: spacing.xl },
+  animation: { width: 260, height: 146 },
   loadingText: { color: colors.muted, fontSize: 13, marginTop: spacing.md },
 });

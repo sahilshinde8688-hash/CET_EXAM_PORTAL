@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 
@@ -8,7 +9,7 @@ import { useAppTheme } from '@/components/ThemeProvider';
 import { AppPalette, spacing } from '@/constants/theme';
 
 export default function LoginScreen() {
-  const { colors } = useAppTheme();
+  const { colors, colorScheme, setPreference } = useAppTheme();
   const styles = createStyles(colors);
   const { beginLogin } = useAuth();
   const [identifier, setIdentifier] = useState('');
@@ -31,7 +32,25 @@ export default function LoginScreen() {
   };
 
   return (
-    <AuthLayout title="Welcome back" description="Sign in to your CETNova student account.">
+    <AuthLayout
+      title="Welcome back"
+      description="Sign in to your CETNova student account."
+      showAppLogo
+      headerAction={(
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Switch to ${colorScheme === 'dark' ? 'light' : 'dark'} mode`}
+          onPress={() => setPreference(colorScheme === 'dark' ? 'light' : 'dark')}
+          style={styles.themeToggle}
+        >
+          <MaterialCommunityIcons
+            name={colorScheme === 'dark' ? 'white-balance-sunny' : 'moon-waning-crescent'}
+            size={21}
+            color={colors.text}
+          />
+        </Pressable>
+      )}
+    >
       <AuthError message={error} />
       <AuthField
         label="Email or student ID"
@@ -71,7 +90,7 @@ export default function LoginScreen() {
         label="Continue"
         onPress={() => void submit()}
         loading={loading}
-        disabled={Platform.OS === 'web' || !identifier.trim() || !password}
+        disabled={!identifier.trim() || !password}
       />
 
       <AuthLink
@@ -88,7 +107,7 @@ export default function LoginScreen() {
       ) : null}
 
       <AuthNotice message={Platform.OS === 'web'
-        ? 'Secure sign-in is available in the Android app. This web preview does not store authentication tokens.'
+        ? 'Sign-in uses a secure browser session. Your authentication tokens are not stored in browser storage.'
         : 'After your password is verified, CETNova will ask for your authenticator code.'} />
       <AuthLink label="New to CETNova? Request an account" onPress={() => router.push('./register')} />
     </AuthLayout>
@@ -96,6 +115,16 @@ export default function LoginScreen() {
 }
 
 const createStyles = (colors: AppPalette) => StyleSheet.create({
+  themeToggle: {
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   rememberRow: {
     flexDirection: 'row',
     alignItems: 'center',

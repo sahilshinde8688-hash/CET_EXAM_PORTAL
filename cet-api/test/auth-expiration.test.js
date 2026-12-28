@@ -13,6 +13,7 @@ const {
   SESSION_EXPIRED_MESSAGE,
   SESSION_MAX_LIFETIME_SECONDS,
   SESSION_INACTIVITY_TIMEOUT_SECONDS,
+  getSessionAbsoluteExpiresAt,
   getSessionExpiresAt,
   sendSessionExpired,
 } = require('../config/auth')
@@ -53,7 +54,7 @@ test('uses the configured inactivity timeout and keeps access tokens short-lived
   assert.equal(child.stdout, '600')
 })
 
-test('session expiry follows last activity even beyond the former fixed lifetime', () => {
+test('session expiry uses the inactivity policy but cannot exceed the fixed maximum lifetime', () => {
   const createdAt = Date.now() - 5 * 60 * 60 * 1000
   const lastActivity = Date.now() - 5 * 60 * 1000
   const expiry = getSessionExpiresAt({
@@ -61,8 +62,8 @@ test('session expiry follows last activity even beyond the former fixed lifetime
     last_activity: new Date(lastActivity).toISOString(),
   })
 
-  assert.equal(expiry, createdAt + SESSION_MAX_LIFETIME_SECONDS * 1000)
-  assert.ok(expiry <= Date.now())
+  assert.equal(expiry, lastActivity + SESSION_INACTIVITY_TIMEOUT_SECONDS * 1000)
+  assert.ok(expiry <= createdAt + SESSION_MAX_LIFETIME_SECONDS * 1000)
 })
 
 test('session expiry never exceeds five hours from login', () => {
@@ -78,13 +79,29 @@ test('session expiry never exceeds five hours from login', () => {
 })
 
 test('calculates inactivity expiry from last activity and fails closed on invalid timestamps', () => {
+  const loginAt = Date.now() - 5 * 60 * 1000
   const lastActivity = Date.now() - 60 * 1000
   assert.equal(
-    getSessionExpiresAt({ last_activity: new Date(lastActivity).toISOString() }, 300),
+    getSessionExpiresAt({
+      login_at: new Date(loginAt).toISOString(),
+      last_activity: new Date(lastActivity).toISOString(),
+    }, 300),
     lastActivity + 300 * 1000,
   )
   assert.equal(getSessionExpiresAt({ expires_at: new Date(Date.now() + 3600000).toISOString() }), null)
   assert.equal(getSessionExpiresAt({ created_at: 'invalid', last_activity: 'invalid' }), null)
+})
+
+test('absolute expiry never exceeds the current role policy or the session original cap', () => {
+  const startedAt = Date.now() - 2 * 60 * 60 * 1000
+  const originalCap = startedAt + 10 * 60 * 60 * 1000
+  const session = {
+    login_at: new Date(startedAt).toISOString(),
+    absolute_expires_at: new Date(originalCap).toISOString(),
+  }
+
+  assert.equal(getSessionAbsoluteExpiresAt(session, 8 * 60 * 60), startedAt + 8 * 60 * 60 * 1000)
+  assert.equal(getSessionAbsoluteExpiresAt(session, 12 * 60 * 60), originalCap)
 })
 
 test('access token expiry is short while refresh tokens rely on server-side session state', () => {
@@ -170,5 +187,5 @@ test('returns the machine-readable inactivity-expired response', () => {
   assert.equal(status, 401)
   assert.equal(body.code, 'SESSION_EXPIRED')
   assert.equal(body.message, SESSION_EXPIRED_MESSAGE)
-  assert.match(body.message, /inactive/i)
+  assert.match(body.message, /inactivity/i)
 })

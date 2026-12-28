@@ -1348,7 +1348,7 @@ html[data-theme='dark'] .mt-page-content {
   .mt-page-content .mt-reset-filters { justify-self: start; min-height: 40px; }
 }
 
-/* Assigned tests use compact, square tiles instead of the catalog's horizontal rows. */
+/* Assigned tests use compact cards instead of the catalog's horizontal rows. */
 .mt-page-content .mt-assigned-cards-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
@@ -1359,8 +1359,6 @@ html[data-theme='dark'] .mt-page-content {
   display: flex;
   width: 100%;
   max-width: 380px;
-  min-height: 320px;
-  aspect-ratio: 1;
   flex-direction: column;
   align-items: stretch;
   justify-self: start;
@@ -1386,14 +1384,9 @@ html[data-theme='dark'] .mt-page-content {
 .mt-page-content .mt-assigned-card .mt-card-meta {
   margin-bottom: 8px;
 }
-.mt-page-content .mt-assigned-card .mt-test-footer {
-  margin-top: auto;
-}
 
 @media (max-width: 640px) {
   .mt-page-content .mt-assigned-card {
-    min-height: 0;
-    aspect-ratio: 1;
     padding: 16px;
   }
 }

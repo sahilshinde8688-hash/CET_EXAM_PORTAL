@@ -41,6 +41,61 @@ class MailerTests(unittest.TestCase):
         diagnostics = server.configuration_diagnostics({**TEST_ENV, "EMAIL_SMTP_PASSWORD": ""})
         self.assertEqual(diagnostics, {"configured": False, "missing": ["SMTP_PASSWORD"]})
 
+    def test_brevo_api_key_configures_mailer_without_smtp_credentials(self):
+        api_env = {
+            "BREVO_API_KEY": "test-only-api-key",
+            "EMAIL_FROM": "sender@example.test",
+            "EMAIL_FROM_NAME": "CETNova Security",
+            "EMAIL_ASSET_BASE_URL": "https://cetnova.vercel.app",
+            "PYTHON_EMAIL_SERVICE_TOKEN": "test-only-token",
+        }
+
+        self.assertTrue(server.is_configured(api_env))
+        self.assertEqual(server.configuration_diagnostics(api_env), {"configured": True, "missing": []})
+
+    @patch("server.urllib.request.urlopen")
+    @patch("server.smtplib.SMTP")
+    def test_brevo_api_key_sends_via_https_api_instead_of_smtp(self, smtp_class, urlopen):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b'{"messageId":"<brevo-message-id>"}'
+        urlopen.return_value = response
+        api_env = {
+            "BREVO_API_KEY": "test-only-api-key",
+            "EMAIL_FROM": "sender@example.test",
+            "EMAIL_FROM_NAME": "CETNova Security",
+            "EMAIL_ASSET_BASE_URL": "https://cetnova.vercel.app",
+            "PYTHON_EMAIL_SERVICE_TOKEN": "test-only-token",
+        }
+        payload = {
+            "to": [{"email": "student@example.test", "name": "Student"}],
+            "subject": "Test subject",
+            "htmlContent": '<img src="cid:welcome-animation">',
+            "textContent": "Hello",
+            "attachments": [{
+                "filename": "welcome-animation.gif",
+                "contentType": "image/gif",
+                "contentId": "welcome-animation",
+                "data": "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+            }],
+        }
+
+        result = server.send_email(payload, api_env)
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.brevo.com/v3/smtp/email")
+        self.assertEqual(request.get_header("Api-key"), "test-only-api-key")
+        self.assertEqual(json.loads(request.data), {
+            "sender": {"email": "sender@example.test", "name": "CETNova Security"},
+            "to": [{"email": "student@example.test", "name": "Student"}],
+            "subject": "Test subject",
+            "htmlContent": '<img src="https://cetnova.vercel.app/welcome-animation.gif">',
+            "textContent": "Hello",
+        })
+        self.assertEqual(result, {"messageId": "<brevo-message-id>"})
+        urlopen.assert_called_once_with(request, timeout=20)
+        smtp_class.assert_not_called()
+
     def test_mailer_startup_fails_when_required_environment_is_missing(self):
         output = io.StringIO()
         with patch.dict(server.os.environ, {}, clear=True), patch.object(

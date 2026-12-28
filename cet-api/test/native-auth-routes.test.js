@@ -8,6 +8,8 @@ const { after, before, test } = require('node:test')
 process.env.JWT_SECRET = 'native-auth-test-jwt-secret'
 process.env.CSRF_SECRET = 'native-auth-test-csrf-secret'
 
+const { DEFAULT_SESSION_POLICIES } = require('../config/auth')
+
 const user = {
   id: 'student-1',
   name: 'Test Student',
@@ -25,6 +27,7 @@ const refreshTokens = new Map()
 const consumedInitialPasswordUserIds = []
 let loginUser = user
 let lookedUpAdminCode = null
+let pendingRememberMe = false
 const database = {
   findUserByEmail: async () => loginUser,
   findUserByMhcetId: async () => loginUser,
@@ -46,6 +49,11 @@ const database = {
   },
   getAdminAuthLock: async () => null,
   getSessionInactivityTimeoutSeconds: async () => 1800,
+  getSessionPolicyRole: policyUser => policyUser.role === 'admin'
+    ? policyUser.adminRole === 'super_admin' || policyUser.adminRole === 'Super Admin' ? 'super_admin' : 'admin'
+    : 'student',
+  getAuthSessionPolicy: async role => DEFAULT_SESSION_POLICIES[role],
+  enforceUserSessionLimit: async () => {},
   createSession: async input => {
     const now = new Date().toISOString()
     const session = {
@@ -55,10 +63,22 @@ const database = {
       login_at: now,
       created_at: now,
       expires_at: input.expiresAt,
+      absolute_expires_at: input.absoluteExpiresAt,
+      device_id: input.deviceId,
+      platform: input.platform,
+      persistent_login: input.persistentLogin,
       mfa_verified: input.mfaVerified,
       revoked_at: null,
     }
     sessions.set(session.session_id, session)
+    refreshTokens.set(input.refreshTokenHash, {
+      id: `refresh-${input.sessionId}`,
+      session_id: input.sessionId,
+      user_id: input.userId,
+      token_hash: input.refreshTokenHash,
+      expires_at: input.refreshTokenExpiresAt,
+      revoked_at: null,
+    })
     return session
   },
   deleteSession: async id => sessions.delete(id),
@@ -75,6 +95,26 @@ const database = {
     return record
   },
   findRefreshTokenByHash: async hash => refreshTokens.get(hash) || null,
+  rotateAuthRefreshToken: async (oldHash, nextHash, now, expiresAt, tokenExpiresAt) => {
+    const current = refreshTokens.get(oldHash)
+    if (!current || current.revoked_at) {
+      if (current) {
+        const session = sessions.get(current.session_id)
+        if (session && !session.revoked_at) Object.assign(session, { revoked_at: now, expires_at: now })
+        for (const token of refreshTokens.values()) {
+          if (token.session_id === current.session_id) token.revoked_at ||= now
+        }
+      }
+      return { status: 'reused' }
+    }
+    current.revoked_at = now
+    current.replaced_by = nextHash
+    const next = { ...current, id: `refresh-${nextHash}`, token_hash: nextHash, revoked_at: null, replaced_by: null, expires_at: tokenExpiresAt }
+    refreshTokens.set(nextHash, next)
+    const session = sessions.get(current.session_id)
+    Object.assign(session, { last_activity: now, expires_at: expiresAt })
+    return { status: 'rotated' }
+  },
   updateRefreshToken: async (id, updates) => {
     const record = [...refreshTokens.values()].find(token => token.id === id)
     if (!record) return null
@@ -106,14 +146,17 @@ const moduleMocks = new Map([
     }),
   }],
   ['../services/adminMfaService', {
-    createAdminMfaChallenge: async () => ({
-      challengeToken: 'challenge-token-for-native-auth-tests-123456789',
-      expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-      setupRequired: !loginUser.totpEnabled,
-    }),
+    createAdminMfaChallenge: async (_user, rememberMe) => {
+      pendingRememberMe = rememberMe
+      return {
+        challengeToken: 'challenge-token-for-native-auth-tests-123456789',
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+        setupRequired: !loginUser.totpEnabled,
+      }
+    },
     getAdminMfaChallenge: async () => null,
     hashAdminIdentifier: value => `identifier-${value}`,
-    verifyAdminMfaChallenge: async () => ({ valid: true, user: loginUser, rememberMe: false }),
+    verifyAdminMfaChallenge: async () => ({ valid: true, user: loginUser, rememberMe: pendingRememberMe }),
   }],
   ['../utils/adminMfa', {
     hashOpaqueToken: value => `opaque-${value}`,
@@ -175,7 +218,7 @@ test('native MFA returns SecureStore credentials while browser MFA remains cooki
   const nativeLogin = await fetch(`${baseUrl}/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({ email: user.email, password: 'valid-password', nativeSession: true }),
+    body: JSON.stringify({ email: user.email, password: 'valid-password', rememberMe: true, nativeSession: true }),
   })
   assert.equal(nativeLogin.status, 200)
   const nativeChallenge = await nativeLogin.json()
@@ -206,7 +249,7 @@ test('native MFA returns SecureStore credentials while browser MFA remains cooki
   assert.equal(nativeRefresh.status, 200)
   const refreshedSession = await nativeRefresh.json()
   assert.equal(typeof refreshedSession.accessToken, 'string')
-  assert.equal(refreshedSession.refreshToken, nativeSession.refreshToken)
+  assert.notEqual(refreshedSession.refreshToken, nativeSession.refreshToken)
   assert.equal(nativeRefresh.headers.get('cache-control'), 'no-store')
   assert.equal(nativeRefresh.headers.get('set-cookie'), null)
 
@@ -215,6 +258,14 @@ test('native MFA returns SecureStore credentials while browser MFA remains cooki
   })
   assert.equal(currentSession.status, 200)
   assert.equal((await currentSession.json()).authenticated, true)
+
+  const replayedRefresh = await fetch(`${baseUrl}/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({ nativeSession: true, refreshToken: nativeSession.refreshToken }),
+  })
+  assert.equal(replayedRefresh.status, 401)
+  assert.ok(sessions.get(nativeSession.sessionId)?.revoked_at)
 
   const nativeLogout = await fetch(`${baseUrl}/logout`, {
     method: 'POST',
@@ -279,12 +330,35 @@ test('administrators can sign in with their generated administrator ID', async (
   loginUser = user
 })
 
-test('all accounts with authenticator protection off must complete MFA setup', async () => {
+test('student MFA is optional while teacher and administrator MFA remains required', async () => {
   const baseUrl = `http://127.0.0.1:${server.address().port}/api/auth`
   const csrfToken = createCsrfToken()
   consumedInitialPasswordUserIds.length = 0
   sessions.clear()
-  for (const role of ['student', 'teacher']) {
+  loginUser = { ...user, role: 'student', totpEnabled: false, initialPasswordAvailable: true, mustResetPassword: true }
+  const studentLogin = await fetch(`${baseUrl}/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({ email: user.email, password: 'valid-password' }),
+  })
+  assert.equal(studentLogin.status, 200)
+  const studentSession = await studentLogin.json()
+  assert.equal(studentSession.requiresMfa, undefined)
+  assert.equal(typeof studentSession.sessionId, 'string')
+  assert.equal(studentSession.persistentLogin, false)
+
+  const rememberedStudentLogin = await fetch(`${baseUrl}/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({ email: user.email, password: 'valid-password', rememberMe: true, nativeSession: true }),
+  })
+  assert.equal(rememberedStudentLogin.status, 200)
+  const rememberedStudentSession = await rememberedStudentLogin.json()
+  assert.equal(rememberedStudentSession.persistentLogin, true)
+  assert.equal(typeof rememberedStudentSession.refreshToken, 'string')
+
+  sessions.clear()
+  for (const role of ['teacher']) {
     loginUser = { ...user, role, totpEnabled: false, initialPasswordAvailable: true, mustResetPassword: true }
     const login = await fetch(`${baseUrl}/login`, {
       method: 'POST',

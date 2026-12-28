@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.cetnova.mobile",
+      "permissions": ["REQUEST_INSTALL_PACKAGES"],
       "adaptiveIcon": {
         "backgroundColor": "#FFF8F3",
         "foregroundImage": "./assets/images/adaptive-icon.png"
@@ -34,7 +35,14 @@
           "backgroundColor": "#F6F7FA"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow CETNova to use Face ID to unlock your saved session."
+        }
+      ],
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true

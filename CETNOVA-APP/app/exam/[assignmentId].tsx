@@ -55,6 +55,7 @@ const SUBJECTS: Array<{ id: SubjectKey; label: string }> = [
 const QUESTION_STATUS_KEY_PREFIX = 'cetnova.exam-question-state.v1.';
 const INTEGRITY_QUEUE_KEY_PREFIX = 'cetnova.exam-integrity-queue.v1.';
 const EXAM_INTEGRITY_REASONS = new Set<ExamIntegrityEventReason>([
+  'copy_detected',
   'app_background',
   'app_foreground',
   'system_ui_visible',
@@ -220,6 +221,7 @@ export default function AssignedExamScreen() {
   const violationCountRef = useRef(0);
   const appWasBackgrounded = useRef(false);
   const systemUiWasVisible = useRef(false);
+  const lastCopyAttemptAt = useRef(0);
   const resumedAttemptReported = useRef<string | null>(null);
   const integrityReporter = useRef<(reason: ExamIntegrityEventReason) => Promise<void>>(async () => undefined);
 
@@ -537,6 +539,13 @@ export default function AssignedExamScreen() {
     await flushIntegrityEvents(attemptId);
   }, [exam, flushIntegrityEvents]);
   integrityReporter.current = reportIntegrityEvent;
+
+  const reportCopyAttempt = useCallback(() => {
+    const now = Date.now();
+    if (now - lastCopyAttemptAt.current < 3_000) return;
+    lastCopyAttemptAt.current = now;
+    void reportIntegrityEvent('copy_detected');
+  }, [reportIntegrityEvent]);
 
   useEffect(() => {
     if (!exam) return undefined;
@@ -901,6 +910,7 @@ export default function AssignedExamScreen() {
             colors={colors}
             textScale={largeQuestionText ? 1.15 : 1}
             onSelect={(optionIndex) => chooseAnswer(question._id, optionIndex)}
+            onCopyAttempt={reportCopyAttempt}
           />
         </ScrollView>
 

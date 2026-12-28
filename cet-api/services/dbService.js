@@ -7,10 +7,13 @@ const { getEffectiveAdminRole } = require('../utils/adminRoles')
 const {
   DEFAULT_SESSION_INACTIVITY_TIMEOUT_SECONDS,
   SESSION_INACTIVITY_TIMEOUT_SECONDS,
+  DEFAULT_SESSION_POLICIES,
 } = require('../config/auth')
+const { isSuperAdminUser } = require('../utils/adminRoles')
 
 let sessionTimeoutCache = null
 const SESSION_TIMEOUT_CACHE_MS = 30 * 1000
+const authSessionPolicyCache = new Map()
 
 const getSessionInactivityTimeoutSeconds = async () => {
   if (sessionTimeoutCache && sessionTimeoutCache.expiresAt > Date.now()) {
@@ -43,6 +46,78 @@ const getSystemSetting = async key => {
 
 const invalidateSessionTimeoutCache = () => {
   sessionTimeoutCache = null
+}
+
+const getAuthSessionPolicy = async (role) => {
+  const policyRole = role === 'super_admin' ? 'super_admin' : role
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_SESSION_POLICIES, policyRole)) {
+    throw new Error(`Unsupported authentication policy role: ${role}`)
+  }
+  const cached = authSessionPolicyCache.get(policyRole)
+  if (cached && cached.expiresAt > Date.now()) return cached.value
+
+  const { data, error } = await supabase
+    .from('auth_session_policies')
+    .select('role,access_token_seconds,inactivity_timeout_seconds,max_lifetime_seconds,refresh_token_rotation,persistent_login,device_session_limit,mfa_required')
+    .eq('role', policyRole)
+    .maybeSingle()
+  if (error) throw error
+  if (!data) throw new Error(`Missing authentication policy for ${policyRole}; apply the auth session policies migration.`)
+
+  const policy = { ...DEFAULT_SESSION_POLICIES[policyRole], ...data }
+  authSessionPolicyCache.set(policyRole, { value: policy, expiresAt: Date.now() + SESSION_TIMEOUT_CACHE_MS })
+  return policy
+}
+
+const invalidateAuthSessionPolicyCache = (role) => {
+  if (role) authSessionPolicyCache.delete(role)
+  else authSessionPolicyCache.clear()
+}
+
+const getAuthSessionPolicies = async () => {
+  const { data, error } = await supabase
+    .from('auth_session_policies')
+    .select('role,access_token_seconds,inactivity_timeout_seconds,max_lifetime_seconds,refresh_token_rotation,persistent_login,device_session_limit,mfa_required')
+    .order('role')
+  if (error) throw error
+  return data || []
+}
+
+const updateAuthSessionPolicy = async (role, updates, updatedBy) => {
+  const { data, error } = await supabase
+    .from('auth_session_policies')
+    .update({ ...updates, updated_by: updatedBy, updated_at: new Date().toISOString() })
+    .eq('role', role)
+    .select('role,access_token_seconds,inactivity_timeout_seconds,max_lifetime_seconds,refresh_token_rotation,persistent_login,device_session_limit,mfa_required')
+    .single()
+  if (error) throw error
+  authSessionPolicyCache.delete(role)
+  return data
+}
+
+const updateAuthSessionPolicies = async (policies, updatedBy) => {
+  const updatedAt = new Date().toISOString()
+  const rows = policies.map(({ role, ...updates }) => ({
+    role,
+    ...updates,
+    updated_by: updatedBy,
+    updated_at: updatedAt,
+  }))
+  const { data, error } = await supabase
+    .from('auth_session_policies')
+    .upsert(rows, { onConflict: 'role' })
+    .select('role,access_token_seconds,inactivity_timeout_seconds,max_lifetime_seconds,refresh_token_rotation,persistent_login,device_session_limit,mfa_required')
+  if (error) throw error
+  invalidateAuthSessionPolicyCache()
+  return data || []
+}
+
+const getSessionPolicyRole = (user) => {
+  if (user?.role === 'student' || user?.role === 'teacher') return 'student'
+  if (user?.role !== 'admin') {
+    throw new Error(`Unsupported authentication policy user role: ${user?.role}`)
+  }
+  return isSuperAdminUser(user) ? 'super_admin' : 'admin'
 }
 
 // Map SQL camelCase conversion helpers
@@ -560,7 +635,7 @@ const getApprovedStudentsForAssignment = async (branch) => {
 
 
 // ---------------- SESSION OPERATIONS ----------------
-const createSession = async (sessionData) => {
+const createSession = async (sessionData, deviceLimit) => {
   if (!sessionData?.userId) return null
   const userExists = await findUserById(sessionData.userId)
   if (!userExists) return null
@@ -568,6 +643,8 @@ const createSession = async (sessionData) => {
   const payload = {
     session_id: sessionData.sessionId,
     user_id: sessionData.userId,
+    device_id: sessionData.deviceId || null,
+    platform: sessionData.platform || null,
     device_name: sessionData.deviceName || 'Unknown Device',
     browser: sessionData.browser || 'Unknown Browser',
     operating_system: sessionData.operatingSystem || 'Unknown OS',
@@ -575,10 +652,33 @@ const createSession = async (sessionData) => {
     country: sessionData.country || '',
     last_activity: sessionData.lastActivity || new Date().toISOString(),
     expires_at: sessionData.expiresAt,
+    absolute_expires_at: sessionData.absoluteExpiresAt,
+    persistent_login: sessionData.persistentLogin === true,
     is_current: sessionData.isCurrent !== undefined ? sessionData.isCurrent : true,
     mfa_verified: sessionData.mfaVerified === true,
   }
-  const { data, error } = await supabase.from('sessions').insert(payload).select().single()
+  let data
+  let error
+  if (Number.isSafeInteger(deviceLimit)) {
+    if (deviceLimit < 1 || deviceLimit > 50 || !sessionData.refreshTokenHash || !sessionData.refreshTokenExpiresAt) {
+      throw new Error('Atomic session creation requires a valid device limit and refresh token.')
+    }
+    const result = await supabase.rpc('create_auth_session_with_limit', {
+      p_session: {
+        ...payload,
+        refresh_token_hash: sessionData.refreshTokenHash,
+        refresh_token_expires_at: sessionData.refreshTokenExpiresAt,
+      },
+      p_device_limit: deviceLimit,
+      p_now: new Date().toISOString(),
+    })
+    data = Array.isArray(result.data) ? result.data[0] : result.data
+    error = result.error
+  } else {
+    const result = await supabase.from('sessions').insert(payload).select().single()
+    data = result.data
+    error = result.error
+  }
   if (error) throw error
   return data
 }
@@ -613,6 +713,7 @@ const getUserSessions = async (userId) => {
     .select('*')
     .eq('user_id', userId)
     .order('login_at', { ascending: false })
+    .limit(100)
   if (error) throw error
   return data || []
 }
@@ -635,6 +736,68 @@ const revokeOtherUserSessions = async (userId, currentSessionId, revokedAt = new
     .is('revoked_at', null)
   if (refreshError) throw refreshError
   return sessions || []
+}
+
+const revokeUserSessions = async (userId, revokedAt = new Date().toISOString()) => {
+  const { data: sessions, error: sessionError } = await supabase
+    .from('sessions')
+    .update({ revoked_at: revokedAt, expires_at: revokedAt, is_current: false })
+    .eq('user_id', userId)
+    .is('revoked_at', null)
+    .select('session_id')
+  if (sessionError) throw sessionError
+
+  const { error: refreshError } = await supabase
+    .from('refresh_tokens')
+    .update({ revoked_at: revokedAt })
+    .eq('user_id', userId)
+    .is('revoked_at', null)
+  if (refreshError) throw refreshError
+  return sessions || []
+}
+
+const revokeUserSession = async (userId, sessionId, revokedAt = new Date().toISOString()) => {
+  const { data: session, error: sessionError } = await supabase
+    .from('sessions')
+    .update({ revoked_at: revokedAt, expires_at: revokedAt, is_current: false })
+    .eq('user_id', userId)
+    .eq('session_id', sessionId)
+    .is('revoked_at', null)
+    .select('session_id')
+    .maybeSingle()
+  if (sessionError) throw sessionError
+  if (!session) return false
+
+  const { error: refreshError } = await supabase
+    .from('refresh_tokens')
+    .update({ revoked_at: revokedAt })
+    .eq('session_id', sessionId)
+    .is('revoked_at', null)
+  if (refreshError) throw refreshError
+  return true
+}
+
+const enforceUserSessionLimit = async (userId, limit) => {
+  const now = Date.now()
+  const activeSessions = (await getUserSessions(userId))
+    .filter(session => !session.revoked_at && Date.parse(session.expires_at) > now)
+    .sort((left, right) => Date.parse(left.last_activity || left.login_at) - Date.parse(right.last_activity || right.login_at))
+  const revokeCount = Math.max(0, activeSessions.length - limit + 1)
+  for (const session of activeSessions.slice(0, revokeCount)) {
+    await revokeUserSession(userId, session.session_id)
+  }
+}
+
+const rotateAuthRefreshToken = async (oldTokenHash, newTokenHash, now, expiresAt, tokenExpiresAt) => {
+  const { data, error } = await supabase.rpc('rotate_auth_refresh_token', {
+    p_old_token_hash: oldTokenHash,
+    p_new_token_hash: newTokenHash,
+    p_now: now,
+    p_expires_at: expiresAt,
+    p_token_expires_at: tokenExpiresAt,
+  })
+  if (error) throw error
+  return data
 }
 
 const getAdminAuthLock = async (identifierHash) => {
@@ -2323,7 +2486,13 @@ const clearNotifications = async userId => {
 
 module.exports = {
   invalidateSessionTimeoutCache,
+  invalidateAuthSessionPolicyCache,
   getSessionInactivityTimeoutSeconds,
+  getAuthSessionPolicy,
+  getAuthSessionPolicies,
+  updateAuthSessionPolicy,
+  updateAuthSessionPolicies,
+  getSessionPolicyRole,
   getSystemSetting,
   // User
   findUserById,
@@ -2349,6 +2518,9 @@ module.exports = {
   deleteUserSessions,
   getUserSessions,
   revokeOtherUserSessions,
+  revokeUserSessions,
+  revokeUserSession,
+  enforceUserSessionLimit,
 
   // Administrator MFA
   getAdminAuthLock,
@@ -2368,6 +2540,7 @@ module.exports = {
   createRefreshToken,
   findRefreshTokenByHash,
   updateRefreshToken,
+  rotateAuthRefreshToken,
   revokeUserRefreshTokens,
 
   // Login History

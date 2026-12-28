@@ -1161,6 +1161,13 @@ html[data-theme='dark'] .auth-card-logo {
   margin: 0;
 }
 
+.signin-password-requirements {
+  color: var(--cet-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 2px 0 0;
+}
+
 /* Card Bottom Hint Link */
 .card-footer-switch {
   margin-top: 18px;

@@ -102,4 +102,22 @@ describe('AssignedMockTests resume behavior', () => {
     await waitFor(() => expect(mockTestAssignmentsAPI.start).toHaveBeenCalledWith('assignment-1'))
     expect(await screen.findByText('Exam interface')).toBeTruthy()
   })
+
+  it('allows another attempt after a submission when attempts remain', async () => {
+    vi.mocked(mockTestAssignmentsAPI.getStudentAssignments).mockResolvedValue({
+      success: true,
+      assignments: [{
+        ...assignment,
+        status: 'Available',
+        hasSubmittedAttempt: true,
+        attemptsRemaining: 98,
+      }],
+    })
+
+    render(<AssignedMockTests embedded />)
+
+    const startButton = await screen.findByRole('button', { name: /View Instructions/i })
+    expect(startButton.hasAttribute('disabled')).toBe(false)
+    expect(screen.getByText('98 attempts left')).toBeTruthy()
+  })
 })

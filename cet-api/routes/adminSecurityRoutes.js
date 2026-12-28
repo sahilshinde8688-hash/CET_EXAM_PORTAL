@@ -5,7 +5,12 @@ const db = require('../services/dbService')
 const { protect, adminOnly } = require('../middleware/auth')
 const { validateCsrfToken } = require('../middleware/csrf')
 const { adminMfaLimiter, apiLimiter } = require('../middleware/rateLimit')
-const { createRecoveryCodes, hashAdminIdentifier, isValidAdminPassword } = require('../utils/adminMfa')
+const {
+  ADMIN_PASSWORD_POLICY_MESSAGE,
+  createRecoveryCodes,
+  hashAdminIdentifier,
+  isValidAdminPassword,
+} = require('../utils/adminMfa')
 const { verifyAdminSecondFactor } = require('../services/adminMfaService')
 const emailNotifications = require('../services/emailNotificationService')
 
@@ -108,7 +113,7 @@ router.post('/password', protect, adminOnly, validateCsrfToken, adminMfaLimiter,
     if (!isValidAdminPassword(newPassword)) {
       return res.status(400).json({
         success: false,
-        message: 'Use at least 8 characters (maximum 72 UTF-8 bytes).',
+        message: ADMIN_PASSWORD_POLICY_MESSAGE,
       })
     }
     if (req.body?.currentPassword === newPassword) {

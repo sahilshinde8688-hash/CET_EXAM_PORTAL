@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { questionsAPI, usersAPI, testsAPI, mockTestsAPI, session, Question, type AuthUser, type StartedMockTest, type TestResult } from '../lib/api'
+import { questionsAPI, usersAPI, testsAPI, mockTestsAPI, mockTestAssignmentsAPI, session, Question, type AuthUser, type StartedMockTest, type TestResult } from '../lib/api'
 import ExamSuccessPage from './ExamSuccessPage'
 import ExamResultDashboard from './ExamResultDashboard'
 import FormattedSolution from './FormattedSolution'
@@ -227,6 +227,8 @@ export default function TestInterface({
   const [assignedReviewLoaded, setAssignedReviewLoaded] = useState(false)
   const [assignedReviewError, setAssignedReviewError] = useState<string | null>(null)
   const [assignedSaveError, setAssignedSaveError] = useState<string | null>(null)
+  const [integrityEventError, setIntegrityEventError] = useState<string | null>(null)
+  const lastCopyAttemptAt = useRef(0)
   const assignedMode = Boolean(assignedAttempt)
 
   // Set ongoing test indicator in localStorage for Dashboard resume card
@@ -396,6 +398,29 @@ export default function TestInterface({
   const examActive = !reviewMode && !submitted && !loading && !showResultPage && !showSuccessPage
   const { warningType, fullscreenSupported, timerPaused: guardTimerPaused, requestFullscreen, dismissFocusWarning } = useFullscreenGuard(examActive)
   const timerPaused = guardTimerPaused && !assignedMode
+
+  useEffect(() => {
+    if (!assignedAttempt || !examActive) return
+    const onCopy = () => {
+      const selection = window.getSelection()
+      const anchor = selection?.anchorNode
+      const selectedElement = anchor instanceof Element ? anchor : anchor?.parentElement
+      if (!selection || selection.isCollapsed || !selectedElement?.closest('.test-question-area')) return
+
+      const now = Date.now()
+      if (now - lastCopyAttemptAt.current < 3_000) return
+      lastCopyAttemptAt.current = now
+      void mockTestAssignmentsAPI.reportCopyAttempt(assignedAttempt.attempt._id)
+        .then(() => setIntegrityEventError(null))
+        .catch(error => {
+          console.error('Failed to report an exam copy attempt:', error)
+          setIntegrityEventError('A copy attempt alert could not be sent. Check the exam connection.')
+        })
+    }
+
+    document.addEventListener('copy', onCopy, true)
+    return () => document.removeEventListener('copy', onCopy, true)
+  }, [assignedAttempt, examActive])
 
   // Load user data on mount
   useEffect(() => {
@@ -1546,6 +1571,7 @@ export default function TestInterface({
         </div>
       </header>
       {assignedSaveError && <p role="alert" style={{ color: 'var(--color-error)', margin: '8px 32px 0' }}>{assignedSaveError}</p>}
+      {integrityEventError && <p role="alert" style={{ color: 'var(--color-error)', margin: '8px 32px 0' }}>{integrityEventError}</p>}
 
       <main className="test-main">
         <section className="test-question-area">

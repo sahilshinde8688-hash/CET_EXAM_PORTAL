@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import type { ComponentProps, PropsWithChildren } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { TextInputProps } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -11,9 +11,11 @@ type AuthLayoutProps = PropsWithChildren<{
   title: string;
   description: string;
   icon?: ComponentProps<typeof MaterialCommunityIcons>['name'];
+  headerAction?: ReactNode;
+  showAppLogo?: boolean;
 }>;
 
-export function AuthLayout({ title, description, icon = 'school-outline', children }: AuthLayoutProps) {
+export function AuthLayout({ title, description, icon = 'school-outline', headerAction, showAppLogo = false, children }: AuthLayoutProps) {
   const { colors } = useAppTheme();
   const styles = createStyles(colors);
 
@@ -29,11 +31,29 @@ export function AuthLayout({ title, description, icon = 'school-outline', childr
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.content}>
-            <View style={styles.brandRow}>
-              <View style={styles.brandIcon}>
-                <MaterialCommunityIcons name={icon} size={24} color={colors.onAccent} />
+            <View style={[styles.brandRow, showAppLogo && styles.brandRowWithLogo]}>
+              <View style={[styles.brandIdentity, showAppLogo && styles.brandIdentityCentered]}>
+                {showAppLogo ? (
+                  <Image
+                    source={require('../assets/brand/cetnova-logo.png')}
+                    style={styles.brandLogo}
+                    resizeMode="contain"
+                    accessibilityLabel="CETNova app logo"
+                  />
+                ) : (
+                  <>
+                    <View style={styles.brandIcon}>
+                      <MaterialCommunityIcons name={icon} size={24} color={colors.onAccent} />
+                    </View>
+                    <Text style={styles.brand}>CET<Text style={styles.brandAccent}>Nova</Text></Text>
+                  </>
+                )}
               </View>
-              <Text style={styles.brand}>CET<Text style={styles.brandAccent}>Nova</Text></Text>
+              {headerAction ? (
+                <View style={showAppLogo ? styles.logoHeaderAction : undefined}>
+                  {headerAction}
+                </View>
+              ) : null}
             </View>
             <Text style={styles.title}>{title}</Text>
             <Text style={styles.description}>{description}</Text>
@@ -157,7 +177,22 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
     alignSelf: 'center',
     paddingVertical: spacing.xl,
   },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.xl },
+  brandRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.xl },
+  brandRowWithLogo: {
+    height: 180,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  brandIdentity: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  brandIdentityCentered: {
+    flex: 1,
+    width: '100%',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
+  brandLogo: { width: '100%', maxWidth: 320, height: 150 },
+  logoHeaderAction: { position: 'absolute', top: 0, right: 0 },
   brandIcon: {
     width: 44,
     height: 44,

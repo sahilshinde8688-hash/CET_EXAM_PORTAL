@@ -320,6 +320,17 @@ export interface AuthenticatedSession {
   user: AuthUser
 }
 
+export interface AuthSessionPolicy {
+  role: 'student' | 'admin' | 'super_admin'
+  access_token_seconds: number
+  inactivity_timeout_seconds: number
+  max_lifetime_seconds: number
+  refresh_token_rotation: boolean
+  persistent_login: boolean
+  device_session_limit: number
+  mfa_required: boolean
+}
+
 export interface AdminMfaChallenge {
   requiresMfa: true
   challengeToken?: string
@@ -473,6 +484,38 @@ export const authAPI = {
       challenge?: AdminMfaChallenge
     }
     return data.pending ? data.challenge || null : null
+  },
+  getSessions: async () => {
+    const res = await fetch(`${BASE}/auth/sessions`, { credentials: 'include', cache: 'no-store' })
+    return await handle(res).then(response => response.json()) as {
+      sessions: Array<{
+        id: string
+        deviceId: string | null
+        deviceName: string
+        platform: string
+        browser: string
+        operatingSystem: string
+        loginAt: string
+        lastActivity: string
+        expiresAt: string
+        absoluteExpiresAt: string | null
+        isCurrent: boolean
+        isActive: boolean
+      }>
+    }
+  },
+  revokeSession: async (id: string) => {
+    const res = await fetch(`${BASE}/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' })
+    return await handle(res).then(response => response.json()) as { success: boolean; currentDevice: boolean }
+  },
+  logoutAll: async () => {
+    const res = await fetch(`${BASE}/auth/logout-all`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    return await handle(res).then(response => response.json()) as { success: boolean; revokedSessions: number }
   },
   cancelPendingAdminMfa: async (): Promise<void> => {
     const csrfToken = await ensureCsrfToken()
@@ -1201,6 +1244,7 @@ export type MockTestFullscreenExitEvent = {
   studentName: string
   examName: string
   reason:
+    | 'copy_detected'
     | 'app_background'
     | 'app_foreground'
     | 'system_ui_visible'
@@ -1895,6 +1939,7 @@ export const adminSettingsAPI = {
     const res = await fetch(`${BASE}/admin/settings`, { credentials: 'include', cache: 'no-store' })
     return await handle(res).then(response => response.json()) as {
       settings: Record<string, string | number | boolean>
+      sessionPolicies: AuthSessionPolicy[]
       admins: Array<{ id: string; admin_code: string | null; name: string; email: string; role: string; admin_role?: string; status: string; created_at: string }>
       auditLogs: Array<{ id: string; admin_name: string; action: string; module: string; created_at: string; ip_address: string; status: string }>
       userCount: number
@@ -1908,6 +1953,15 @@ export const adminSettingsAPI = {
       body: JSON.stringify({ settings }),
     })
     return await handle(res).then(response => response.json()) as { success: boolean }
+  },
+  async saveSessionPolicies(policies: AuthSessionPolicy[]) {
+    const res = await fetch(`${BASE}/admin/settings/session-policies`, {
+      method: 'PUT',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ policies }),
+    })
+    return await handle(res).then(response => response.json()) as { success: boolean; policies: AuthSessionPolicy[] }
   },
   async createAdmin(payload: { name: string; email: string; role: string; branch?: string; clusterId?: string }) {
     const res = await fetch(`${BASE}/admin/settings/admins`, {
@@ -2532,6 +2586,21 @@ export const mockTestAssignmentsAPI = {
       events: MockTestFullscreenExitEvent[]
       nextCursor: string
     }
+  },
+  async reportCopyAttempt(attemptId: string) {
+    const res = await fetch(`${BASE}/student/mock-tests/attempts/${encodeURIComponent(attemptId)}/integrity-event`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await jsonHeaders(),
+      body: JSON.stringify({
+        eventId: crypto.randomUUID(),
+        reason: 'copy_detected',
+        occurredAt: new Date().toISOString(),
+      }),
+    })
+    const data = await handle(res).then(response => response.json()) as { success: boolean }
+    if (!data.success) throw new Error('The API did not confirm the copy attempt alert.')
+    return data
   },
   async getStudentAssignments() {
     const res = await fetch(`${BASE}/student/mock-tests/assigned`, { credentials: 'include', cache: 'no-store' })

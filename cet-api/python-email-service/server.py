@@ -7,6 +7,8 @@ import re
 import smtplib
 import socket
 import ssl
+import urllib.error
+import urllib.request
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,11 +59,21 @@ def mailer_configuration(environ=None):
         "sender": values.get("EMAIL_FROM", values.get("EMAIL_SMTP_FROM", "")).strip() or username,
         "sender_name": values.get("EMAIL_FROM_NAME", values.get("EMAIL_SENDER_NAME", "CETNova")).strip() or "CETNova",
         "service_token": values.get("PYTHON_EMAIL_SERVICE_TOKEN", ""),
+        "brevo_api_key": values.get("BREVO_API_KEY", "").strip(),
+        "asset_base_url": values.get("EMAIL_ASSET_BASE_URL", "").strip().rstrip("/"),
     }
 
 
 def is_configured(environ=None):
     config = mailer_configuration(environ)
+    if config["brevo_api_key"]:
+        asset_url = urlparse(config["asset_base_url"])
+        return bool(
+            EMAIL_PATTERN.fullmatch(config["sender"])
+            and config["service_token"]
+            and asset_url.scheme == "https"
+            and asset_url.netloc
+        )
     return bool(
         config["host"]
         and 1 <= config["port"] <= 65535
@@ -75,6 +87,15 @@ def is_configured(environ=None):
 def configuration_diagnostics(environ=None):
     config = mailer_configuration(environ)
     missing = []
+    if config["brevo_api_key"]:
+        if not EMAIL_PATTERN.fullmatch(config["sender"]):
+            missing.append("EMAIL_FROM")
+        if not config["service_token"]:
+            missing.append("PYTHON_EMAIL_SERVICE_TOKEN")
+        asset_url = urlparse(config["asset_base_url"])
+        if asset_url.scheme != "https" or not asset_url.netloc:
+            missing.append("EMAIL_ASSET_BASE_URL")
+        return {"configured": not missing, "missing": missing}
     if not config["host"]:
         missing.append("SMTP_HOST")
     if not 1 <= config["port"] <= 65535:
@@ -90,6 +111,93 @@ def configuration_diagnostics(environ=None):
     return {"configured": not missing, "missing": missing}
 
 
+def send_with_brevo_api(payload, config):
+    api_payload = {
+        "sender": {"email": config["sender"], "name": config["sender_name"]},
+        "to": [
+            {"email": recipient["email"], **({"name": recipient["name"]} if recipient.get("name") else {})}
+            for recipient in payload["to"]
+        ],
+        "subject": payload["subject"].strip(),
+        "htmlContent": payload["htmlContent"],
+        "textContent": payload["textContent"],
+    }
+    if payload.get("attachments"):
+        for attachment in payload["attachments"]:
+            if (
+                not isinstance(attachment, dict)
+                or attachment.get("contentType") != "image/gif"
+                or not isinstance(attachment.get("contentId"), str)
+                or not CONTENT_ID_PATTERN.fullmatch(attachment["contentId"])
+                or not isinstance(attachment.get("data"), str)
+            ):
+                raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
+            try:
+                attachment_data = base64.b64decode(attachment["data"], validate=True)
+            except (binascii.Error, ValueError):
+                raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
+            if len(attachment_data) > MAX_ATTACHMENT_BYTES or not attachment_data.startswith((b"GIF87a", b"GIF89a")):
+                raise EmailDeliveryError("The inline GIF attachment is invalid.", category="request_validation", status_code=400)
+            image_url = f'{config["asset_base_url"]}/welcome-animation.gif'
+            api_payload["htmlContent"] = api_payload["htmlContent"].replace(
+                f'cid:{attachment["contentId"]}',
+                image_url,
+            )
+
+    request = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(api_payload).encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "api-key": config["brevo_api_key"],
+            "content-type": "application/json",
+        },
+        method="POST",
+    )
+    print("[python-mailer] " + json.dumps({"event": "brevo_api_request"}))
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            response_body = response.read()
+    except urllib.error.HTTPError as error:
+        retryable = error.code == 429 or error.code >= 500
+        raise EmailDeliveryError(
+            "Brevo's email API rejected the request.",
+            category="brevo_api_rejected",
+            retryable=retryable,
+            status_code=503 if retryable else 502,
+            cause=error,
+        ) from error
+    except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as error:
+        raise EmailDeliveryError(
+            "Could not confirm the Brevo API response; delivery status is unknown.",
+            category="brevo_api_delivery_unknown",
+            uncertain=True,
+            status_code=502,
+            cause=error,
+        ) from error
+
+    try:
+        result = json.loads(response_body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise EmailDeliveryError(
+            "Could not confirm the Brevo API response; delivery status is unknown.",
+            category="brevo_api_delivery_unknown",
+            uncertain=True,
+            status_code=502,
+            cause=error,
+        ) from error
+    message_id = result.get("messageId") if isinstance(result, dict) else None
+    if not isinstance(message_id, str) or not message_id:
+        raise EmailDeliveryError(
+            "Could not confirm the Brevo API response; delivery status is unknown.",
+            category="brevo_api_delivery_unknown",
+            uncertain=True,
+            status_code=502,
+        )
+    print("[python-mailer] " + json.dumps({"event": "provider_accepted", "provider": "brevo_api", "messageId": message_id}))
+    return {"messageId": message_id}
+
+
 def local_service_port(environ=None):
     values = os.environ if environ is None else environ
     host = values.get("EMAIL_SERVICE_HOST", "127.0.0.1")
@@ -102,7 +210,7 @@ def send_email(payload, environ=None):
     config = mailer_configuration(environ)
     if not is_configured(environ):
         raise EmailDeliveryError(
-            "Python mailer SMTP configuration is incomplete.",
+            "Python mailer provider configuration is incomplete.",
             category="mailer_configuration",
             status_code=503,
         )
@@ -137,6 +245,8 @@ def send_email(payload, environ=None):
         raise EmailDeliveryError("Email subject and message content are required.", category="request_validation", status_code=400)
     if not isinstance(attachments, list):
         raise EmailDeliveryError("Email attachments must be an array.", category="request_validation", status_code=400)
+    if config["brevo_api_key"]:
+        return send_with_brevo_api(payload, config)
 
     message = EmailMessage()
     message["Subject"] = subject.strip()

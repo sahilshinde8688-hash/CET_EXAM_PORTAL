@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { authAPI, usersAPI, session, ApiResponseError, type AdminMfaChallenge, type AuthUser } from '../lib/api'
+import { ADMIN_PASSWORD_POLICY_MESSAGE, isAdminPasswordValid } from '../lib/adminPassword'
 import '../signin.css'
 
 const HeroLottie = lazy(() => import('lottie-react').then(({ Lottie }) => ({ default: Lottie })))
@@ -189,11 +190,9 @@ export default function SignIn({
       if (mustResetPassword) {
         const existing = session.get<AuthUser>()
         const isAdmin = existing?.role === 'admin'
-        const adminPasswordIsValid = resetPassword.length >= 8
-          && new TextEncoder().encode(resetPassword).length <= 72
-        if (!resetPassword || (isAdmin ? !adminPasswordIsValid : resetPassword.length < 6)) {
+        if (!resetPassword || (isAdmin ? !isAdminPasswordValid(resetPassword) : resetPassword.length < 6)) {
           setErrorMsg(isAdmin
-            ? 'Use at least 8 characters (maximum 72 UTF-8 bytes).'
+            ? ADMIN_PASSWORD_POLICY_MESSAGE
             : 'Password must be at least 6 characters')
           setSubmitState('error')
           return
@@ -824,8 +823,8 @@ export default function SignIn({
                       id="reset-pwd"
                       type={showPassword ? 'text' : 'password'}
                       className="form-text-input"
-                      placeholder={session.get<AuthUser>()?.role === 'admin' ? 'At least 8 characters' : 'Minimum 6 characters'}
-                      minLength={session.get<AuthUser>()?.role === 'admin' ? 8 : 6}
+                      placeholder={session.get<AuthUser>()?.role === 'admin' ? '12+ characters with a number and symbol' : 'Minimum 6 characters'}
+                      minLength={session.get<AuthUser>()?.role === 'admin' ? 12 : 6}
                       required
                       value={resetPassword}
                       onChange={e => setResetPassword(e.target.value)}
@@ -840,6 +839,9 @@ export default function SignIn({
                       </span>
                     </button>
                   </div>
+                  {session.get<AuthUser>()?.role === 'admin' && (
+                    <p className="signin-password-requirements">{ADMIN_PASSWORD_POLICY_MESSAGE}</p>
+                  )}
                 </div>
 
                 <div className="form-field-group">

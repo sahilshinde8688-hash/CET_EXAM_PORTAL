@@ -6,7 +6,7 @@ const { apiLimiter } = require('../middleware/rateLimit')
 const { validateCsrfToken } = require('../middleware/csrf')
 const { getEffectiveAdminRole, isSuperAdminUser, SUPER_ADMIN_EMAIL } = require('../utils/adminRoles')
 const db = require('../services/dbService')
-const { SESSION_INACTIVITY_TIMEOUT_SECONDS } = require('../config/auth')
+const { DEFAULT_SESSION_POLICIES } = require('../config/auth')
 
 const router = express.Router()
 const backupTables = new Set(['users', 'questions', 'mock_tests', 'test_results', 'system_settings', 'admin_audit_logs'])
@@ -26,11 +26,12 @@ const recordAdminAction = async (req, action, module) => {
 
 router.get('/', protect, requireSuperAdmin, apiLimiter, async (req, res) => {
   try {
-    const [settingsResult, adminsResult, auditResult, usersCountResult] = await Promise.all([
+    const [settingsResult, adminsResult, auditResult, usersCountResult, sessionPolicies] = await Promise.all([
       supabase.from('system_settings').select('key,value'),
       supabase.from('users').select('id,admin_code,name,email,role,admin_role,status,created_at').eq('role', 'admin').order('created_at', { ascending: false }),
       supabase.from('admin_audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
       supabase.from('users').select('id', { count: 'exact', head: true }),
+      db.getAuthSessionPolicies(),
     ])
 
     const error = settingsResult.error || adminsResult.error || auditResult.error || usersCountResult.error
@@ -39,12 +40,9 @@ router.get('/', protect, requireSuperAdmin, apiLimiter, async (req, res) => {
     const settings = Object.fromEntries((settingsResult.data || [])
       .filter(row => !/password|secret|token|api[_-]?key/i.test(row.key))
       .map(row => [row.key, row.value]))
-    const configuredTimeout = Number(settings.session_timeout)
-    settings.session_timeout = Number.isSafeInteger(configuredTimeout) && configuredTimeout >= 1 && configuredTimeout <= 1440
-      ? configuredTimeout
-      : SESSION_INACTIVITY_TIMEOUT_SECONDS / 60
     res.json({
       settings,
+      sessionPolicies: sessionPolicies.length ? sessionPolicies : Object.values(DEFAULT_SESSION_POLICIES),
       admins: (adminsResult.data || [])
         .filter(admin => !isSuperAdminUser(admin))
         .map(admin => ({
@@ -69,10 +67,10 @@ router.put('/', protect, requireSuperAdmin, validateCsrfToken, apiLimiter, async
   if (!entries.length || entries.some(([key, value]) =>
     !/^[a-z][a-z0-9_]{0,63}$/.test(key) || /password|secret|token|api_key/i.test(key) ||
     !['string', 'number', 'boolean'].includes(typeof value) ||
-    (key === 'two_factor' && value === false) ||
-    (key === 'session_timeout' && (!Number.isSafeInteger(value) || value < 1 || value > 1440))
+    key === 'session_timeout' ||
+    (key === 'two_factor' && value === false)
   )) {
-    return res.status(400).json({ success: false, message: 'One or more settings are invalid. The inactivity timeout must be 1 to 1440 minutes.' })
+    return res.status(400).json({ success: false, message: 'One or more settings are invalid. Configure role-specific session policies instead of the legacy timeout.' })
   }
 
   try {
@@ -85,11 +83,72 @@ router.put('/', protect, requireSuperAdmin, validateCsrfToken, apiLimiter, async
     }))
     const { error } = await supabase.from('system_settings').upsert(rows, { onConflict: 'key' })
     if (error) throw error
-    if (entries.some(([key]) => key === 'session_timeout')) db.invalidateSessionTimeoutCache()
     await recordAdminAction(req, 'Updated settings', 'System settings')
     res.json({ success: true })
   } catch (error) {
     res.status(500).json({ success: false, message: 'Unable to save administrator settings.' })
+  }
+})
+
+router.put('/session-policies', protect, requireSuperAdmin, validateCsrfToken, apiLimiter, async (req, res) => {
+  const policies = req.body?.policies
+  const expectedRoles = Object.keys(DEFAULT_SESSION_POLICIES)
+  if (!Array.isArray(policies) || policies.length !== expectedRoles.length) {
+    return res.status(400).json({ success: false, message: 'Provide a policy for students, admins, and Super Admins.' })
+  }
+
+  const policiesByRole = new Map(policies.map(policy => [policy?.role, policy]))
+  if (expectedRoles.some(role => !policiesByRole.has(role))) {
+    return res.status(400).json({ success: false, message: 'The session policy roles are invalid.' })
+  }
+
+  const normalized = []
+  for (const role of expectedRoles) {
+    const policy = policiesByRole.get(role)
+    const defaults = DEFAULT_SESSION_POLICIES[role]
+    const maxIdle = role === 'student' ? 30 * 24 * 60 * 60 : role === 'admin' ? 60 * 60 : 30 * 60
+    const maxLifetime = defaults.max_lifetime_seconds
+    const persistentLogin = role === 'student'
+      ? policy.persistent_login
+      : false
+    if (
+      !Number.isSafeInteger(policy.inactivity_timeout_seconds) ||
+      policy.inactivity_timeout_seconds < 60 ||
+      policy.inactivity_timeout_seconds > maxIdle ||
+      !Number.isSafeInteger(policy.max_lifetime_seconds) ||
+      policy.max_lifetime_seconds < Math.max(60 * 60, policy.inactivity_timeout_seconds) ||
+      policy.max_lifetime_seconds > maxLifetime ||
+      !Number.isSafeInteger(policy.device_session_limit) ||
+      policy.device_session_limit < 1 ||
+      policy.device_session_limit > 10 ||
+      typeof policy.mfa_required !== 'boolean' ||
+      (role !== 'student' && !policy.mfa_required) ||
+      (role !== 'student' && policy.persistent_login !== false) ||
+      typeof persistentLogin !== 'boolean' ||
+      policy.access_token_seconds !== defaults.access_token_seconds ||
+      policy.refresh_token_rotation !== true
+    ) {
+      return res.status(400).json({ success: false, message: `The ${role.replace('_', ' ')} session policy is outside the supported security limits.` })
+    }
+    normalized.push({
+      role,
+      access_token_seconds: defaults.access_token_seconds,
+      inactivity_timeout_seconds: policy.inactivity_timeout_seconds,
+      max_lifetime_seconds: policy.max_lifetime_seconds,
+      refresh_token_rotation: true,
+      persistent_login: persistentLogin,
+      device_session_limit: policy.device_session_limit,
+      mfa_required: policy.mfa_required,
+    })
+  }
+
+  try {
+    const updatedPolicies = await db.updateAuthSessionPolicies(normalized, req.user.id || req.user._id)
+    await recordAdminAction(req, 'Updated authentication session policies', 'Security')
+    return res.json({ success: true, policies: updatedPolicies })
+  } catch (error) {
+    console.error('Could not update authentication session policies:', error.message)
+    return res.status(500).json({ success: false, message: 'Unable to save authentication session policies.' })
   }
 })
 

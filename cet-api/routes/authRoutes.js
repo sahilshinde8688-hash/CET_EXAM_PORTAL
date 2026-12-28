@@ -9,7 +9,7 @@ const { getDeviceInfo } = require('../services/sessionService')
 const {
   createSessionId,
   signAccessToken,
-  signRefreshToken,
+  createRefreshTokenValue,
   setAuthCookies,
   setMfaChallengeCookie,
   clearMfaChallengeCookie,
@@ -21,7 +21,7 @@ const { validateCsrfToken } = require('../middleware/csrf')
 const { sensitiveHeaders } = require('../middleware/securityHeaders')
 const { loginLimiter, registerLimiter, refreshLimiter, passwordResetLimiter, adminMfaLimiter } = require('../middleware/rateLimit')
 const { protect, protectWithoutActivity } = require('../middleware/auth')
-const { getSessionExpiresAt, sendSessionExpired } = require('../config/auth')
+const { getSessionAbsoluteExpiresAt, getSessionExpiresAt, sendSessionExpired } = require('../config/auth')
 const { getMaintenanceSetting } = require('../middleware/maintenanceMode')
 const emailNotifications = require('../services/emailNotificationService')
 const {
@@ -58,52 +58,43 @@ const createAuthSession = async (user, req, res, rememberMe = false, mfaVerified
   const sessionId = createSessionId()
   const deviceInfo = getDeviceInfo(req)
   const userId = user.id || user._id
-  const inactivityTimeoutSeconds = await db.getSessionInactivityTimeoutSeconds()
+  const policyRole = db.getSessionPolicyRole(user)
+  const policy = await db.getAuthSessionPolicy(policyRole)
+  const persistentLogin = policy.persistent_login && rememberMe === true
+  const requestedDeviceName = typeof req.body?.deviceName === 'string'
+    ? req.body.deviceName.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100)
+    : ''
   const lastActivity = new Date()
+  const absoluteExpiresAt = new Date(lastActivity.getTime() + policy.max_lifetime_seconds * 1000).toISOString()
   const sessionExpiresAt = new Date(getSessionExpiresAt({
     login_at: lastActivity.toISOString(),
     last_activity: lastActivity.toISOString(),
-  }, inactivityTimeoutSeconds)).toISOString()
-  const accessToken = signAccessToken(userId, sessionId)
-  const refreshTokenValue = signRefreshToken(userId, sessionId, rememberMe)
+    absolute_expires_at: absoluteExpiresAt,
+  }, policy.inactivity_timeout_seconds, policy.max_lifetime_seconds)).toISOString()
+  const accessToken = signAccessToken(userId, sessionId, policy.access_token_seconds, user.role)
+  const refreshTokenValue = createRefreshTokenValue()
   const refreshTokenHash = hashToken(refreshTokenValue)
 
   const session = await db.createSession({
     sessionId,
     userId,
-    deviceName: deviceInfo.deviceName,
+    deviceId: typeof req.body?.deviceId === 'string' ? req.body.deviceId.slice(0, 128) : null,
+    platform: ['android', 'ios', 'web'].includes(req.body?.platform) ? req.body.platform : nativeSession ? 'mobile' : 'web',
+    deviceName: requestedDeviceName || deviceInfo.deviceName,
     browser: deviceInfo.browser,
     operatingSystem: deviceInfo.operatingSystem,
     ipAddress: deviceInfo.ipAddress,
     country: deviceInfo.country,
     expiresAt: sessionExpiresAt,
+    absoluteExpiresAt,
     lastActivity: lastActivity.toISOString(),
     isCurrent: true,
     mfaVerified,
-  })
+    persistentLogin,
+    refreshTokenHash,
+    refreshTokenExpiresAt: absoluteExpiresAt,
+  }, policy.device_session_limit)
   if (!session?.session_id) throw new Error('Unable to persist the authentication session.')
-
-  try {
-    const refreshRecord = await db.createRefreshToken({
-      userId,
-      sessionId,
-      tokenHash: refreshTokenHash,
-      deviceName: deviceInfo.deviceName,
-      browser: deviceInfo.browser,
-      operatingSystem: deviceInfo.operatingSystem,
-      ipAddress: deviceInfo.ipAddress,
-      country: deviceInfo.country,
-      expiresAt: sessionExpiresAt,
-    })
-    if (!refreshRecord?.id) throw new Error('Unable to persist the refresh token.')
-  } catch (err) {
-    try {
-      await db.deleteSession(sessionId)
-    } catch (cleanupError) {
-      console.error('Failed to clean up an incomplete authentication session:', cleanupError.message)
-    }
-    throw err
-  }
 
   try {
     await db.createLoginHistory({
@@ -114,7 +105,7 @@ const createAuthSession = async (user, req, res, rememberMe = false, mfaVerified
       userAgent: req.headers['user-agent'],
       browser: deviceInfo.browser,
       operatingSystem: deviceInfo.operatingSystem,
-      deviceName: deviceInfo.deviceName,
+      deviceName: requestedDeviceName || deviceInfo.deviceName,
       country: deviceInfo.country,
     })
   } catch (err) {
@@ -122,15 +113,17 @@ const createAuthSession = async (user, req, res, rememberMe = false, mfaVerified
   }
 
   if (!nativeSession) {
-    setAuthCookies(res, accessToken, refreshTokenValue, req.csrfToken, sessionExpiresAt)
+    setAuthCookies(res, accessToken, refreshTokenValue, req.csrfToken, sessionExpiresAt, persistentLogin)
   }
 
   return {
     ...getUserPayload(user),
     sessionId: session.session_id || sessionId,
-    rememberMe,
+    rememberMe: persistentLogin,
     expiresAt: sessionExpiresAt,
-    inactivityTimeoutSeconds,
+    absoluteExpiresAt,
+    inactivityTimeoutSeconds: policy.inactivity_timeout_seconds,
+    persistentLogin,
     ...(nativeSession ? { accessToken, refreshToken: refreshTokenValue } : {}),
   }
 }
@@ -145,67 +138,116 @@ const refreshUserSession = async (req, res, recordRefreshHistory = false) => {
   }
 
   try {
-    const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET)
-    if (decoded.type !== 'refresh') {
+    const tokenHash = hashToken(refreshToken)
+    const storedToken = await db.findRefreshTokenByHash(tokenHash)
+    if (!storedToken) {
       clearSessionCookies(res)
       return sendSessionExpired(res)
     }
 
-    const tokenHash = hashToken(refreshToken)
-    const storedToken = await db.findRefreshTokenByHash(tokenHash)
-
-    if (!storedToken || storedToken.revoked_at || storedToken.session_id !== decoded.sessionId || storedToken.user_id !== decoded.id) {
-      clearSessionCookies(res)
-      return sendSessionExpired(res)
+    if (refreshToken.split('.').length === 3) {
+      let legacyToken
+      try {
+        legacyToken = jwt.verify(refreshToken, process.env.JWT_SECRET)
+      } catch {
+        clearSessionCookies(res)
+        return sendSessionExpired(res)
+      }
+      if (legacyToken.type !== 'refresh'
+        || legacyToken.sessionId !== storedToken.session_id
+        || legacyToken.id !== storedToken.user_id) {
+        clearSessionCookies(res)
+        return sendSessionExpired(res)
+      }
     }
 
     const session = await db.findSessionById(storedToken.session_id)
-    const inactivityTimeoutSeconds = await db.getSessionInactivityTimeoutSeconds()
-    const inactivityDeadline = getSessionExpiresAt(session, inactivityTimeoutSeconds)
-    if (!session || session.revoked_at || session.user_id !== storedToken.user_id || !inactivityDeadline) {
+    const user = await db.findUserById(storedToken.user_id)
+    if (!session || !user || session.user_id !== storedToken.user_id) {
+      clearSessionCookies(res)
+      return sendSessionExpired(res)
+    }
+    const policy = await db.getAuthSessionPolicy(db.getSessionPolicyRole(user))
+    const inactivityDeadline = getSessionExpiresAt(
+      session,
+      policy.inactivity_timeout_seconds,
+      policy.max_lifetime_seconds,
+    )
+    const absoluteDeadline = getSessionAbsoluteExpiresAt(session, policy.max_lifetime_seconds)
+    const absoluteExpiresAt = absoluteDeadline === null ? null : new Date(absoluteDeadline).toISOString()
+    if (session.revoked_at || !inactivityDeadline || !absoluteExpiresAt) {
       clearSessionCookies(res)
       return sendSessionExpired(res)
     }
     if (inactivityDeadline <= Date.now()) {
       const expiredAt = new Date().toISOString()
-      await db.updateSession(storedToken.session_id, { revoked_at: expiredAt, expires_at: expiredAt, is_current: false })
-      await db.updateRefreshToken(storedToken.id, { revoked_at: expiredAt })
+      await db.revokeUserSession(storedToken.user_id, storedToken.session_id, expiredAt)
       clearSessionCookies(res)
       return sendSessionExpired(res)
     }
 
-    const user = await db.findUserById(storedToken.user_id)
-    if (!user || user.status === 'rejected' || (user.role === 'student' && user.status === 'pending')) {
+    if (user.status === 'rejected'
+      || user.status === 'suspended'
+      || (user.role === 'student' && user.status === 'pending')
+      || user.isLocked) {
       clearSessionCookies(res)
       return sendSessionExpired(res)
     }
-    if (session.mfa_verified !== true) {
+    if (policy.mfa_required && session.mfa_verified !== true) {
       const revokedAt = new Date().toISOString()
-      await db.updateSession(storedToken.session_id, { revoked_at: revokedAt, expires_at: revokedAt, is_current: false })
-      await db.updateRefreshToken(storedToken.id, { revoked_at: revokedAt })
+      await db.revokeUserSession(storedToken.user_id, storedToken.session_id, revokedAt)
       clearAuthCookies(res)
       return sendSessionExpired(res)
     }
 
-    const rememberMe = decoded.rememberMe === true
     const now = new Date()
     const sessionExpiresAt = new Date(getSessionExpiresAt({
       ...session,
       last_activity: now.toISOString(),
-    }, inactivityTimeoutSeconds)).toISOString()
-    await db.updateSession(storedToken.session_id, {
-      last_activity: now.toISOString(),
-      expires_at: sessionExpiresAt,
-      is_current: true,
-    })
-    await db.updateRefreshToken(storedToken.id, { expires_at: sessionExpiresAt })
-
-    const accessToken = signAccessToken(user.id, storedToken.session_id)
-    if (!nativeSession) {
-      setAuthCookies(res, accessToken, refreshToken, req.csrfToken, sessionExpiresAt)
+    }, policy.inactivity_timeout_seconds, policy.max_lifetime_seconds)).toISOString()
+    if (Date.parse(sessionExpiresAt) <= now.getTime()) {
+      await db.revokeUserSession(storedToken.user_id, storedToken.session_id, now.toISOString())
+      clearSessionCookies(res)
+      return sendSessionExpired(res)
     }
 
-    if (recordRefreshHistory) {
+    const nextRefreshToken = createRefreshTokenValue()
+    const rotation = await db.rotateAuthRefreshToken(
+      tokenHash,
+      hashToken(nextRefreshToken),
+      now.toISOString(),
+      sessionExpiresAt,
+      absoluteExpiresAt,
+    )
+    if (rotation?.status === 'reused') {
+      await db.createLoginHistory({
+        userId: user.id,
+        sessionId: storedToken.session_id,
+        event: 'refresh_token_reuse_detected',
+        ipAddress: getDeviceInfo(req).ipAddress,
+        userAgent: req.headers['user-agent'],
+      })
+      clearSessionCookies(res)
+      return sendSessionExpired(res)
+    }
+    if (rotation?.status === 'expired' || rotation?.status === 'invalid') {
+      if (rotation.status === 'expired') {
+        await db.revokeUserSession(storedToken.user_id, storedToken.session_id, now.toISOString())
+      }
+      clearSessionCookies(res)
+      return sendSessionExpired(res)
+    }
+    if (rotation?.status !== 'rotated') {
+      throw new Error(`Unexpected refresh-token rotation status: ${rotation?.status || 'missing'}`)
+    }
+
+    const persistentLogin = policy.persistent_login && session.persistent_login === true
+    const accessToken = signAccessToken(user.id, storedToken.session_id, policy.access_token_seconds, user.role)
+    if (!nativeSession) {
+      setAuthCookies(res, accessToken, nextRefreshToken, req.csrfToken, sessionExpiresAt, persistentLogin)
+    }
+
+    if (recordRefreshHistory && rotation?.status === 'rotated') {
       await db.createLoginHistory({
         userId: user.id,
         sessionId: storedToken.session_id,
@@ -220,8 +262,13 @@ const refreshUserSession = async (req, res, recordRefreshHistory = false) => {
       user: getUserPayload(user),
       sessionId: storedToken.session_id,
       expiresAt: sessionExpiresAt,
-      inactivityTimeoutSeconds,
-      ...(nativeSession ? { accessToken, refreshToken } : {}),
+      accessTokenExpiresAt: new Date(now.getTime() + policy.access_token_seconds * 1000).toISOString(),
+      absoluteExpiresAt: session.absolute_expires_at || null,
+      inactivityTimeoutSeconds: policy.inactivity_timeout_seconds,
+      persistentLogin,
+      ...(nativeSession
+        ? { accessToken, refreshToken: nextRefreshToken }
+        : {}),
     })
   } catch (err) {
     if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError' || err.name === 'NotBeforeError') {
@@ -398,7 +445,7 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
       })
     }
 
-    if (user.status === 'rejected' && user.role !== 'admin') {
+    if (user.status === 'rejected' || user.status === 'suspended') {
       return res.status(403).json({ success: false, message: 'Your account has been deactivated.' })
     }
 
@@ -444,6 +491,13 @@ router.post('/login', validateCsrfToken, sensitiveHeaders, loginLimiter, async (
         await db.updateUser(user.id, { mustResetPassword: true })
         user.mustResetPassword = true
       }
+    }
+
+    const policy = await db.getAuthSessionPolicy(db.getSessionPolicyRole(user))
+    if (user.role === 'student' && !user.totpEnabled && !policy.mfa_required) {
+      const authSession = await createAuthSession(user, req, res, Boolean(rememberMe), true, nativeSession)
+      res.setHeader('Cache-Control', 'no-store')
+      return res.status(200).json(authSession)
     }
 
     const challenge = await createAdminMfaChallenge(user, Boolean(rememberMe))
@@ -774,9 +828,91 @@ router.get('/session', sensitiveHeaders, protectWithoutActivity, async (req, res
   return res.json({
     authenticated: true,
     expiresAt: req.sessionExpiresAt,
+    accessTokenExpiresAt: req.accessTokenExpiresAt,
+    absoluteExpiresAt: req.sessionAbsoluteExpiresAt || null,
     inactivityTimeoutSeconds: req.sessionInactivityTimeoutSeconds,
+    persistentLogin: req.sessionPersistentLogin === true,
     user: getUserPayload(req.user),
   })
+})
+
+router.get('/sessions', sensitiveHeaders, protect, async (req, res) => {
+  try {
+    const sessions = await db.getUserSessions(req.user.id || req.user._id)
+    const now = Date.now()
+    return res.json({
+      sessions: sessions.map(item => ({
+        id: item.session_id,
+        deviceId: item.device_id || null,
+        deviceName: item.device_name || 'Unknown device',
+        platform: item.platform || 'web',
+        browser: item.browser || 'Unknown browser',
+        operatingSystem: item.operating_system || 'Unknown OS',
+        loginAt: item.login_at,
+        lastActivity: item.last_activity,
+        expiresAt: item.expires_at,
+        absoluteExpiresAt: item.absolute_expires_at || null,
+        isCurrent: item.session_id === req.sessionId,
+        isActive: !item.revoked_at && Date.parse(item.expires_at) > now,
+      })),
+    })
+  } catch (error) {
+    console.error('Could not load account sessions:', error.message)
+    return res.status(500).json({ success: false, message: 'Unable to load your signed-in devices.' })
+  }
+})
+
+router.get('/security/activity', sensitiveHeaders, protect, async (req, res) => {
+  try {
+    const activity = await db.getUserLoginHistory(req.user.id || req.user._id, 30)
+    return res.json({ activity })
+  } catch (error) {
+    console.error('Could not load account security activity:', error.message)
+    return res.status(500).json({ success: false, message: 'Unable to load recent sign-in activity.' })
+  }
+})
+
+router.delete('/sessions/:id', sensitiveHeaders, protect, validateCsrfToken, async (req, res) => {
+  try {
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'The device session identifier is invalid.' })
+    }
+    const userId = req.user.id || req.user._id
+    const revoked = await db.revokeUserSession(userId, req.params.id)
+    if (!revoked) return res.status(404).json({ success: false, message: 'That device is no longer signed in.' })
+
+    await db.createLoginHistory({
+      userId,
+      sessionId: req.params.id,
+      event: 'session_revoked_by_user',
+      ipAddress: getDeviceInfo(req).ipAddress,
+      userAgent: req.headers['user-agent'],
+    })
+    if (req.params.id === req.sessionId) clearAuthCookies(res)
+    return res.json({ success: true, currentDevice: req.params.id === req.sessionId })
+  } catch (error) {
+    console.error('Could not revoke account session:', error.message)
+    return res.status(500).json({ success: false, message: 'Unable to sign out that device.' })
+  }
+})
+
+router.post('/logout-all', sensitiveHeaders, protect, validateCsrfToken, async (req, res) => {
+  try {
+    const userId = req.user.id || req.user._id
+    const revoked = await db.revokeUserSessions(userId)
+    await db.createLoginHistory({
+      userId,
+      sessionId: req.sessionId,
+      event: 'logout_all_devices',
+      ipAddress: getDeviceInfo(req).ipAddress,
+      userAgent: req.headers['user-agent'],
+    })
+    clearAuthCookies(res)
+    return res.json({ success: true, revokedSessions: revoked.length })
+  } catch (error) {
+    console.error('Could not sign out all account sessions:', error.message)
+    return res.status(500).json({ success: false, message: 'Unable to sign out all devices.' })
+  }
 })
 
 module.exports = router

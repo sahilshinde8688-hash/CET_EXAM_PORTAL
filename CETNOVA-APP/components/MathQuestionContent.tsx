@@ -200,7 +200,7 @@ function selectOption(index){updateSelected(index,true)}
 function setSelected(index){updateSelected(index,false);return true}
 function clearSelected(){document.querySelectorAll('.option').forEach(function(option){option.classList.remove('selected');option.setAttribute('aria-checked','false');option.querySelector('.check').textContent=''});postHeight();return true}
 document.addEventListener('contextmenu',function(event){event.preventDefault()})
-document.addEventListener('copy',function(event){event.preventDefault()})
+document.addEventListener('copy',function(event){event.preventDefault();if(window.ReactNativeWebView){window.ReactNativeWebView.postMessage('integrity:copy_detected')}})
 document.addEventListener('cut',function(event){event.preventDefault()})
 document.addEventListener('paste',function(event){event.preventDefault()})
 document.addEventListener('selectstart',function(event){event.preventDefault()})
@@ -216,12 +216,14 @@ export function MathQuestionContent({
   colors,
   textScale = 1,
   onSelect,
+  onCopyAttempt,
 }: {
   question: AssignedExamQuestion;
   selectedIndex: number | undefined;
   colors: AppPalette;
   textScale?: number;
   onSelect: (optionIndex: number) => void;
+  onCopyAttempt: () => void;
 }) {
   const webView = useRef<WebView<{}>>(null);
   const ready = useRef(false);
@@ -249,6 +251,10 @@ export function MathQuestionContent({
       if (Number.isInteger(optionIndex) && optionIndex >= 0 && optionIndex < question.options.length) {
         onSelect(optionIndex);
       }
+      return;
+    }
+    if (message === 'integrity:copy_detected') {
+      onCopyAttempt();
       return;
     }
     if (message.startsWith('height:')) {

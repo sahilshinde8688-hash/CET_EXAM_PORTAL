@@ -10,12 +10,14 @@ const hashToken = (token) => crypto.createHash('sha256').update(token).digest('h
 
 const createSessionId = () => randomUUID()
 
-const signAccessToken = (userId, sessionId, expiresInSeconds = ACCESS_TOKEN_MAX_AGE_SECONDS) => {
+const createRefreshTokenValue = () => crypto.randomBytes(32).toString('base64url')
+
+const signAccessToken = (userId, sessionId, expiresInSeconds = ACCESS_TOKEN_MAX_AGE_SECONDS, role) => {
   if (!process.env.JWT_SECRET) {
     throw new Error('JWT_SECRET environment variable is missing')
   }
   return jwt.sign(
-    { id: userId, sessionId, type: 'access' },
+    { id: userId, sessionId, ...(role ? { role } : {}), type: 'access' },
     process.env.JWT_SECRET,
     { expiresIn: Math.max(1, Math.min(ACCESS_TOKEN_MAX_AGE_SECONDS, Math.floor(expiresInSeconds))) }
   )
@@ -31,36 +33,45 @@ const signRefreshToken = (userId, sessionId, rememberMe = false) => {
   )
 }
 
-const setAuthCookies = (res, accessToken, refreshToken, csrfToken, sessionExpiresAt) => {
+const getAuthCookieOptions = () => {
   const isProd = process.env.NODE_ENV === 'production'
-  const remainingMs = Date.parse(sessionExpiresAt) - Date.now()
-  if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
-    throw new Error('Cannot set authentication cookies for an expired session.')
-  }
-  const cookieOptions = {
+  return {
     httpOnly: true,
     secure: isProd,
     sameSite: isProd ? 'none' : 'lax',
     path: '/',
   }
+}
 
+const setAccessTokenCookie = (res, accessToken, sessionExpiresAt) => {
+  const cookieOptions = getAuthCookieOptions()
+  const remainingMs = Date.parse(sessionExpiresAt) - Date.now()
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
+    throw new Error('Cannot set authentication cookies for an expired session.')
+  }
   res.cookie('accessToken', accessToken, {
     ...cookieOptions,
     maxAge: Math.min(ACCESS_TOKEN_MAX_AGE_SECONDS * 1000, remainingMs),
   })
+  return cookieOptions
+}
 
-  res.cookie('refreshToken', refreshToken, {
-    ...cookieOptions,
-    maxAge: remainingMs,
-  })
+const setAuthCookies = (res, accessToken, refreshToken, csrfToken, sessionExpiresAt, persistentLogin = true) => {
+  const cookieOptions = setAccessTokenCookie(res, accessToken, sessionExpiresAt)
 
+  const remainingMs = Date.parse(sessionExpiresAt) - Date.now()
+  res.cookie('refreshToken', refreshToken, persistentLogin
+    ? { ...cookieOptions, maxAge: remainingMs }
+    : cookieOptions)
+
+  const isProd = process.env.NODE_ENV === 'production'
   const csrf = csrfToken || createCsrfToken()
   res.cookie('csrfToken', csrf, {
     httpOnly: false, // Accessible to JavaScript for double-submit header
     secure: isProd,
     sameSite: isProd ? 'none' : 'lax',
     path: '/',
-    maxAge: remainingMs,
+    ...(persistentLogin ? { maxAge: remainingMs } : {}),
   })
 
   res.setHeader('X-CSRF-Token', csrf)
@@ -111,9 +122,11 @@ module.exports = {
   ACCESS_TOKEN_MAX_AGE_SECONDS,
   hashToken,
   createSessionId,
+  createRefreshTokenValue,
   signAccessToken,
   signRefreshToken,
   setAuthCookies,
+  setAccessTokenCookie,
   setMfaChallengeCookie,
   clearSessionCookies,
   clearMfaChallengeCookie,

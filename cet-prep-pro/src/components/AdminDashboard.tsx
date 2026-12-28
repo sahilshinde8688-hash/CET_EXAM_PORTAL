@@ -1813,8 +1813,8 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                   onNavigate?.('landing')
                 }}
               >
-                <img className="adb-brand-logo" src="/logo.png" alt="CET Admin" />
-                <span className="adb-brand-title">CET Admin</span>
+                <img className="adb-brand-logo" src="/logo.png" alt="CET NOVA" />
+                <span className="adb-brand-title">CET NOVA</span>
               </a>
               <button
                 type="button"

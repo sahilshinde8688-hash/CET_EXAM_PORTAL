@@ -7,7 +7,7 @@ const { protect, adminOnly } = require('../middleware/auth')
 const { apiLimiter, passwordResetLimiter } = require('../middleware/rateLimit')
 const { validateCsrfToken } = require('../middleware/csrf')
 const emailNotifications = require('../services/emailNotificationService')
-const { isValidAdminPassword } = require('../utils/adminMfa')
+const { ADMIN_PASSWORD_POLICY_MESSAGE, isValidAdminPassword } = require('../utils/adminMfa')
 const supabase = require('../config/supabase')
 const { getAuthorizedAdminBranch, isSuperAdminUser, canAdminAccessUser } = require('../utils/adminRoles')
 
@@ -500,7 +500,7 @@ router.post('/reset-password', protect, validateCsrfToken, passwordResetLimiter,
     if (req.user.role === 'admin' && !isValidAdminPassword(newPassword)) {
       return res.status(400).json({
         success: false,
-        message: 'Use at least 8 characters (maximum 72 UTF-8 bytes).',
+        message: ADMIN_PASSWORD_POLICY_MESSAGE,
       })
     }
     if (typeof newPassword !== 'string' || !newPassword || newPassword.length < 6) {

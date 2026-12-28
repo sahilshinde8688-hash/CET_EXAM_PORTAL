@@ -168,7 +168,7 @@ are retried from the most recent checkpoint and marked failed after five
 attempts. Uploads have a 25 MB per-file limit by default; set
 `NOTES_MAX_UPLOAD_MB` consistently on the API if it is changed.
 
-## Python SMTP email
+## Python email delivery
 
 Apply `../supabase/migrations/20261011_brevo_email_notifications.sql` to the
 Supabase project before deploying the API, followed by
@@ -180,7 +180,7 @@ add the durable email outbox, idempotency keys, encrypted recoverable account
 setup tokens, first-login temporary-password cleanup, and optional guardian
 email and consent fields. The
 `cet-portal-scheduler` worker processes persisted email retries. Both it and the
-API call a separately deployed Python SMTP mailer over an authenticated HTTP
+API call a separately deployed Python mailer over an authenticated HTTP
 connection.
 
 Set these backend-only environment variables in Render:
@@ -193,30 +193,37 @@ Set these backend-only environment variables in Render:
   scheduler use the encryption key; it protects setup tokens and temporary
   passwords with AES-256-GCM.
 - On `cet-portal-python-mailer`: the same `PYTHON_EMAIL_SERVICE_TOKEN`,
-  `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`,
-  and `EMAIL_FROM_NAME`. For Brevo use `smtp-relay.brevo.com`, port `587`
-  (STARTTLS), your Brevo SMTP login and SMTP key, and a sender address verified
-  in Brevo. `render.yaml` sets `EMAIL_SERVICE_HOST=0.0.0.0`; Render supplies
-  `PORT`.
+  `EMAIL_FROM`, and `EMAIL_FROM_NAME`. For Brevo HTTPS API delivery, set
+  `BREVO_API_KEY` to a Brevo API key, `EMAIL_ASSET_BASE_URL` to the frontend
+  origin that serves `welcome-animation.gif`, and use a sender address verified
+  in Brevo. When this key is present, the mailer uses `https://api.brevo.com`
+  over HTTPS instead of SMTP; the welcome animation is referenced from the
+  configured frontend origin. If `BREVO_API_KEY` is absent, SMTP remains
+  available as a fallback using `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, and
+  `SMTP_PASSWORD`; for Brevo SMTP use `smtp-relay.brevo.com`, port `587`
+  (STARTTLS), the SMTP login, and an SMTP key. `render.yaml` sets
+  `EMAIL_SERVICE_HOST=0.0.0.0`; Render supplies `PORT`.
 - On the API: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`,
   `FRONTEND_URL`, and other API variables listed in `render.yaml`.
 - On the scheduler: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
   `FRONTEND_URL`/`CLIENT_URL`, and `PUBLIC_API_URL` for parent report links.
 - On Vercel, set the public `VITE_API_URL` to the Node API origin if it differs
   from the default in `src/lib/api.ts`. Never place backend tokens, encryption
-  keys, SMTP passwords, or Supabase service-role credentials in Vite variables.
+  keys, provider keys, SMTP passwords, or Supabase service-role credentials in
+  Vite variables.
 
 `EMAIL_SERVICE_URL` is not used in this repository; the existing name is
-`PYTHON_EMAIL_SERVICE_URL`. SMTP configuration comes from environment
-variables, not Supabase. Supabase stores delivery/outbox state in
+`PYTHON_EMAIL_SERVICE_URL`. Provider configuration comes from the Python
+mailer environment, not Supabase. Supabase stores delivery/outbox state in
 `email_notifications`, setup-token hashes and encrypted token copies in
 `account_setup_tokens`, and email feature toggles in `system_settings`.
 
 Do not put secrets in Vite variables, the frontend, or committed files. Use a
 fresh, long random `PYTHON_EMAIL_SERVICE_TOKEN` on the mailer, API, and
-scheduler. Use the Brevo SMTP key (not an API key) for `SMTP_PASSWORD`. Rotate
-any SMTP key pasted into a chat or other shared system. In Render's environment
-editor, enter values only (do not include `.env` quote marks).
+scheduler. Keep `BREVO_API_KEY` only on the Python mailer. If using the SMTP
+fallback, use the Brevo SMTP key (not an API key) for `SMTP_PASSWORD`. Rotate
+any provider key pasted into a chat or other shared system. In Render's
+environment editor, enter values only (do not include `.env` quote marks).
 
 For local development, copy `.env.example` to `.env`, configure the mailer
 variables with local secrets, then run `python python-email-service/server.py`
@@ -230,9 +237,9 @@ configuration.
 Deploy the Python mailer from the included `render.yaml` alongside the API and
 scheduler. Set the same service token in all three services. The public
 `GET /health` endpoint checks liveness only. Authenticated `GET /ready` reports
-whether required SMTP configuration values are present; it does not connect
-to SMTP. The mailer refuses to start if its required SMTP or service-token
-configuration is missing or invalid. In **Admin → Settings → Notifications**, use **Check Python email
+whether the selected provider and service-token configuration are present; it
+does not contact Brevo. The mailer refuses to start if its required provider
+or service-token configuration is missing or invalid. In **Admin → Settings → Notifications**, use **Check Python email
 service** for liveness/configuration, then **Send test email to my admin
 address** to attempt a real send. The test recipient is the email address on
 the signed-in administrator's `users` profile; a missing or invalid profile
@@ -240,21 +247,20 @@ email stops the send.
 
 The admin email-service validation endpoint is limited to 10 checks per hour;
 test-email sending has a separate limit of 5 per hour. These limits are
-independent of SMTP provider sending quotas.
+independent of provider sending quotas.
 
-Pre-submission SMTP failures mean no email was sent. Mailer logs distinguish
-DNS, refused connection, timeout, TLS, authentication, and SMTP response
-failures without logging credentials or message content. If the Render plan
-or network cannot establish outbound SMTP, use a transactional provider's
-HTTPS API through a deliberate implementation change rather than retrying
-blocked SMTP indefinitely. SMTP acceptance is not final mailbox delivery.
+Pre-submission SMTP failures mean no email was sent. The Brevo API uses HTTPS
+and avoids SMTP connectivity restrictions. Mailer logs distinguish provider
+rejections and uncertain API outcomes without logging credentials or message
+content. Retry only when the delivery log reports a retryable failure; an
+uncertain provider response is not automatically resent to avoid duplicates.
 
-If the mailer reports `smtp_authentication`, the SMTP connection and TLS
-handshake succeeded but the provider rejected the credentials. For Brevo,
+If the SMTP fallback reports `smtp_authentication`, the SMTP connection and
+TLS handshake succeeded but the provider rejected the credentials. For Brevo,
 use the SMTP login shown in **SMTP & API → SMTP** and a generated SMTP key as
-`SMTP_PASSWORD`; do not use the account password or API key. Update the local
-`.env` and restart the Python mailer before retrying. Never paste SMTP keys
-into chat or source files.
+`SMTP_PASSWORD`; do not use the account password or API key. For API delivery,
+set `BREVO_API_KEY` instead. Never paste provider keys into chat or source
+files.
 
 Keep `EMAIL_TOKEN_ENCRYPTION_KEY` stable. If the original key is available,
 restore it on API and scheduler to recover existing ciphertext. If it is lost,

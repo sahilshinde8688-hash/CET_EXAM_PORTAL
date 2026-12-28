@@ -99,6 +99,10 @@ services:
         value: 0.0.0.0
       - key: PYTHON_EMAIL_SERVICE_TOKEN
         sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_ASSET_BASE_URL
+        value: https://cetnova.vercel.app
       - key: SMTP_HOST
         value: smtp-relay.brevo.com
       - key: SMTP_PORT

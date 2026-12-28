@@ -6,6 +6,7 @@ import {
   notificationsAPI,
   session,
   type AuthenticatorSetup,
+  type AuthSessionPolicy,
   type AuthUser,
   type NotificationPage,
 } from '../lib/api'
@@ -59,6 +60,7 @@ type EmailConfiguration = {
   setupEncryptionConfigured: boolean
 }
 type AdminSecuritySnapshot = Awaited<ReturnType<typeof adminSettingsAPI.getSecurity>>
+type AccountSession = Awaited<ReturnType<typeof authAPI.getSessions>>['sessions'][number]
 
 const backupTables = ['users', 'questions', 'mock_tests', 'test_results', 'system_settings', 'admin_audit_logs'] as const
 
@@ -113,7 +115,7 @@ const sections: Array<{ key: SectionKey; label: string; icon: string; descriptio
 
 const defaults: SettingsData = {
   portal_name: 'CETNova', tagline: 'Prepare smarter. Perform better.', admin_email: '', support_contact: '', maintenance_mode: false,
-  two_factor: true, login_attempt_limit: 5, session_timeout: 30, captcha: false, force_password_change: false,
+  two_factor: true, login_attempt_limit: 5, captcha: false, force_password_change: false,
   ai_provider: 'OpenAI', ai_model: 'gpt-4o-mini', ai_enabled: true, ai_daily_limit: 1000, ai_question_generator: true, ai_doubt_solver: true, ai_performance_analysis: true,
   email_notifications: true, in_app_notifications: true, registration_notifications: true, completion_notifications: true, result_notifications: true, announcements: true,
   transactional_result_emails_enabled: true, parent_result_emails_enabled: false, student_welcome_emails_enabled: true,
@@ -125,6 +127,11 @@ const defaults: SettingsData = {
 
 const roles = ['Basic Admin']
 const permissions = ['View', 'Create', 'Edit', 'Delete', 'Export', 'Settings']
+const defaultSessionPolicies: AuthSessionPolicy[] = [
+  { role: 'student', access_token_seconds: 900, inactivity_timeout_seconds: 2592000, max_lifetime_seconds: 2592000, refresh_token_rotation: true, persistent_login: true, device_session_limit: 5, mfa_required: false },
+  { role: 'admin', access_token_seconds: 900, inactivity_timeout_seconds: 900, max_lifetime_seconds: 43200, refresh_token_rotation: true, persistent_login: false, device_session_limit: 3, mfa_required: true },
+  { role: 'super_admin', access_token_seconds: 900, inactivity_timeout_seconds: 600, max_lifetime_seconds: 28800, refresh_token_rotation: true, persistent_login: false, device_session_limit: 2, mfa_required: true },
+]
 
 function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
   return <button type="button" role="switch" aria-checked={checked} aria-label={label} className={`as-toggle${checked ? ' as-toggle--on' : ''}`} onClick={() => onChange(!checked)}><span /></button>
@@ -141,6 +148,7 @@ function SwitchRow({ label, description, checked, onChange }: { label: string; d
 export default function AdminSettings() {
   const [active, setActive] = useState<SectionKey>('general')
   const [settings, setSettings] = useState<SettingsData>(defaults)
+  const [sessionPolicies, setSessionPolicies] = useState<AuthSessionPolicy[]>(defaultSessionPolicies)
   const [admins, setAdmins] = useState<AdminRecord[]>([])
   const [auditLogs, setAuditLogs] = useState<AuditRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -166,6 +174,8 @@ export default function AdminSettings() {
   const [emailServiceMessage, setEmailServiceMessage] = useState('')
   const [retryingNotification, setRetryingNotification] = useState<string | null>(null)
   const [adminSecurity, setAdminSecurity] = useState<AdminSecuritySnapshot | null>(null)
+  const [accountSessions, setAccountSessions] = useState<AccountSession[]>([])
+  const [revokingSession, setRevokingSession] = useState<string | null>(null)
   const [mfaSetup, setMfaSetup] = useState<AuthenticatorSetup | null>(null)
   const [mfaSetupPassword, setMfaSetupPassword] = useState('')
   const [mfaSetupCode, setMfaSetupCode] = useState('')
@@ -205,6 +215,7 @@ export default function AdminSettings() {
         apiHealthRequest,
       ])
       setSettings(previous => ({ ...previous, ...snapshot.settings }))
+      setSessionPolicies(snapshot.sessionPolicies?.length ? snapshot.sessionPolicies : defaultSessionPolicies)
       setAdmins(snapshot.admins)
       setAuditLogs(snapshot.auditLogs)
       const backupAt = snapshot.settings.last_backup_at
@@ -229,9 +240,25 @@ export default function AdminSettings() {
 
   const loadAdminSecurity = async () => {
     try {
-      setAdminSecurity(await adminSettingsAPI.getSecurity())
+      const [security, sessions] = await Promise.all([adminSettingsAPI.getSecurity(), authAPI.getSessions()])
+      setAdminSecurity(security)
+      setAccountSessions(sessions.sessions)
     } catch (securityError) {
       setError(securityError instanceof Error ? securityError.message : 'Unable to load administrator security details.')
+    }
+  }
+
+  const revokeAccountSession = async (device: AccountSession) => {
+    setRevokingSession(device.id)
+    setError('')
+    try {
+      await authAPI.revokeSession(device.id)
+      notify('Device session revoked')
+      await loadAdminSecurity()
+    } catch (revokeError) {
+      setError(revokeError instanceof Error ? revokeError.message : 'Unable to revoke that device session.')
+    } finally {
+      setRevokingSession(null)
     }
   }
 
@@ -294,6 +321,10 @@ export default function AdminSettings() {
   }, [active])
 
   const update = (key: string, value: string | boolean | number) => setSettings(previous => ({ ...previous, [key]: value }))
+  const updateSessionPolicy = (role: AuthSessionPolicy['role'], key: 'inactivity_timeout_seconds' | 'max_lifetime_seconds' | 'device_session_limit' | 'persistent_login' | 'mfa_required', value: number | boolean) => {
+    setSessionPolicies(previous => previous.map(policy => policy.role === role ? { ...policy, [key]: value } : policy))
+  }
+  const sessionPolicy = (role: AuthSessionPolicy['role']) => sessionPolicies.find(policy => policy.role === role) || defaultSessionPolicies.find(policy => policy.role === role)!
   const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 3500) }
 
   const saveSection = async () => {
@@ -304,10 +335,15 @@ export default function AdminSettings() {
       : active === 'notifications'
         ? ['email_notifications', 'in_app_notifications', 'registration_notifications', 'completion_notifications', 'result_notifications', 'announcements', 'transactional_result_emails_enabled', 'parent_result_emails_enabled', 'student_welcome_emails_enabled']
         : active === 'security'
-          ? Object.keys(settings).filter(key => key !== 'two_factor')
+          ? Object.keys(settings).filter(key => key !== 'two_factor' && key !== 'session_timeout')
         : Object.keys(settings)
     try {
-      await adminSettingsAPI.save(Object.fromEntries(keys.map(key => [key, settings[key]])))
+      const toSave = Object.fromEntries(keys.map(key => [key, settings[key]]))
+      if (Object.keys(toSave).length) await adminSettingsAPI.save(toSave)
+      if (active === 'security') {
+        const result = await adminSettingsAPI.saveSessionPolicies(sessionPolicies)
+        setSessionPolicies(result.policies)
+      }
       notify('Changes saved successfully')
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to save settings.')
@@ -644,11 +680,54 @@ export default function AdminSettings() {
             )}
             <SwitchRow label="CAPTCHA on sign in" checked={bool('captcha')} onChange={v => update('captcha', v)} />
             <SwitchRow label="Force password change" checked={bool('force_password_change')} onChange={v => update('force_password_change', v)} />
-            <div className="as-grid">
-              <Field label="Login attempt limit" value={Number(value('login_attempt_limit'))} onChange={v => update('login_attempt_limit', Number(v))} type="number" min={1} max={20} />
-              <Field label="Session inactivity timeout (minutes)" value={Number(value('session_timeout'))} onChange={v => update('session_timeout', Number.parseInt(v, 10) || 1)} type="number" min={1} max={1440} />
-            </div>
-            <p className="as-card-intro">Sessions expire after the configured period without activity. Administrator password and MFA failures are rate-limited; repeated failures trigger a temporary account lock.</p>
+            <Field label="Login attempt limit" value={Number(value('login_attempt_limit'))} onChange={v => update('login_attempt_limit', Number(v))} type="number" min={1} max={20} />
+            <p className="as-card-intro">Administrator password and MFA failures are rate-limited; repeated failures trigger a temporary account lock.</p>
+          </Card>
+          <Card title="Role-specific session policies" icon="devices">
+            <p className="as-card-intro">Student sessions can persist for up to 30 days. Administrator MFA and short session limits remain enforced by the server.</p>
+            {([
+              { role: 'student', label: 'Students', maxIdleMinutes: 43200, maxLifetimeMinutes: 43200 },
+              { role: 'admin', label: 'Administrators', maxIdleMinutes: 60, maxLifetimeMinutes: 720 },
+              { role: 'super_admin', label: 'Super Admins', maxIdleMinutes: 30, maxLifetimeMinutes: 480 },
+            ] as const).map(({ role, label, maxIdleMinutes, maxLifetimeMinutes }) => {
+              const policy = sessionPolicy(role)
+              const lifetimeMinutes = Math.floor(policy.max_lifetime_seconds / 60)
+              return <div className="as-session-policy" key={role}>
+                <h4>{label}</h4>
+                <div className="as-grid">
+                  <Field
+                    label="Inactivity timeout (minutes)"
+                    value={Math.floor(policy.inactivity_timeout_seconds / 60)}
+                    onChange={value => updateSessionPolicy(role, 'inactivity_timeout_seconds', Math.max(60, Number.parseInt(value, 10) || 60) * 60)}
+                    type="number"
+                    min={1}
+                    max={Math.min(maxIdleMinutes, lifetimeMinutes)}
+                  />
+                  <Field
+                    label="Maximum session lifetime (minutes)"
+                    value={lifetimeMinutes}
+                    onChange={value => updateSessionPolicy(role, 'max_lifetime_seconds', Math.max(60, Number.parseInt(value, 10) || 60) * 60)}
+                    type="number"
+                    min={Math.max(60, Math.floor(policy.inactivity_timeout_seconds / 60))}
+                    max={maxLifetimeMinutes}
+                  />
+                  <Field
+                    label="Maximum signed-in devices"
+                    value={policy.device_session_limit}
+                    onChange={value => updateSessionPolicy(role, 'device_session_limit', Math.max(1, Number.parseInt(value, 10) || 1))}
+                    type="number"
+                    min={1}
+                    max={10}
+                  />
+                </div>
+                {role === 'student'
+                  ? <>
+                    <SwitchRow label="Remember student sessions" description="Keep students signed in across app restarts, within the session lifetime above." checked={policy.persistent_login} onChange={value => updateSessionPolicy(role, 'persistent_login', value)} />
+                    <SwitchRow label="Require student authenticator MFA" description="Students without MFA enabled can otherwise sign in with their password." checked={policy.mfa_required} onChange={value => updateSessionPolicy(role, 'mfa_required', value)} />
+                  </>
+                  : <StatusRow label="Authenticator MFA" value="Required" status="green" />}
+              </div>
+            })}
           </Card>
           <Card title="Verify your identity" icon="verified_user">
             {adminSecurity?.mfaEnabled ? (
@@ -710,16 +789,17 @@ export default function AdminSettings() {
             </div>
             <h4>Active sessions</h4>
             <div className="as-email-log-list">
-              {(adminSecurity?.activeSessions || []).map((currentSession, index) => (
-                <article className="as-email-log-row" key={`${currentSession.lastActivity}-${index}`}>
+              {accountSessions.filter(currentSession => currentSession.isActive).map(currentSession => (
+                <article className="as-email-log-row" key={currentSession.id}>
                   <div className="as-email-log-main">
                     <strong>{currentSession.deviceName} {currentSession.isCurrent ? '· This device' : ''}</strong>
-                    <span>{currentSession.browser} · {currentSession.operatingSystem} · {currentSession.ipAddress}</span>
+                    <span>{currentSession.platform} · {currentSession.operatingSystem}</span>
                     <small>Last activity {new Date(currentSession.lastActivity).toLocaleString()}</small>
                   </div>
+                  {!currentSession.isCurrent && <button className="as-secondary" disabled={revokingSession === currentSession.id} onClick={() => void revokeAccountSession(currentSession)}>{revokingSession === currentSession.id ? 'Revoking…' : 'Revoke'}</button>}
                 </article>
               ))}
-              {!adminSecurity?.activeSessions.length && <Empty label="No active administrator sessions" />}
+              {!accountSessions.some(currentSession => currentSession.isActive) && <Empty label="No active administrator sessions" />}
             </div>
           </Card>
         </>}

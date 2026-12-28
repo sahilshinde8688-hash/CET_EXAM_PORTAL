@@ -17,6 +17,7 @@ const examTypes = new Set(['PCM', 'PCB', 'PCMB'])
 const visibilities = new Set(['scheduled', 'available', 'draft'])
 const resultVisibilities = new Set(['immediate', 'after_close', 'admin_only', 'hidden'])
 const integrityEventReasons = new Set([
+  'copy_detected',
   'app_background',
   'app_foreground',
   'system_ui_visible',

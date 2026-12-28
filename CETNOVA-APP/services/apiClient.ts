@@ -11,6 +11,7 @@ export type AuthUser = {
   mhcetId?: string | null;
   photo?: string | null;
   mustResetPassword?: boolean;
+  totpEnabled?: boolean;
 };
 
 export type MfaChallenge = {
@@ -20,6 +21,13 @@ export type MfaChallenge = {
   setupRequired: boolean;
   qrCodeDataUrl?: string;
   manualSecret?: string;
+  deviceContext?: DeviceContext;
+};
+
+export type DeviceContext = {
+  deviceId: string;
+  deviceName: string;
+  platform: 'android' | 'ios' | 'web';
 };
 
 export type AuthTokens = {
@@ -27,17 +35,31 @@ export type AuthTokens = {
   refreshToken: string;
 };
 
-export type AuthSessionResponse = AuthUser & AuthTokens & {
+export type AuthSessionResponse = AuthUser & Partial<AuthTokens> & {
   sessionId: string;
   expiresAt: string;
+  accessTokenExpiresAt?: string;
   inactivityTimeoutSeconds: number;
+  absoluteExpiresAt?: string | null;
+  persistentLogin?: boolean;
   backupCodes?: string[];
+};
+
+export type AuthenticatorSetup = {
+  challengeToken: string;
+  expiresAt: string;
+  setupRequired: true;
+  qrCodeDataUrl: string;
+  manualSecret: string;
 };
 
 export type CurrentSessionResponse = {
   authenticated: true;
   expiresAt: string;
+  accessTokenExpiresAt?: string;
   inactivityTimeoutSeconds: number;
+  absoluteExpiresAt?: string | null;
+  persistentLogin?: boolean;
   user: AuthUser;
 };
 
@@ -62,6 +84,10 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const CSRF_TTL_MS = 2 * 60 * 60 * 1000;
 let csrfToken: string | null = null;
 
+function isBrowser(): boolean {
+  return typeof window !== 'undefined' && typeof document !== 'undefined';
+}
+
 function isPrivateIpv4(hostname: string): boolean {
   const parts = hostname.split('.');
   if (parts.length !== 4 || parts.some((part) => !/^(0|[1-9]\d{0,2})$/.test(part))) {
@@ -77,7 +103,16 @@ function isPrivateIpv4(hostname: string): boolean {
 }
 
 function getApiBaseUrl(): string {
-  const configuredUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+  const configuredWebUrl = isBrowser() && __DEV__
+    ? process.env.EXPO_PUBLIC_WEB_API_URL?.trim()
+    : undefined;
+  const usesLocalWebApi = isBrowser()
+    && __DEV__
+    && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+  const configuredUrl = configuredWebUrl
+    || (usesLocalWebApi
+      ? `http://${window.location.hostname}:5000`
+      : process.env.EXPO_PUBLIC_API_URL?.trim());
   if (!configuredUrl) {
     throw new Error('Set EXPO_PUBLIC_API_URL to the CETNova API origin before signing in.');
   }
@@ -115,7 +150,7 @@ async function requestCsrfToken(): Promise<string> {
     const response = await fetch(`${getApiBaseUrl()}/auth/csrf`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
-      credentials: 'omit',
+      credentials: isBrowser() ? 'include' : 'omit',
       cache: 'no-store',
       signal: controller.signal,
     });
@@ -156,7 +191,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     const response = await fetch(`${getApiBaseUrl()}${path}`, {
       method,
       headers,
-      credentials: 'omit',
+      credentials: isBrowser() ? 'include' : 'omit',
       cache: 'no-store',
       signal: controller.signal,
       ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -206,47 +241,304 @@ export async function login(
   identifier: string,
   password: string,
   rememberMe: boolean,
-): Promise<MfaChallenge> {
-  const response = await request<Partial<MfaChallenge>>('/auth/login', {
+  nativeSession = !isBrowser(),
+  deviceContext?: DeviceContext,
+): Promise<MfaChallenge | AuthSessionResponse> {
+  const response = await request<Partial<MfaChallenge & AuthSessionResponse>>('/auth/login', {
     method: 'POST',
-    body: { email: identifier, password, rememberMe, nativeSession: true },
+    body: {
+      email: identifier,
+      password,
+      rememberMe,
+      ...(nativeSession ? { nativeSession: true, ...deviceContext } : {}),
+    },
   });
-  if (response.requiresMfa !== true || typeof response.challengeToken !== 'string') {
-    throw new Error('The API did not return the expected MFA challenge.');
+  if (response.requiresMfa === true && typeof response.challengeToken === 'string') {
+    return {
+      ...response,
+      ...(nativeSession && deviceContext ? { deviceContext } : {}),
+    } as MfaChallenge;
   }
-  return response as MfaChallenge;
-}
-
-export async function verifyMfa(challengeToken: string, code: string): Promise<AuthSessionResponse> {
-  const response = await request<Partial<AuthSessionResponse>>('/auth/mfa/verify', {
-    method: 'POST',
-    body: { challengeToken, code, nativeSession: true },
-  });
   if (
-    typeof response.accessToken !== 'string'
-    || typeof response.refreshToken !== 'string'
-    || typeof response.id !== 'string'
+    typeof response.id !== 'string'
     || typeof response.name !== 'string'
     || typeof response.email !== 'string'
+    || typeof response.sessionId !== 'string'
+    || typeof response.expiresAt !== 'string'
+    || (nativeSession && (typeof response.accessToken !== 'string' || typeof response.refreshToken !== 'string'))
   ) {
-    throw new Error('MFA succeeded, but the API did not return a complete native session.');
+    throw new Error('The API did not return a complete authenticated session.');
   }
   return response as AuthSessionResponse;
 }
 
-export async function getCurrentSession(accessToken: string): Promise<CurrentSessionResponse> {
+export async function verifyMfa(
+  challengeToken: string,
+  code: string,
+  nativeSession = !isBrowser(),
+  deviceContext?: DeviceContext,
+): Promise<AuthSessionResponse> {
+  const response = await request<Partial<AuthSessionResponse>>('/auth/mfa/verify', {
+    method: 'POST',
+    body: {
+      challengeToken,
+      code,
+      ...(nativeSession ? { nativeSession: true, ...deviceContext } : {}),
+    },
+  });
+  if (
+    (nativeSession && (typeof response.accessToken !== 'string' || typeof response.refreshToken !== 'string'))
+    || typeof response.id !== 'string'
+    || typeof response.name !== 'string'
+    || typeof response.email !== 'string'
+  ) {
+    throw new Error(nativeSession
+      ? 'MFA succeeded, but the API did not return a complete native session.'
+      : 'MFA succeeded, but the API did not return a complete browser session.');
+  }
+  return response as AuthSessionResponse;
+}
+
+export async function getCurrentSession(accessToken?: string): Promise<CurrentSessionResponse> {
   return request<CurrentSessionResponse>('/auth/session', { accessToken });
 }
 
-export async function refreshSession(refreshToken: string): Promise<AuthSessionResponse> {
-  const response = await request<Partial<AuthSessionResponse> & { user?: AuthUser }>('/auth/refresh', {
+export async function startAuthenticatorSetup(accessToken: string, currentPassword: string): Promise<AuthenticatorSetup> {
+  const response = await request<Partial<AuthenticatorSetup>>('/auth/mfa/setup', {
     method: 'POST',
-    body: { nativeSession: true, refreshToken },
+    body: { currentPassword },
+    accessToken,
   });
   if (
-    typeof response.accessToken !== 'string'
-    || typeof response.refreshToken !== 'string'
-    || !response.user
+    typeof response.challengeToken !== 'string'
+    || typeof response.qrCodeDataUrl !== 'string'
+    || typeof response.manualSecret !== 'string'
+  ) {
+    throw new Error('The API did not return the authenticator setup details.');
+  }
+  return response as AuthenticatorSetup;
+}
+
+export async function verifyAuthenticatorSetup(
+  accessToken: string,
+  challengeToken: string,
+  code: string,
+): Promise<string[]> {
+  const response = await request<{ success?: boolean; backupCodes?: string[] }>('/auth/mfa/setup/verify', {
+    method: 'POST',
+    body: { challengeToken, code },
+    accessToken,
+  });
+  if (response.success !== true || !Array.isArray(response.backupCodes)) {
+    throw new Error('The API did not confirm authenticator setup.');
+  }
+  return response.backupCodes;
+}
+
+export async function disableAuthenticator(
+  accessToken: string,
+  currentPassword: string,
+  code: string,
+): Promise<void> {
+  const response = await request<{ success?: boolean }>('/auth/mfa/disable', {
+    method: 'POST',
+    body: { currentPassword, code },
+    accessToken,
+  });
+  if (response.success !== true) throw new Error('The API did not confirm authenticator removal.');
+}
+
+export type StudentExamResult = {
+  _id: string;
+  testName: string;
+  subject: string;
+  score: number;
+  totalMarks: number;
+  percentile: number;
+  duration: number;
+  attemptedAt: string;
+  correct: number;
+  incorrect: number;
+  unanswered: number;
+  totalQuestions: number;
+  subjectWiseScores: Array<{
+    subject: string;
+    score: number;
+    maxScore: number;
+    percentage: number;
+  }>;
+};
+
+export type StudentReviewQuestion = {
+  _id: string;
+  text: string;
+  options: unknown[];
+  correctIndex: number;
+  solution?: string;
+  imageUrl?: string;
+  imageAltText?: string;
+  subject?: string;
+  chapter?: string;
+  topic?: string;
+};
+
+export type StudentExamReview = {
+  result: StudentExamResult & {
+    answers: Record<string, number | string>;
+  };
+  questions: StudentReviewQuestion[];
+};
+
+function resultNumber(value: unknown, field: string): number {
+  if (value === null || value === undefined) return 0;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    throw new Error(`The examination result contains an invalid ${field}.`);
+  }
+  return parsed;
+}
+
+function parseStudentExamResult(value: unknown): StudentExamResult {
+  if (!isRecord(value)) throw new Error('The examination history contains an invalid result.');
+  const id = typeof value._id === 'string' ? value._id : value.id;
+  if (typeof id !== 'string' || !id || typeof value.attemptedAt !== 'string') {
+    throw new Error('The examination history contains an incomplete result.');
+  }
+
+  const subjectWiseScores = value.subjectWiseScores ?? [];
+  if (!Array.isArray(subjectWiseScores)) {
+    throw new Error('The examination result contains an invalid subject breakdown.');
+  }
+
+  return {
+    _id: id,
+    testName: typeof value.testName === 'string' && value.testName ? value.testName : 'Examination',
+    subject: typeof value.subject === 'string' && value.subject ? value.subject : 'General',
+    score: resultNumber(value.score, 'score'),
+    totalMarks: resultNumber(value.totalMarks, 'total marks'),
+    percentile: resultNumber(value.percentile, 'percentile'),
+    duration: resultNumber(value.duration, 'duration'),
+    attemptedAt: value.attemptedAt,
+    correct: resultNumber(value.correct, 'correct answer count'),
+    incorrect: resultNumber(value.incorrect, 'incorrect answer count'),
+    unanswered: resultNumber(value.unanswered, 'unanswered count'),
+    totalQuestions: resultNumber(value.totalQuestions, 'question count'),
+    subjectWiseScores: subjectWiseScores.map((item) => {
+      if (!isRecord(item)) throw new Error('The examination result contains an invalid subject breakdown.');
+      return {
+        subject: typeof item.subject === 'string' ? item.subject : 'Subject',
+        score: resultNumber(item.score, 'subject score'),
+        maxScore: resultNumber(item.maxScore, 'subject total marks'),
+        percentage: resultNumber(item.percentage, 'subject percentage'),
+      };
+    }),
+  };
+}
+
+export async function getMyResults(accessToken?: string): Promise<StudentExamResult[]> {
+  const allResults: StudentExamResult[] = [];
+  let page = 1;
+
+  while (true) {
+    const response = await request<unknown>(
+      `/tests/my?view=history&page=${page}&limit=500`,
+      { accessToken },
+    );
+    if (!isRecord(response) || !Array.isArray(response.results) || typeof response.hasMore !== 'boolean') {
+      throw new Error('The API did not return a complete examination history page.');
+    }
+    allResults.push(...response.results.map(parseStudentExamResult));
+    if (!response.hasMore) return allResults;
+    page += 1;
+  }
+}
+
+export async function getStudentExamReview(
+  resultId: string,
+  accessToken?: string,
+): Promise<StudentExamReview> {
+  const response = await request<unknown>(
+    `/tests/${encodeURIComponent(resultId)}/review`,
+    { accessToken },
+  );
+  if (!isRecord(response) || !isRecord(response.result) || !Array.isArray(response.questions)) {
+    throw new Error('The API did not return a complete examination review.');
+  }
+
+  const result = parseStudentExamResult(response.result);
+  if (result._id !== resultId) {
+    throw new Error('The API returned a different examination result.');
+  }
+  const answers = response.result.answers;
+  if (!isRecord(answers)) {
+    throw new Error('The examination review did not include your saved answers.');
+  }
+
+  const questions = response.questions.map((value): StudentReviewQuestion => {
+    if (
+      !isRecord(value)
+      || typeof value._id !== 'string'
+      || typeof value.text !== 'string'
+      || !Array.isArray(value.options)
+      || !Number.isInteger(Number(value.correctIndex))
+      || Number(value.correctIndex) < 0
+      || Number(value.correctIndex) >= value.options.length
+    ) {
+      throw new Error('The examination review contains an incomplete question.');
+    }
+
+    return {
+      _id: value._id,
+      text: value.text,
+      options: value.options,
+      correctIndex: Number(value.correctIndex),
+      ...(typeof value.solution === 'string' ? { solution: value.solution } : {}),
+      ...(typeof value.imageUrl === 'string' ? { imageUrl: value.imageUrl } : {}),
+      ...(typeof value.imageAltText === 'string' ? { imageAltText: value.imageAltText } : {}),
+      ...(typeof value.subject === 'string' ? { subject: value.subject } : {}),
+      ...(typeof value.chapter === 'string' ? { chapter: value.chapter } : {}),
+      ...(typeof value.topic === 'string' ? { topic: value.topic } : {}),
+    };
+  });
+
+  const questionIds = response.result.questionIds;
+  if (
+    questions.length === 0
+    || (result.totalQuestions > 0 && result.totalQuestions !== questions.length)
+    || new Set(questions.map(question => question._id)).size !== questions.length
+    || (Array.isArray(questionIds)
+      && (questionIds.length !== questions.length
+        || questionIds.some((id, index) => id !== questions[index]?._id)))
+  ) {
+    throw new Error('The examination review questions could not be loaded completely.');
+  }
+
+  const savedAnswers: Record<string, number | string> = {};
+  for (const [questionId, answer] of Object.entries(answers)) {
+    if (typeof answer === 'number' || typeof answer === 'string') {
+      savedAnswers[questionId] = answer;
+    }
+  }
+  return {
+    result: { ...result, answers: savedAnswers },
+    questions,
+  };
+}
+
+export async function refreshSession(
+  refreshToken?: string,
+  nativeSession = !isBrowser(),
+): Promise<AuthSessionResponse> {
+  const response = await request<Partial<AuthSessionResponse> & { user?: AuthUser }>('/auth/refresh', {
+    method: 'POST',
+    body: nativeSession ? { nativeSession: true, refreshToken } : {},
+  });
+  if (!response.user) {
+    throw new Error('The API did not return a refreshed session.');
+  }
+  if (
+    nativeSession
+    && (typeof response.accessToken !== 'string' || typeof response.refreshToken !== 'string')
   ) {
     throw new Error('The API did not return a refreshed native session.');
   }
@@ -256,15 +548,57 @@ export async function refreshSession(refreshToken: string): Promise<AuthSessionR
   } as AuthSessionResponse;
 }
 
-export async function logout(accessToken: string, refreshToken: string): Promise<void> {
+export async function logout(
+  accessToken?: string,
+  refreshToken?: string,
+  nativeSession = !isBrowser(),
+): Promise<void> {
   await request('/auth/logout', {
     method: 'POST',
-    body: { refreshToken },
+    body: nativeSession ? { refreshToken } : {},
     accessToken,
   });
 }
 
-export async function resetPassword(accessToken: string, newPassword: string): Promise<void> {
+export type AccountSession = {
+  id: string;
+  deviceId: string | null;
+  deviceName: string;
+  platform: string;
+  browser: string;
+  operatingSystem: string;
+  loginAt: string;
+  lastActivity: string;
+  expiresAt: string;
+  absoluteExpiresAt: string | null;
+  isCurrent: boolean;
+  isActive: boolean;
+};
+
+export async function getAccountSessions(accessToken: string): Promise<AccountSession[]> {
+  const response = await request<{ sessions?: AccountSession[] }>('/auth/sessions', { accessToken });
+  if (!Array.isArray(response.sessions)) throw new Error('The API did not return your signed-in devices.');
+  return response.sessions;
+}
+
+export async function revokeAccountSession(accessToken: string, sessionId: string): Promise<void> {
+  const response = await request<{ success?: boolean }>(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    accessToken,
+  });
+  if (response.success !== true) throw new Error('The API did not confirm that device was signed out.');
+}
+
+export async function logoutAllDevices(accessToken: string): Promise<void> {
+  const response = await request<{ success?: boolean }>('/auth/logout-all', {
+    method: 'POST',
+    body: {},
+    accessToken,
+  });
+  if (response.success !== true) throw new Error('The API did not confirm all devices were signed out.');
+}
+
+export async function resetPassword(accessToken: string | undefined, newPassword: string): Promise<void> {
   const response = await request<{ success?: boolean }>('/users/reset-password', {
     method: 'POST',
     body: { newPassword },
@@ -349,7 +683,7 @@ export type SubmittedAssignedExam = {
   };
 }
 
-export async function getAssignedExams(accessToken: string): Promise<AssignedExam[]> {
+export async function getAssignedExams(accessToken?: string): Promise<AssignedExam[]> {
   const response = await request<{ success: boolean; assignments: AssignedExam[] }>(
     '/student/mock-tests/assigned',
     { accessToken },
@@ -362,7 +696,7 @@ export async function getAssignedExams(accessToken: string): Promise<AssignedExa
 
 export async function startAssignedExam(
   assignmentId: string,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<StartedAssignedExam> {
   const response = await request<StartedAssignedExam>(
     `/student/mock-tests/${encodeURIComponent(assignmentId)}/start`,
@@ -385,7 +719,7 @@ export async function saveAssignedExamProgress(
   attemptId: string,
   answers: Record<string, number>,
   timeSpent: number,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<void> {
   const response = await request<{ success: boolean }>(
     `/student/mock-tests/attempts/${encodeURIComponent(attemptId)}/progress`,
@@ -397,6 +731,7 @@ export async function saveAssignedExamProgress(
 }
 
 export type ExamIntegrityEventReason =
+  | 'copy_detected'
   | 'app_background'
   | 'app_foreground'
   | 'system_ui_visible'
@@ -431,7 +766,7 @@ export async function reportAssignedExamIntegrityEvent(
   reason: ExamIntegrityEventReason,
   answers: Record<string, number>,
   occurredAt: string,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<ReportedExamIntegrityEvent> {
   const response = await request<ReportedExamIntegrityEvent>(
     `/student/mock-tests/attempts/${encodeURIComponent(attemptId)}/integrity-event`,
@@ -452,7 +787,7 @@ export async function submitAssignedExam(
   attemptId: string,
   answers: Record<string, number>,
   timeSpent: number,
-  accessToken: string,
+  accessToken?: string,
 ): Promise<SubmittedAssignedExam> {
   const response = await request<SubmittedAssignedExam>(
     `/student/mock-tests/attempts/${encodeURIComponent(attemptId)}/submit`,

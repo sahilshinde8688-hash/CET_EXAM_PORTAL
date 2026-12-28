@@ -236,18 +236,17 @@ export default function AssignedMockTests({ onBack, embedded = false, toolbarAct
         {assignments.map(assignment => {
           const startAt = new Date(assignment.startDateTime).getTime()
           const endAt = new Date(assignment.endDateTime).getTime()
-          const attemptSubmitted = assignment.hasSubmittedAttempt === true
           const status = assignment.status === 'In Progress' && now < endAt
             ? 'In Progress'
-            : attemptSubmitted
-              ? 'Submitted'
-              : now >= endAt
-                ? 'Expired'
-                : now < startAt
-                  ? 'Upcoming'
-                  : assignment.status === 'Completed'
-                    ? 'Submitted'
-                    : 'Available'
+            : now >= endAt
+              ? 'Expired'
+              : now < startAt
+                ? 'Upcoming'
+                : assignment.status === 'Submitted'
+                  || assignment.status === 'Completed'
+                  || assignment.attemptsRemaining === 0
+                  ? 'Submitted'
+                  : 'Available'
           const canResume = status === 'In Progress' && assignment.allowResume
           const canStart = status === 'Available' || canResume
           const attemptStatusText = status === 'In Progress'

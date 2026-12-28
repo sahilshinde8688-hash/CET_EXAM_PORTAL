@@ -4,6 +4,8 @@ const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 const TOTP_PERIOD_SECONDS = 30
 const TOTP_DIGITS = 6
 const RECOVERY_CODE_COUNT = 10
+const ADMIN_PASSWORD_POLICY_MESSAGE =
+  'Use at least 12 characters, including uppercase and lowercase letters, a number, and a symbol (maximum 72 UTF-8 bytes).'
 
 const base32Encode = (input) => {
   let bits = 0
@@ -133,6 +135,7 @@ module.exports = {
   hashAdminIdentifier,
   hashOpaqueToken,
   hashRecoveryCode,
+  ADMIN_PASSWORD_POLICY_MESSAGE,
   isValidAdminPassword,
   matchTotpCounter,
 }

@@ -28,7 +28,7 @@ const db = {
     savedEvent = event
     savedIntegrityEvent = event
     return {
-      event: { id: 'integrity-event-1', ...event, violationNumber: 3 },
+      event: { id: 'integrity-event-1', ...event, violationNumber: event.reason === 'copy_detected' ? null : 3 },
       violationCount: 3,
       maxViolations: 3,
       autoSubmitted: false,
@@ -162,6 +162,27 @@ test('records integrity events with a server-owned violation count and the lates
   assert.equal(response.body.violationCount, 3)
   assert.equal(response.body.maxViolations, 3)
   assert.equal(response.body.outsideExamSeconds, 42)
+})
+
+test('records copy attempts as alerts without adding a violation', async () => {
+  resetState()
+  const response = makeResponse()
+
+  await studentIntegrityEventHandler({
+    params: { attemptId },
+    user: { id: studentId, name: 'Student One', role: 'student' },
+    body: {
+      eventId: '6a5105c3-82db-49d6-87c3-76fc62e51f5f',
+      reason: 'copy_detected',
+      occurredAt: new Date().toISOString(),
+    },
+  }, response)
+
+  assert.equal(response.statusCode, 201)
+  assert.equal(savedIntegrityEvent.reason, 'copy_detected')
+  assert.equal(response.body.event.violationNumber, null)
+  assert.equal(response.body.violationCount, 3)
+  assert.equal(response.body.autoSubmitted, false)
 })
 
 test('rejects invalid integrity event reasons without recording the event', async () => {
