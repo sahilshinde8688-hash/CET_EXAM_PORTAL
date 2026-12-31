@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { authAPI, usersAPI, session, ApiResponseError, type AdminMfaChallenge, type AuthUser } from '../lib/api'
-import { ADMIN_PASSWORD_POLICY_MESSAGE, isAdminPasswordValid } from '../lib/adminPassword'
+import { ADMIN_PASSWORD_POLICY_MESSAGE, isPasswordValid } from '../lib/adminPassword'
 import '../signin.css'
 
 const HeroLottie = lazy(() => import('lottie-react').then(({ Lottie }) => ({ default: Lottie })))
@@ -123,8 +123,8 @@ export default function SignIn({
 
     try {
       if (setupToken) {
-        if (resetPassword.length < 8) {
-          setErrorMsg('Choose a password with at least 8 characters.')
+        if (!isPasswordValid(resetPassword)) {
+          setErrorMsg(ADMIN_PASSWORD_POLICY_MESSAGE)
           setSubmitState('error')
           return
         }
@@ -189,11 +189,8 @@ export default function SignIn({
 
       if (mustResetPassword) {
         const existing = session.get<AuthUser>()
-        const isAdmin = existing?.role === 'admin'
-        if (!resetPassword || (isAdmin ? !isAdminPasswordValid(resetPassword) : resetPassword.length < 6)) {
-          setErrorMsg(isAdmin
-            ? ADMIN_PASSWORD_POLICY_MESSAGE
-            : 'Password must be at least 6 characters')
+        if (!isPasswordValid(resetPassword)) {
+          setErrorMsg(ADMIN_PASSWORD_POLICY_MESSAGE)
           setSubmitState('error')
           return
         }
@@ -536,7 +533,7 @@ export default function SignIn({
                     id="setup-pwd"
                     type="password"
                     className="form-text-input"
-                    placeholder="At least 8 characters"
+                    placeholder="At least 8 characters with uppercase, lowercase, number, and symbol"
                     autoComplete="new-password"
                     minLength={8}
                     required
@@ -545,6 +542,7 @@ export default function SignIn({
                     disabled={submitState === 'loading'}
                   />
                 </div>
+                <p className="signin-password-requirements">{ADMIN_PASSWORD_POLICY_MESSAGE}</p>
                 <div className="form-field-group">
                   <label className="form-field-label" htmlFor="setup-pwd-confirm">Confirm New Password</label>
                   <input
@@ -823,8 +821,8 @@ export default function SignIn({
                       id="reset-pwd"
                       type={showPassword ? 'text' : 'password'}
                       className="form-text-input"
-                      placeholder={session.get<AuthUser>()?.role === 'admin' ? '12+ characters with a number and symbol' : 'Minimum 6 characters'}
-                      minLength={session.get<AuthUser>()?.role === 'admin' ? 12 : 6}
+                      placeholder="At least 8 characters with uppercase, lowercase, number, and symbol"
+                      minLength={8}
                       required
                       value={resetPassword}
                       onChange={e => setResetPassword(e.target.value)}
@@ -839,9 +837,7 @@ export default function SignIn({
                       </span>
                     </button>
                   </div>
-                  {session.get<AuthUser>()?.role === 'admin' && (
-                    <p className="signin-password-requirements">{ADMIN_PASSWORD_POLICY_MESSAGE}</p>
-                  )}
+                  <p className="signin-password-requirements">{ADMIN_PASSWORD_POLICY_MESSAGE}</p>
                 </div>
 
                 <div className="form-field-group">

@@ -4,8 +4,8 @@ const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 const TOTP_PERIOD_SECONDS = 30
 const TOTP_DIGITS = 6
 const RECOVERY_CODE_COUNT = 10
-const ADMIN_PASSWORD_POLICY_MESSAGE =
-  'Use at least 12 characters, including uppercase and lowercase letters, a number, and a symbol (maximum 72 UTF-8 bytes).'
+const PASSWORD_POLICY_MESSAGE =
+  'Use at least 8 characters, including uppercase and lowercase letters, a number, and a symbol (maximum 72 UTF-8 bytes).'
 
 const base32Encode = (input) => {
   let bits = 0
@@ -111,16 +111,18 @@ const createRecoveryCodes = () => {
   return { codes, hashes: codes.map(hashRecoveryCode) }
 }
 
-const isValidAdminPassword = (password) => {
+const isValidPassword = (password) => {
   if (typeof password !== 'string') return false
   const value = password
-  return Buffer.byteLength(value, 'utf8') <= 72
-    && Array.from(value).length >= 12
+  return Array.from(value).length >= 8
+    && Buffer.byteLength(value, 'utf8') <= 72
     && /[a-z]/.test(value)
     && /[A-Z]/.test(value)
     && /\d/.test(value)
     && /[^A-Za-z0-9\s]/.test(value)
 }
+
+const isValidAdminPassword = isValidPassword
 
 module.exports = {
   TOTP_PERIOD_SECONDS,
@@ -135,7 +137,9 @@ module.exports = {
   hashAdminIdentifier,
   hashOpaqueToken,
   hashRecoveryCode,
-  ADMIN_PASSWORD_POLICY_MESSAGE,
+  ADMIN_PASSWORD_POLICY_MESSAGE: PASSWORD_POLICY_MESSAGE,
+  PASSWORD_POLICY_MESSAGE,
+  isValidPassword,
   isValidAdminPassword,
   matchTotpCounter,
 }

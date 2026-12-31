@@ -6,7 +6,6 @@ import ThemeToggle from './ThemeToggle'
 import { supabase } from '../lib/supabaseClient'
 import ExamIntegrityAlerts from './ExamIntegrityAlerts'
 const StudentProfile = lazy(() => import('./StudentProfile'))
-const TestInterface = lazy(() => import('./TestInterface'))
 const QuestionBank = lazy(() => import('./QuestionBank'))
 const AdminMockTests = lazy(() => import('./AdminMockTests'))
 const AdminAnalysis = lazy(() => import('./AdminAnalysis'))
@@ -16,6 +15,7 @@ const AdminExamReports = lazy(() => import('./AdminExamReports'))
 import '../admin.css'
 import '../testInterface.css'
 import '../questionBank.css'
+import '../adminPanelTheme.css'
 
 type Page = 'signin' | 'dashboard' | 'mocktests' | 'results' | 'analytics' | 'settings' | 'integrity' | 'admin'
 type AdminView = 'overview' | 'registrations' | 'students' | 'questions' | 'mocktests' | 'reports' | 'analytics' | 'settings' | 'superadmin'
@@ -1068,7 +1068,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [viewProfileId, setViewProfileId] = useState<string | null>(null)
   const [questionIdsForTest, setQuestionIdsForTest] = useState<string[]>([])
-  const [showTest, setShowTest] = useState(false)
+  const [openCreateTestWizard, setOpenCreateTestWizard] = useState(false)
   const [overviewStats, setOverviewStats] = useState({
     totalStudents: 0,
     totalMockTests: 0,
@@ -1227,7 +1227,9 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
   }
   const adminName = normalizeAdminName(currentAdmin?.name)
   const adminRole = currentAdmin?.role === 'admin' ? 'Admin' : 'Exam Controller'
+  const adminDisplayRole = currentAdmin?.adminRole || adminRole
   const adminPhoto = currentAdmin?.photo
+  const adminInitials = adminName.split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase()
 
   useEffect(() => {
     if (view !== 'overview') return
@@ -1783,9 +1785,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
         </div>
       )}
 
-      {showTest ? (
-        <TestInterface onClose={() => setShowTest(false)} />
-      ) : view === 'superadmin' && isSuperAdmin ? (
+      {view === 'superadmin' && isSuperAdmin ? (
         <SuperAdminPanel
           onExitSuperAdmin={() => changeView('overview')}
           onHome={() => onNavigate?.('landing')}
@@ -1813,8 +1813,10 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                   onNavigate?.('landing')
                 }}
               >
-                <img className="adb-brand-logo" src="/logo.png" alt="CET NOVA" />
-                <span className="adb-brand-title">CET NOVA</span>
+                <img className="adb-brand-logo" src="/logo.png" alt="CETNova" />
+                <span className="adb-brand-copy">
+                  <small>Admin</small>
+                </span>
               </a>
               <button
                 type="button"
@@ -1888,22 +1890,12 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                   onClick={() => onNavigate?.('landing')}
                   aria-label="CET Nova home"
                 >
-                  <img src="/logo.png" alt="" />
+                  <span>CETNova</span>
                 </button>
-                <div className="adb-topbar-sep" />
+                <span className="material-symbols-outlined adb-topbar-chevron" aria-hidden="true">chevron_right</span>
                 <span className="adb-topbar-sub">{topbarTitle}</span>
               </div>
               <div className="adb-topbar-right" style={{ position: 'relative' }}>
-                <ThemeToggle />
-                <button
-                  type="button"
-                  className="adb-icon-btn"
-                  title="Academic integrity review"
-                  aria-label="Open academic integrity review"
-                  onClick={() => onNavigate?.('integrity')}
-                >
-                  <span className="material-symbols-outlined">verified_user</span>
-                </button>
                 <div className="adb-search">
                   <input
                     className="adb-search-input"
@@ -1914,6 +1906,16 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                   />
                   <span className="material-symbols-outlined adb-search-icon">search</span>
                 </div>
+
+                <button
+                  type="button"
+                  className="adb-icon-btn"
+                  title="Academic integrity review"
+                  aria-label="Open academic integrity review"
+                  onClick={() => onNavigate?.('integrity')}
+                >
+                  <span className="material-symbols-outlined">verified_user</span>
+                </button>
 
                 <button
                   type="button"
@@ -1931,6 +1933,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                   )}
                 </button>
 
+                <ThemeToggle />
                 <button
                   type="button"
                   className="adb-icon-btn"
@@ -1938,6 +1941,22 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                   onClick={() => setShowHelpModal(true)}
                 >
                   <span className="material-symbols-outlined">help</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="adb-topbar-account"
+                  onClick={() => setShowAdminProfileModal(true)}
+                  aria-label={`Open ${adminName}'s profile`}
+                >
+                  {adminPhoto
+                    ? <img className="adb-topbar-avatar" src={adminPhoto} alt="" />
+                    : <span className="adb-topbar-avatar adb-topbar-avatar--initial">{adminInitials}</span>}
+                  <span className="adb-topbar-account-copy">
+                    <strong>{adminName}</strong>
+                    <small>{adminDisplayRole}</small>
+                  </span>
+                  <span className="material-symbols-outlined adb-topbar-account-chevron" aria-hidden="true">expand_more</span>
                 </button>
 
                 {/* Notifications popover */}
@@ -2004,11 +2023,11 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                       type="button"
                       className="adb-new-btn"
                       onClick={() => {
-                        const next = !showTest
-                        setShowTest(next)
+                        setOpenCreateTestWizard(true)
+                        changeView('mocktests')
                       }}
                     >
-                      <span className="material-symbols-outlined">add</span>Start New Test
+                      <span className="material-symbols-outlined">add</span>Create Test
                     </button>
                   </div>
 
@@ -2135,6 +2154,8 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
               {view === 'mocktests' && <AdminMockTests
                 initialQuestionIds={questionIdsForTest}
                 onInitialQuestionSelectionConsumed={clearQuestionIdsForTest}
+                openCreateWizard={openCreateTestWizard}
+                onCreateWizardOpened={() => setOpenCreateTestWizard(false)}
               />}
               {view === 'reports' && <AdminExamReports />}
               {view === 'analytics' && <AdminAnalysis />}

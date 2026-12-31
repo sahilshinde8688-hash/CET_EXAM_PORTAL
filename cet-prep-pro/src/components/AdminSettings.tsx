@@ -10,6 +10,7 @@ import {
   type AuthUser,
   type NotificationPage,
 } from '../lib/api'
+import { PASSWORD_POLICY_MESSAGE, isPasswordValid } from '../lib/adminPassword'
 import '../adminSettings.css'
 import '../adminEmailNotifications.css'
 import '../adminSettingsLayout.css'
@@ -449,6 +450,10 @@ export default function AdminSettings() {
 
   const changeAdminPassword = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (!isPasswordValid(newAdminPassword)) {
+      setError(PASSWORD_POLICY_MESSAGE)
+      return
+    }
     if (newAdminPassword !== confirmAdminPassword) {
       setError('The new passwords do not match.')
       return
@@ -762,6 +767,7 @@ export default function AdminSettings() {
                 <Field label="New password" value={newAdminPassword} onChange={setNewAdminPassword} type="password" />
                 <Field label="Confirm new password" value={confirmAdminPassword} onChange={setConfirmAdminPassword} type="password" />
               </div>
+              <p className="as-card-intro">{PASSWORD_POLICY_MESSAGE}</p>
               <div className="as-card-actions">
                 <button className="as-primary" type="submit" disabled={!adminSecurity?.mfaEnabled || securityBusy || !securityCurrentPassword || !securityCode || !newAdminPassword || !confirmAdminPassword}>
                   {securityBusy ? 'Changing password…' : 'Change password'}

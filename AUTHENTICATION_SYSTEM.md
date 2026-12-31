@@ -82,8 +82,7 @@ Implemented via Helmet.js:
 ### 5. Password Security
 
 - **Bcrypt hashing**; administrator passwords use 12 salt rounds
-- **Administrator passwords** must be at least 12 characters and include uppercase, lowercase, a number, and a symbol (maximum 72 UTF-8 bytes)
-- **Student passwords** retain the existing minimum-length policy
+- **New passwords** must be at least 8 characters and include uppercase, lowercase, a number, and a symbol (maximum 72 UTF-8 bytes)
 - **Passwords never stored in cookies** (only session IDs/JWT)
 - **Separate password field** for MHT-CET provisional credentials
 
@@ -263,7 +262,7 @@ Administrator and Super Admin MFA is required. Student MFA is optional unless a 
    Keep this key stable and backed up separately from the database. Changing or losing it makes existing TOTP secrets undecryptable. Never commit the key or put it in a frontend `VITE_` variable. The API refuses to start in production without it.
 3. Configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `FRONTEND_URL`, and `NODE_ENV=production` in the backend environment. Do not copy real credentials into `.env.example`.
 4. Deploy the updated API and web/mobile clients after the migration is applied. A frontend-only deployment does not update session enforcement. Existing sessions created before the migration remain subject to role-policy caps computed from their original creation time.
-5. If there are no admin accounts, create the first one from the repository root with `node scripts/createSuperAdmin.js`. The script prompts for the email and a strong password; it does not print the password. It refuses to create a duplicate admin. Existing administrator accounts can sign in with their existing password once; a legacy plaintext password is migrated to bcrypt on successful login, and weak admin passwords must be changed before continuing.
+5. If there are no admin accounts, create the first one from the repository root with `node scripts/createSuperAdmin.js`. The script prompts for the email and a password that meets the 8-character minimum policy; it does not print the password. It refuses to create a duplicate admin. Existing administrator accounts can sign in with their existing password once; a legacy plaintext password is migrated to bcrypt on successful login, and passwords that do not meet the policy must be changed before continuing.
 6. Administrators enroll TOTP if not already configured. Students may enable it from Profile; first-time setup requires a current password and a code from the authenticator. Store displayed one-time backup codes offline.
 7. Accounts with TOTP enabled require a six-digit code or single-use backup code at sign-in. Administrators can rotate backup codes from Security settings after reauthentication.
 

@@ -9,6 +9,7 @@ const {
   getTotpCode,
   hashRecoveryCode,
   isValidAdminPassword,
+  isValidPassword,
   matchTotpCounter,
 } = require('../utils/adminMfa')
 
@@ -45,20 +46,22 @@ test('TOTP secrets use authenticated encryption at rest', () => {
   }
 })
 
-test('recovery codes are random, uniquely hashed, and administrator passwords require strong credentials', () => {
+test('passwords require at least 8 characters with mixed case, a number, and a symbol', () => {
   const { codes, hashes } = createRecoveryCodes()
   assert.equal(codes.length, 10)
   assert.equal(new Set(codes).size, codes.length)
   assert.equal(new Set(hashes).size, hashes.length)
   assert.equal(hashRecoveryCode(codes[0]), hashes[0])
   assert.ok(codes.every(code => /^[A-F0-9]{32}$/.test(code)))
-  assert.equal(isValidAdminPassword('Sahil@upwork1'), true)
-  assert.equal(isValidAdminPassword('Abcdefghijk1@'), true)
-  assert.equal(isValidAdminPassword('abcdefgh'), false)
-  assert.equal(isValidAdminPassword('Abcdefghijk1'), false)
-  assert.equal(isValidAdminPassword('ABCDEFGHIJK1@'), false)
-  assert.equal(isValidAdminPassword('Abcdefghijk@'), false)
-  assert.equal(isValidAdminPassword('1234567'), false)
-  assert.equal(isValidAdminPassword(''), false)
-  assert.equal(isValidAdminPassword('a'.repeat(73)), false)
+  assert.equal(isValidPassword('Abcdef1@'), true)
+  assert.equal(isValidAdminPassword('Abcdef1@'), true)
+  assert.equal(isValidPassword('Abcde1@'), false)
+  assert.equal(isValidPassword('Abcdefgh1@'), true)
+  assert.equal(isValidPassword('abcdef1@'), false)
+  assert.equal(isValidPassword('ABCDEF1@'), false)
+  assert.equal(isValidPassword('Abcdefgh'), false)
+  assert.equal(isValidPassword('Abcdef1 '), false)
+  assert.equal(isValidPassword(''), false)
+  assert.equal(isValidPassword(`A${'a'.repeat(69)}1@`), true)
+  assert.equal(isValidPassword(`A${'a'.repeat(70)}1@`), false)
 })

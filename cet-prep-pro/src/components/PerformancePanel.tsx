@@ -91,8 +91,8 @@ export default function PerformancePanel({ onNavigate, mobileNavOpen, onOpenMobi
     datasets: [{
       label: 'Score rate',
       data: valid.map(result => Number((result.score / result.totalMarks * 100).toFixed(1))),
-      borderColor: '#FFC928',
-      backgroundColor: 'rgba(255, 201, 40, 0.16)',
+      borderColor: '#ff634a',
+      backgroundColor: 'rgba(255, 99, 74, 0.14)',
       fill: true,
       tension: 0.35,
       pointRadius: 3,
@@ -103,7 +103,7 @@ export default function PerformancePanel({ onNavigate, mobileNavOpen, onOpenMobi
     datasets: [{
       label: 'Score rate',
       data: subjects.map(subject => subject.percentage === null ? 0 : Number(subject.percentage.toFixed(1))),
-      backgroundColor: ['#FFC928', '#79A7FF', '#73C69A'],
+      backgroundColor: ['#ff634a', '#ff8a78', '#f04e38'],
       borderRadius: 8,
     }],
   }

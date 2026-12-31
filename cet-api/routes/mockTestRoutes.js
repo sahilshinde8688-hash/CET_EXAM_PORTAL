@@ -37,7 +37,12 @@ router.get('/', optionalAuth, requireAdminQuery, apiLimiter, async (req, res) =>
     const assignedTestIds = new Set(assignments
       .filter(assignment => assignment.status === 'active')
       .map(assignment => assignment.mockTestId))
-    return res.json(tests.filter(test => !assignedTestIds.has(test._id)))
+    const now = Date.now()
+    return res.json(tests.filter(test => {
+      const endsAt = test.config?.endsAt ? Date.parse(test.config.endsAt) : Number.NaN
+      return !assignedTestIds.has(test._id)
+        && (!Number.isFinite(endsAt) || endsAt > now)
+    }))
   } catch (err) {
     console.error('Failed to load mock tests:', err)
     res.status(500).json({ success: false, message: 'Failed to load mock tests' })
@@ -64,7 +69,10 @@ router.get('/:id', optionalAuth, requireAdminQuery, apiLimiter, async (req, res)
     const assignedOnly = req.query.admin !== 'true'
       && (await db.getMockTestAssignments()).some(assignment =>
         assignment.status === 'active' && assignment.mockTestId === req.params.id)
-    if (!test || assignedOnly || (test.status !== 'active' && req.query.admin !== 'true')) {
+    const endsAt = test?.config?.endsAt ? Date.parse(test.config.endsAt) : Number.NaN
+    if (!test || assignedOnly
+      || (test.status !== 'active' && req.query.admin !== 'true')
+      || (req.query.admin !== 'true' && Number.isFinite(endsAt) && endsAt <= Date.now())) {
       return res.status(404).json({ success: false, message: 'This mock test is not published or is no longer available.' })
     }
     res.json(test)

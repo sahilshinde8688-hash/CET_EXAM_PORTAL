@@ -371,8 +371,8 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
       <aside className={`sap-sidebar ${mobileNavOpen ? 'sap-sidebar--mobile-open' : ''}`}>
         <div className="sap-sidebar-top">
           <button type="button" className="sap-sidebar-brand" onClick={onHome} aria-label="CETNova home">
-            <span className="sap-brand-mark">C</span>
-            <span className="sap-brand-copy"><strong>CETNova</strong><small>Super Admin</small></span>
+            <img className="sap-brand-logo" src="/logo.png" alt="CETNova" />
+            <span className="sap-brand-copy"><small>Super Admin</small></span>
           </button>
           <button className="sap-collapse-button" type="button" onClick={() => setCollapsed(value => !value)} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
             <ChevronLeft size={16} />
@@ -493,7 +493,7 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
 
               {activeNav === 'admins' && (
                 <section className="sap-panel">
-                  <div className="sap-panel-header sap-admin-header">
+                  <div className="sap-panel-header sap-admin-header sap-admins-panel-header">
                     <div><h2>Administrators</h2><p>{activeCount} active · {lockedCount} suspended</p></div>
                     <button type="button" className="sap-primary-button" onClick={() => setShowCreateAdmin(true)}>Create administrator</button>
                   </div>
@@ -504,7 +504,7 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
                     </div>
                   </div>
                   <div className="sap-table-wrap">
-                    <table className="sap-table">
+                    <table className="sap-table sap-admin-table">
                       <thead><tr><th>Administrator</th><th>Role</th><th>Branch</th><th>Status</th><th>Joined</th><th aria-label="Actions" /></tr></thead>
                       <tbody>
                         {filteredAdmins.map(admin => (

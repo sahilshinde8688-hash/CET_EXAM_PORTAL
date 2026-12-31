@@ -58,7 +58,7 @@ const createFirstAdmin = async () => {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resetEmail)) {
         throw new Error('Enter a valid administrator email address.')
       }
-      const password = await readHiddenPassword('New password (12+ chars, uppercase, lowercase, number, symbol; max 72 UTF-8 bytes): ')
+      const password = await readHiddenPassword('New password (8+ chars, uppercase, lowercase, number, symbol; max 72 UTF-8 bytes): ')
       const confirmation = await readHiddenPassword('Confirm password: ')
       if (password !== confirmation || !isValidAdminPassword(password)) {
         throw new Error(`Passwords must match and meet the administrator policy. ${ADMIN_PASSWORD_POLICY_MESSAGE}`)
@@ -99,7 +99,7 @@ const createFirstAdmin = async () => {
       throw new Error('Enter a name and a valid email address.')
     }
 
-    const password = await readHiddenPassword('Password (12+ chars, uppercase, lowercase, number, symbol; max 72 UTF-8 bytes): ')
+    const password = await readHiddenPassword('Password (8+ chars, uppercase, lowercase, number, symbol; max 72 UTF-8 bytes): ')
     const confirmation = await readHiddenPassword('Confirm password: ')
     if (password !== confirmation || !isValidAdminPassword(password)) {
       throw new Error(`Passwords must match and meet the administrator policy. ${ADMIN_PASSWORD_POLICY_MESSAGE}`)

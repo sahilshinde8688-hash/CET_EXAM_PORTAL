@@ -4,7 +4,7 @@ import {
   CircleHelp, Clock3, Eye, FileSpreadsheet, FileUp, ImagePlus, LoaderCircle,
   Plus, Save, Search, Settings2, Trash2, Upload, X,
 } from 'lucide-react'
-import type { AuthUser, MockTest, Question } from '../lib/api'
+import type { AuthUser, CetTaxonomySubject, MockTest, Question } from '../lib/api'
 import { mockTestAssignmentsAPI, mockTestsAPI, questionsAPI, usersAPI } from '../lib/api'
 import { addQuestionIdsWithinLimit, MAX_TEST_QUESTIONS } from '../lib/mockTestQuestionLimit'
 import { getFixedMarksForSubject, getQuestionMarks } from '../lib/questionMarks'
@@ -50,8 +50,10 @@ type TestConfiguration = {
     marks: number
   }>
   description: string
+  abstract: string
   category: TestCategory
   targetClass: string
+  chapters: string[]
   instructions: string
   thumbnailUrl: string
   startsAt: string
@@ -94,8 +96,12 @@ const QUESTION_TYPES: QuestionType[] = [
   'Assertion and Reason', 'Match the Following', 'Passage-Based Questions', 'Image-Based Questions',
 ]
 const DIFFICULTIES: Question['difficulty'][] = ['Easy', 'Medium', 'Hard']
-const STEPS = ['Basics', 'Configuration', 'Questions', 'Preview', 'Publish']
+const STEPS = ['Basics', 'Questions', 'Timing', 'Students', 'Preview & Publish']
 const createId = () => `section-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+const toDateTimeLocal = (date: Date) => {
+  const offset = date.getTimezoneOffset() * 60_000
+  return new Date(date.getTime() - offset).toISOString().slice(0, 16)
+}
 
 const createSection = (name = 'Section A'): TestSection => ({
   id: createId(),
@@ -119,8 +125,10 @@ const createEmptyForm = (): DraftForm => ({
     revision: 1,
     versions: [],
     description: '',
+    abstract: '',
     category: 'Full Length Mock Test',
     targetClass: '',
+    chapters: [],
     instructions: '',
     thumbnailUrl: '',
     startsAt: '',
@@ -200,8 +208,12 @@ const formFromTest = (test: MockTest, duplicate: boolean): DraftForm => {
           }]
         }),
       description: typeof config.description === 'string' ? config.description : '',
+      abstract: typeof config.abstract === 'string' ? config.abstract : '',
       category,
       targetClass: typeof config.targetClass === 'string' ? config.targetClass : '',
+      chapters: Array.isArray(config.chapters)
+        ? config.chapters.filter((chapter): chapter is string => typeof chapter === 'string')
+        : [],
       instructions: typeof config.instructions === 'string' ? config.instructions : '',
       thumbnailUrl: typeof config.thumbnailUrl === 'string' ? config.thumbnailUrl : '',
       availability: !duplicate && config.availability === 'assigned' ? 'assigned' : 'all',
@@ -227,14 +239,20 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
   const [form, setForm] = useState<DraftForm>(() => initialTest ? formFromTest(initialTest, duplicate) : createEmptyForm())
   const [step, setStep] = useState(0)
   const [questions, setQuestions] = useState<Question[]>([])
+  const [chapterCatalog, setChapterCatalog] = useState<CetTaxonomySubject[]>([])
   const [questionsLoading, setQuestionsLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [savedTestId, setSavedTestId] = useState(() => initialTest && !duplicate ? initialTest._id : '')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
-  const [subjectFilter, setSubjectFilter] = useState('')
+  const [subjectFilter, setSubjectFilter] = useState(() => initialTest?.subject || '')
   const [chapterFilter, setChapterFilter] = useState('')
+  const [selectedChapters, setSelectedChapters] = useState<string[]>(() =>
+    initialTest && isRecord(initialTest.config) && Array.isArray(initialTest.config.chapters)
+      ? initialTest.config.chapters.filter((chapter): chapter is string => typeof chapter === 'string')
+      : [],
+  )
   const [topicFilter, setTopicFilter] = useState('')
   const [difficultyFilter, setDifficultyFilter] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
@@ -291,19 +309,49 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
     const query = search.trim().toLowerCase()
     return (!query || `${question.text} ${question.topic} ${question.chapter || ''} ${question._id}`.toLowerCase().includes(query))
       && (!subjectFilter || question.subject === subjectFilter)
-      && (!chapterFilter || question.chapter === chapterFilter)
+      && (form.config.targetClass !== '11' || question.classLevel === '11')
+      && (form.config.targetClass !== '12' || question.classLevel === '12')
+      && (chapterFilter
+        ? question.chapter === chapterFilter
+        : !selectedChapters.length || selectedChapters.includes(question.chapter || ''))
       && (!topicFilter || question.topic === topicFilter)
       && (!difficultyFilter || question.difficulty === difficultyFilter)
       && (!typeFilter || getQuestionType(question) === typeFilter)
       && (!marksFilter || Number(question.marks) === Number(marksFilter))
-  }), [questions, search, subjectFilter, chapterFilter, topicFilter, difficultyFilter, typeFilter, marksFilter])
+  }), [questions, search, subjectFilter, chapterFilter, selectedChapters, topicFilter, difficultyFilter, typeFilter, marksFilter, form.config.targetClass])
+  const selectedFilteredCount = useMemo(() =>
+    filteredQuestions.filter(question => selectedIds.has(question._id)).length,
+  [filteredQuestions, selectedIds])
   const filteredStudents = useMemo(() => {
     const query = studentSearch.trim().toLowerCase()
+    const targetClass = form.config.targetClass
     return availableStudents.filter(student =>
-      !query || [student.name, student.email, student.mhcetId, student._id, student.id]
-        .some(value => String(value || '').toLowerCase().includes(query)),
+      (targetClass !== '11' || student.classLevel === 'Class 11')
+      && (targetClass !== '12' || student.classLevel === 'Class 12')
+      && (!query || [student.name, student.email, student.mhcetId, student._id, student.id]
+        .some(value => String(value || '').toLowerCase().includes(query))),
     )
-  }, [availableStudents, studentSearch])
+  }, [availableStudents, studentSearch, form.config.targetClass])
+  const availableChapters = useMemo(() => {
+    const normalizedSubject = form.subject.trim().toLowerCase()
+    const taxonomy = chapterCatalog.find(subject =>
+      subject.name.trim().toLowerCase() === normalizedSubject
+      || (normalizedSubject === 'mathematics' && subject.name.trim().toLowerCase() === 'math')
+    )
+    const questionChapters = questions
+      .filter(question => question.subject.trim().toLowerCase() === normalizedSubject)
+      .filter(question => {
+        if (form.config.targetClass === '11') return question.classLevel === '11'
+        if (form.config.targetClass === '12') return question.classLevel === '12'
+        return true
+      })
+      .map(question => question.chapter)
+      .filter((chapter): chapter is string => Boolean(chapter))
+    return [...new Set([
+      ...(taxonomy?.chapters.map(chapter => chapter.name) || []),
+      ...questionChapters,
+    ])]
+  }, [chapterCatalog, questions, form.subject, form.config.targetClass])
 
   const selectedBySubject = useMemo(() => selectedQuestions.reduce<Record<string, number>>((summary, question) => {
     summary[question.subject || 'Other'] = (summary[question.subject || 'Other'] || 0) + 1
@@ -327,6 +375,19 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
   const updateSection = (id: string, updates: Partial<TestSection>) => updateConfig({
     sections: form.config.sections.map(section => section.id === id ? { ...section, ...updates } : section),
   })
+
+  const addChapter = (chapter: string) => {
+    if (!chapter || selectedChapters.includes(chapter)) return
+    setSelectedChapters(previous => [...previous, chapter])
+    setChapterFilter('')
+    setTopicFilter('')
+  }
+
+  const removeChapter = (chapter: string) => {
+    setSelectedChapters(previous => previous.filter(item => item !== chapter))
+    setChapterFilter('')
+    setTopicFilter('')
+  }
 
   useEffect(() => {
     let active = true
@@ -358,6 +419,12 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
   }, [initialQuestionIds, initialTest])
 
   useEffect(() => {
+    questionsAPI.getCetTaxonomy()
+      .then(data => setChapterCatalog(data.subjects))
+      .catch(loadError => setError(loadError instanceof Error ? loadError.message : 'Could not load the chapter list.'))
+  }, [])
+
+  useEffect(() => {
     setPreviewStarted(false)
     setPreviewSubmitted(false)
     setExamQuestionIndex(0)
@@ -367,17 +434,17 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
   }, [step, form.duration])
 
   useEffect(() => {
-    if (step !== 3 || !previewStarted || previewSubmitted || examTimeRemaining <= 0) return
+    if (step !== 4 || !previewStarted || previewSubmitted || examTimeRemaining <= 0) return
     const timer = window.setInterval(() => setExamTimeRemaining(previous => Math.max(0, previous - 1)), 1000)
     return () => window.clearInterval(timer)
   }, [step, previewStarted, previewSubmitted, examTimeRemaining])
 
   useEffect(() => {
-    if (step === 3 && previewStarted && examTimeRemaining === 0) setPreviewSubmitted(true)
+    if (step === 4 && previewStarted && examTimeRemaining === 0) setPreviewSubmitted(true)
   }, [step, previewStarted, examTimeRemaining])
 
   useEffect(() => {
-    if (step !== 4 || form.config.availability !== 'assigned' || studentsLoaded) return
+    if (step !== 3 || studentsLoaded) return
     let active = true
     setStudentsLoading(true)
     setStudentsLoadError('')
@@ -403,7 +470,7 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
         }
       })
     return () => { active = false }
-  }, [step, form.config.availability, studentsLoaded])
+  }, [step, studentsLoaded])
 
   const assignQuestion = (question: Question) => {
     if (!currentSection || selectedIds.has(question._id)) return
@@ -427,9 +494,11 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
   const selectFilteredQuestions = (selected: boolean) => {
     if (!currentSection) return
     if (!selected) {
-      const ids = filteredQuestions.filter(question => !selectedIds.has(question._id)).map(question => question._id)
+      const ids = new Set(filteredQuestions
+        .filter(question => selectedIds.has(question._id))
+        .map(question => question._id))
       updateSection(currentSection.id, {
-        questionIds: currentSection.questionIds.filter(id => !ids.includes(id)),
+        questionIds: currentSection.questionIds.filter(id => !ids.has(id)),
       })
       return
     }
@@ -638,21 +707,18 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
   const validateStep = () => {
     if (step === 0) {
       if (!form.title.trim() || !form.subject.trim()) return 'Enter a test title and choose a subject.'
+      if (!form.config.targetClass) return 'Choose Class 11, Class 12 or both classes.'
       if (!form.config.category || !form.examinationType) return 'Choose a test category and examination type.'
     }
     if (step === 1) {
+      if (totalQuestions < 1) return 'Add at least one question before continuing.'
+    }
+    if (step === 2) {
       if (!Number.isInteger(form.duration) || form.duration < 1) return 'Duration must be a whole number greater than zero.'
       if (!Number.isInteger(form.maxAttempts) || form.maxAttempts < 1) return 'Maximum attempts must be at least one.'
       if (form.config.startsAt && form.config.endsAt
         && new Date(form.config.endsAt).getTime() <= new Date(form.config.startsAt).getTime()) {
         return 'The end date must be later than the start date.'
-      }
-    }
-    if (step === 2) {
-      if (!form.config.sections.length) return 'Add at least one section.'
-      if (form.config.sections.some(section => !section.name.trim())) return 'Give every section a name.'
-      if (form.config.sections.some(section => section.positiveMarks <= 0 || section.negativeMarks < 0)) {
-        return 'Section marks must be positive and negative marks cannot be below zero.'
       }
     }
     setError('')
@@ -677,12 +743,12 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
       return
     }
     if (configuredQuestionCount > MAX_TEST_QUESTIONS || totalQuestions > MAX_TEST_QUESTIONS) {
-      setStep(2)
+      setStep(1)
       setError(`A test can contain no more than ${MAX_TEST_QUESTIONS} questions.`)
       return
     }
     if (status !== 'draft' && totalQuestions < 1) {
-      setStep(2)
+      setStep(1)
       setError('Add at least one question before publishing or scheduling.')
       return
     }
@@ -699,45 +765,49 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
       return
     }
     if (!Number.isInteger(form.duration) || form.duration < 1 || !Number.isInteger(form.maxAttempts) || form.maxAttempts < 1) {
-      setStep(1)
+      setStep(2)
       setError('Set a valid duration and maximum attempt count.')
       return
     }
     if (status === 'scheduled') {
       if (!form.config.startsAt || new Date(form.config.startsAt).getTime() <= Date.now()) {
-        setStep(1)
+        setStep(2)
         setError('Choose a future start date and time for a scheduled test.')
         return
       }
       if (form.config.endsAt && new Date(form.config.endsAt).getTime() <= new Date(form.config.startsAt).getTime()) {
-        setStep(1)
+        setStep(2)
         setError('The test end date must be later than its start date.')
         return
       }
     }
     if (status === 'active' && form.config.startsAt && new Date(form.config.startsAt).getTime() > Date.now()) {
-      setStep(1)
+      setStep(2)
       setError('This test has a future start time. Use Schedule for later or clear the start date to publish now.')
       return
     }
     const assignmentStart = form.config.startsAt ? new Date(form.config.startsAt) : new Date()
+    const defaultEnd = new Date(assignmentStart.getTime() + 7 * 60 * 60 * 1000)
     const assignmentEnd = form.config.endsAt
       ? new Date(form.config.endsAt)
-      : new Date(assignmentStart.getTime() + 365 * 24 * 60 * 60 * 1000)
+      : defaultEnd
     if (assignToSelectedStudents && (
       !Number.isFinite(assignmentStart.getTime())
       || !Number.isFinite(assignmentEnd.getTime())
       || assignmentStart >= assignmentEnd
       || assignmentEnd.getTime() <= Date.now()
     )) {
-      setStep(1)
+      setStep(2)
       setError('Set a valid assignment end date later than the start date.')
       return
     }
     setSaving(true)
     try {
+      const effectiveEnd = form.config.endsAt || (status !== 'draft' ? toDateTimeLocal(defaultEnd) : '')
       const savedConfig: TestConfiguration = {
         ...form.config,
+        chapters: selectedChapters,
+        endsAt: effectiveEnd,
         revision: savedTestId ? form.config.revision + 1 : form.config.revision,
         versions: savedTestId
           ? [...form.config.versions, {
@@ -819,6 +889,10 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
       <label className="ctw-field ctw-field--wide">Description
         <textarea value={form.config.description} rows={3} onChange={event => updateConfig({ description: event.target.value })} placeholder="Set expectations and context for students" />
       </label>
+      <label className="ctw-field ctw-field--wide">Abstract / summary <small>(optional)</small>
+        <textarea value={form.config.abstract} rows={2} maxLength={320} onChange={event => updateConfig({ abstract: event.target.value })} placeholder="Write a short summary of what this mock test covers" />
+        <small>{form.config.abstract.length}/320 characters</small>
+      </label>
       <label className="ctw-field">Test category
         <select value={form.config.category} onChange={event => updateConfig({ category: event.target.value as TestCategory })}>
           {CATEGORIES.map(category => <option key={category}>{category}</option>)}
@@ -829,18 +903,42 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
           {EXAMINATIONS.map(exam => <option key={exam}>{exam}</option>)}
         </select>
       </label>
-      <label className="ctw-field">Target class
+      <label className="ctw-field">Target class <span aria-hidden="true">*</span>
         <select value={form.config.targetClass} onChange={event => updateConfig({ targetClass: event.target.value })}>
-          <option value="">All classes</option><option>11</option><option>12</option><option>11 &amp; 12</option>
+          <option value="">Select class</option><option value="11">Class 11</option><option value="12">Class 12</option><option value="11 &amp; 12">Class 11 &amp; 12</option>
         </select>
       </label>
       <label className="ctw-field">Subject <span aria-hidden="true">*</span>
-        <select value={form.subject} onChange={event => updateForm({ subject: event.target.value })}>
+        <select value={form.subject} onChange={event => {
+          updateForm({ subject: event.target.value })
+          setSubjectFilter(event.target.value)
+          setChapterFilter('')
+          setSelectedChapters([])
+        }}>
           <option value="">Select a subject</option>
           {[...new Set([...questions.map(question => question.subject), 'Physics', 'Chemistry', 'Mathematics', 'Biology'])].filter(Boolean).map(subject => <option key={subject}>{subject}</option>)}
           <option>Mixed</option>
         </select>
       </label>
+      <div className="ctw-field ctw-field--wide">
+        <span>Chapter(s) <small>(select one or more)</small></span>
+        <div className="ctw-chapter-picker">
+          {selectedChapters.length ? selectedChapters.map(chapter =>
+            <span className="ctw-chapter-chip" key={chapter}>{chapter}<button type="button" aria-label={`Remove ${chapter}`} onClick={() => removeChapter(chapter)}><X size={13} /></button></span>,
+          ) : <small className="ctw-chapter-empty">No chapters selected. All chapters will be available.</small>}
+          <select
+            aria-label="Add chapter"
+            value=""
+            disabled={!form.subject}
+            onChange={event => addChapter(event.target.value)}
+          >
+            <option value="">Add a chapter...</option>
+            {availableChapters.filter(chapter => !selectedChapters.includes(chapter)).map(chapter =>
+              <option key={chapter}>{chapter}</option>,
+            )}
+          </select>
+        </div>
+      </div>
       <label className="ctw-field">Difficulty
         <select value={form.difficulty} onChange={event => updateForm({ difficulty: event.target.value as Question['difficulty'] })}>
           {DIFFICULTIES.map(difficulty => <option key={difficulty}>{difficulty}</option>)}
@@ -903,20 +1001,32 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
           <>
             <div className="ctw-filter-grid">
               <label className="ctw-search"><Search size={16} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search questions, topics or IDs" /></label>
-              <select aria-label="Filter by subject" value={subjectFilter} onChange={event => { setSubjectFilter(event.target.value); setChapterFilter(''); setTopicFilter('') }}>
-                <option value="">All subjects</option>{[...new Set(questions.map(question => question.subject).filter(Boolean))].map(subject => <option key={subject}>{subject}</option>)}
+              <select aria-label="Filter by subject" value={form.subject} disabled>
+                <option value={form.subject}>{form.subject}</option>
               </select>
               <select aria-label="Filter by chapter" value={chapterFilter} onChange={event => { setChapterFilter(event.target.value); setTopicFilter('') }}>
-                <option value="">All chapters</option>{[...new Set(questions.filter(question => !subjectFilter || question.subject === subjectFilter).map(question => question.chapter).filter(Boolean))].map(chapter => <option key={chapter}>{chapter}</option>)}
+                <option value="">{selectedChapters.length ? 'All selected chapters' : 'All chapters'}</option>
+                {(selectedChapters.length ? selectedChapters : availableChapters).map(chapter => <option key={chapter}>{chapter}</option>)}
               </select>
               <select aria-label="Filter by topic" value={topicFilter} onChange={event => setTopicFilter(event.target.value)}>
-                <option value="">All topics</option>{[...new Set(questions.filter(question => (!subjectFilter || question.subject === subjectFilter) && (!chapterFilter || question.chapter === chapterFilter)).map(question => question.topic).filter(Boolean))].map(topic => <option key={topic}>{topic}</option>)}
+                <option value="">All topics</option>{[...new Set(questions.filter(question =>
+                  (!subjectFilter || question.subject === subjectFilter)
+                  && (chapterFilter
+                    ? question.chapter === chapterFilter
+                    : !selectedChapters.length || selectedChapters.includes(question.chapter || '')),
+                ).map(question => question.topic).filter(Boolean))].map(topic => <option key={topic}>{topic}</option>)}
               </select>
               <select aria-label="Filter by difficulty" value={difficultyFilter} onChange={event => setDifficultyFilter(event.target.value)}><option value="">All difficulties</option>{DIFFICULTIES.map(value => <option key={value}>{value}</option>)}</select>
               <select aria-label="Filter by type" value={typeFilter} onChange={event => setTypeFilter(event.target.value)}><option value="">All types</option>{QUESTION_TYPES.map(value => <option key={value}>{value}</option>)}</select>
               <select aria-label="Filter by marks" value={marksFilter} onChange={event => setMarksFilter(event.target.value)}><option value="">Any marks</option>{[1, 2, 3, 4, 5, 6].map(value => <option key={value} value={value}>{value} marks</option>)}</select>
             </div>
-            <div className="ctw-selection-toolbar"><span>{filteredQuestions.length} questions · {configuredQuestionCount}/{MAX_TEST_QUESTIONS} in this test</span><button type="button" className="ctw-text-button" disabled={!filteredQuestions.length || configuredQuestionCount >= MAX_TEST_QUESTIONS} onClick={() => selectFilteredQuestions(true)}>Select all filtered</button></div>
+            <div className="ctw-selection-toolbar">
+              <span>{filteredQuestions.length} questions · {selectedFilteredCount} selected in filter · {configuredQuestionCount}/{MAX_TEST_QUESTIONS} in this test</span>
+              <div className="ctw-selection-actions">
+                <button type="button" className="ctw-text-button" disabled={!filteredQuestions.length || configuredQuestionCount >= MAX_TEST_QUESTIONS} onClick={() => selectFilteredQuestions(true)}>Select all filtered</button>
+                <button type="button" className="ctw-text-button ctw-text-button--muted" disabled={!selectedFilteredCount} onClick={() => selectFilteredQuestions(false)}>Unselect all filtered</button>
+              </div>
+            </div>
             {questionsLoading ? <div className="ctw-empty"><LoaderCircle className="ctw-spin" />Loading the active question bank…</div>
               : filteredQuestions.length ? <div className="ctw-question-list">
                 {filteredQuestions.map(question => {
@@ -1049,6 +1159,36 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
     </div>
   )
 
+  const renderStudents = () => (
+    <div className="ctw-student-picker">
+      <header className="ctw-student-picker-header">
+        <div><h4>{form.config.targetClass === '11' ? 'Class 11 students' : form.config.targetClass === '12' ? 'Class 12 students' : 'Approved students'}</h4><p>{form.config.targetClass === '11' || form.config.targetClass === '12' ? `Showing students assigned to ${form.config.targetClass === '11' ? 'Class 11' : 'Class 12'}.` : 'Showing all approved students.'}</p></div>
+        <strong>{filteredStudents.length} shown · {selectedStudentIds.length} selected</strong>
+      </header>
+      <div className="ctw-student-picker-tools">
+        <input type="search" value={studentSearch} onChange={event => setStudentSearch(event.target.value)} placeholder="Search by name, email or student ID" aria-label="Search students" />
+        <button type="button" className="ctw-button ctw-button--subtle" disabled={studentsLoading || !filteredStudents.length} onClick={() => setSelectedStudentIds(current => [...new Set([...current, ...filteredStudents.map(student => String(student.id || student._id))])])}>Select shown</button>
+        <button type="button" className="ctw-button ctw-button--subtle" disabled={studentsLoading || !selectedStudentIds.length} onClick={() => setSelectedStudentIds([])}>Clear selected</button>
+      </div>
+      {studentsLoadError && <p className="ctw-student-picker-error" role="alert">{studentsLoadError}</p>}
+      <div className="ctw-student-picker-list" aria-label="Available students">
+        {studentsLoading ? <p className="ctw-student-picker-empty">Loading approved students…</p>
+          : studentsLoadError ? <p className="ctw-student-picker-empty">Reload the student list to try again.</p>
+          : !availableStudents.length ? <p className="ctw-student-picker-empty">No approved students are available.</p>
+          : !filteredStudents.length ? <p className="ctw-student-picker-empty">No students match this class and search.</p>
+          : filteredStudents.map(student => {
+            const studentId = String(student.id || student._id)
+            const selected = selectedStudentIds.includes(studentId)
+            return <label className="ctw-student-picker-row" key={studentId}>
+              <input type="checkbox" checked={selected} onChange={() => setSelectedStudentIds(current => selected ? current.filter(id => id !== studentId) : [...current, studentId])} />
+              <span><strong>{student.name}</strong><small>{student.email}{student.mhcetId ? ` · ID: ${student.mhcetId}` : ''}</small></span>
+              <small>{student.classLevel || 'Class not set'}{student.branch ? ` · ${student.branch}` : ''}</small>
+            </label>
+          })}
+      </div>
+    </div>
+  )
+
   const renderPublish = () => (
     <div className="ctw-publish">
       <div className="ctw-publish-intro">
@@ -1151,7 +1291,7 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
         <div><small>Test · Version {form.config.revision}</small><strong>{form.title || 'Untitled test'}</strong><span>{form.config.category} · {form.examinationType}</span></div>
         <div><small>Questions &amp; marks</small><strong>{totalQuestions} questions · {totalMarks} marks</strong><span>{form.config.sections.length} section{form.config.sections.length === 1 ? '' : 's'}</span></div>
         <div><small>Duration</small><strong>{form.duration} minutes</strong><span>{form.maxAttempts} attempt{form.maxAttempts === 1 ? '' : 's'}</span></div>
-        <div><small>Schedule</small><strong>{form.config.startsAt ? formatDate(form.config.startsAt) : 'Available immediately'}</strong><span>{form.config.endsAt ? `Closes ${formatDate(form.config.endsAt)}` : 'No closing date'}</span></div>
+        <div><small>Schedule</small><strong>{form.config.startsAt ? formatDate(form.config.startsAt) : 'Available immediately'}</strong><span>{form.config.endsAt ? `Closes ${formatDate(form.config.endsAt)}` : 'Closes 7 hours after start'}</span></div>
         <div><small>Target students</small><strong>{form.config.targetClass ? `Class ${form.config.targetClass}` : 'All eligible students'}</strong><span>{form.config.availability === 'assigned' ? `${selectedStudentIds.length} selected student${selectedStudentIds.length === 1 ? '' : 's'}` : 'Open to all students'}</span></div>
         <div className="ctw-publish-sections"><small>Sections</small>{form.config.sections.map(section => <span key={section.id}><strong>{section.name}</strong> · {section.subject || 'Mixed subject'} · {section.questionIds.length} questions · {getSectionMarks(section)} marks</span>)}</div>
       </div>
@@ -1163,14 +1303,20 @@ export default function CreateTestWizard({ onClose, onSaved, initialQuestionIds 
     </div>
   )
 
-  const stepContent = [renderBasics, renderConfiguration, renderQuestions, renderPreview, renderPublish][step]()
+  const renderPreviewAndPublish = () => (
+    <>
+      {renderPreview()}
+      {renderPublish()}
+    </>
+  )
+  const stepContent = [renderBasics, renderQuestions, renderConfiguration, renderStudents, renderPreviewAndPublish][step]()
 
   return (
     <div className="ctw-overlay">
       <section className="ctw-dialog" aria-labelledby="ctw-title">
         <header className="ctw-header"><div><span className="ctw-eyebrow">CETNova · EXAM BUILDER</span><h1 id="ctw-title">Create a test</h1></div><div className="ctw-header-actions"><button type="button" className="ctw-icon-button" aria-label="Close test builder" disabled={saving} onClick={onClose}><X size={20} /></button></div></header>
         <div className="ctw-stepper" aria-label="Test creation progress">{STEPS.map((label, index) => <button type="button" key={label} className={`ctw-step${step === index ? ' is-active' : ''}${step > index ? ' is-complete' : ''}`} onClick={() => { if (index < step) setStep(index); else if (index === step + 1) goNext() }}><span>{step > index ? <Check size={14} /> : index + 1}</span><small>{label}</small></button>)}</div>
-        <main className="ctw-main"><div className="ctw-content"><div className="ctw-step-heading"><span>STEP {step + 1} OF {STEPS.length} · VERSION {form.config.revision}</span><h2>{STEPS[step]}</h2><p>{['Name your test and set its basic details.', 'Set timing, marking and the student experience.', 'Choose questions for your test.', 'See the configured experience before publishing.', 'Confirm test details and choose how to release it.'][step]}</p></div>
+        <main className="ctw-main"><div className="ctw-content"><div className="ctw-step-heading"><span>STEP {step + 1} OF {STEPS.length} · VERSION {form.config.revision}</span><h2>{STEPS[step]}</h2><p>{['Name the test, choose subject and class, then see its chapters.', 'Choose chapter, topic and questions for the selected subject.', 'Set the exam timing and end window.', 'Review and select the students who should see the test.', 'Preview the exam, review settings and publish.'][step]}</p></div>
           {error && <div className="ctw-alert ctw-alert--error" role="alert">{error}</div>}
           {notice && !error && <div className="ctw-alert ctw-alert--success" role="status">{notice}</div>}
           {stepContent}

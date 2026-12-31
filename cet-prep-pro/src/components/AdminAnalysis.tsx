@@ -1,7 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Lottie } from 'lottie-react'
-import leaderboardAnimation from '../../../leaderboard.json'
 import {
   mockTestsAPI,
   questionsAPI,
@@ -423,7 +421,7 @@ export default function AdminAnalysis() {
       {tab === 'subjects' && <DataTable title="Subject and chapter analysis" subtitle="Subject metrics are computed from stored subject-wise result snapshots." headers={['Subject', 'Attempts', 'Average %', 'Accuracy', 'Correct', 'Questions', 'Avg time']} rows={subjectMetrics.map(subject => [subject.subject, subject.attempts, `${subject.score.toFixed(1)}%`, `${subject.accuracy}%`, subject.correct, subject.questions, `${Math.round(subject.time / 60)}m`])} empty="No subject data is available in the selected range." />}
       {tab === 'questions' && <DataTable title="Question analysis" subtitle="Question attempts and selected option distribution from stored answer snapshots." headers={['Question ID', 'Attempts', 'Most selected option', 'Option distribution']} rows={questionMetrics.map(question => { const option = question.optionCounts.indexOf(Math.max(...question.optionCounts)); return [question.id, question.attempts, option >= 0 ? `Option ${option + 1}` : '-', question.optionCounts.map((count, index) => `${index + 1}:${count || 0}`).join('  ')] })} empty="No answer-level snapshots are stored for the selected attempts." />}
       {tab === 'leaderboard' && <>
-        <LeaderboardShowcase students={studentMetrics.slice(0, 6)} />
+        <LeaderboardShowcase students={studentMetrics} />
         <DataTable title="Overall leaderboard" subtitle="Ranked by average score across the selected attempts." headers={['Rank', 'Student', 'Attempts', 'Average score', 'Best score', 'Accuracy', 'Percentile']} rows={studentMetrics.map((student, index) => { const bestResult = filteredResults.filter(result => getStudentId(result) === student.id).sort((a, b) => asNumber(b.score) - asNumber(a.score))[0]; return [index + 1, student.name, student.attempts, student.average.toFixed(1), student.best, `${student.accuracy}%`, bestResult?.percentile ? `${asNumber(bestResult.percentile).toFixed(1)}%` : '-'] })} empty="No leaderboard data is available." />
       </>}
       {tab === 'reports' && <div className="aa-report-panel"><div><p className="aa-kicker">Export center</p><h2>Build a filtered report</h2><p>Current filters include {filteredResults.length} attempts, {studentMetrics.length} students, and {subjectMetrics.length} subjects. Use the Export menu above to download CSV or print this filtered view.</p></div></div>}
@@ -433,14 +431,109 @@ export default function AdminAnalysis() {
 }
 
 function LeaderboardShowcase({ students }: { students: StudentMetric[] }) {
-  const podium = [students[1], students[0], students[2]]
+  const [search, setSearch] = useState('')
+  const [selectedStudent, setSelectedStudent] = useState<StudentMetric | null>(null)
+  const [replayKey, setReplayKey] = useState(0)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const podium = [
+    { student: students[1], rank: 2 },
+    { student: students[0], rank: 1 },
+    { student: students[2], rank: 3 },
+  ]
+  const remainingStudents = students.slice(3)
+  const filteredStudents = remainingStudents.filter(student =>
+    student.name.toLowerCase().includes(search.trim().toLowerCase()),
+  )
+  const maximumAverage = Math.max(...students.map(student => student.average), 1)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    if (selectedStudent && !dialog.open) dialog.showModal()
+    else if (!selectedStudent && dialog.open) dialog.close()
+  }, [selectedStudent])
+
+  const studentRank = selectedStudent
+    ? students.findIndex(student => student.id === selectedStudent.id) + 1
+    : 0
+  const studentAbove = studentRank > 1 ? students[studentRank - 2] : null
+
   return <section className="aa-leaderboard-showcase">
-    <div className="aa-leaderboard-heading"><div><p className="aa-kicker">Top performers</p><h2>Leaderboard spotlight</h2><p>Celebrating the strongest average scores in the selected period.</p></div><div className="aa-leaderboard-feature"><span className="aa-leaderboard-season"><span className="material-symbols-outlined">emoji_events</span>Live rankings</span><div className="aa-leaderboard-animation" aria-hidden="true"><Lottie src={leaderboardAnimation} loop autoplay renderer="svg" /></div></div></div>
-    <div className="aa-podium">{podium.map((student, index) => student ? <div key={student.id} className={`aa-podium-place aa-podium-place--${index === 1 ? 'first' : index === 0 ? 'second' : 'third'}`}>
-      <div className="aa-podium-avatar">{student.name.trim().charAt(0).toUpperCase() || 'S'}</div>
-      <strong>{student.name}</strong><span>{student.attempts} test{student.attempts === 1 ? '' : 's'} · {student.accuracy}% accuracy</span><b>{student.average.toFixed(1)} avg</b><div className="aa-podium-column"><span>{index === 1 ? '1' : index === 0 ? '2' : '3'}</span></div>
-    </div> : <div key={index} className="aa-podium-place aa-podium-place--empty"><div className="aa-podium-column"><span>-</span></div></div>)}</div>
-    <div className="aa-leaderboard-list">{students.slice(3).map((student, index) => <div key={student.id}><span className="aa-list-rank">{index + 4}</span><span className="aa-list-avatar">{student.name.trim().charAt(0).toUpperCase() || 'S'}</span><strong>{student.name}</strong><span>{student.attempts} attempts</span><b>{student.average.toFixed(1)} avg</b></div>)}</div>
+    <div className="aa-leaderboard-stage">
+      <div className="aa-leaderboard-heading">
+        <div>
+          <p className="aa-kicker">Top performers</p>
+          <h2><span className="material-symbols-outlined" aria-hidden="true">emoji_events</span>Leaderboard spotlight</h2>
+          <p>The strongest average scores in the selected period.</p>
+        </div>
+        <button className="aa-leaderboard-replay" type="button" onClick={() => setReplayKey(value => value + 1)}>
+          <span className="material-symbols-outlined" aria-hidden="true">replay</span>Replay
+        </button>
+      </div>
+      {students.length > 0 ? <div className="aa-podium" key={replayKey}>
+        {podium.map(({ student, rank }) => student ? <article key={student.id} className={`aa-podium-place aa-podium-place--rank-${rank}`}>
+          <button className="aa-podium-avatar" type="button" aria-label={`Show details for ${student.name}`} onClick={() => setSelectedStudent(student)}>
+            {rank === 1 && <span className="aa-podium-crown material-symbols-outlined" aria-hidden="true">workspace_premium</span>}
+            {student.name.trim().charAt(0).toUpperCase() || 'S'}
+            <span className="aa-podium-medal" aria-hidden="true">{rank}</span>
+          </button>
+          <strong title={student.name}>{student.name}</strong>
+          <span>{student.attempts} test{student.attempts === 1 ? '' : 's'} · {student.accuracy}% accuracy</span>
+          <b>{student.average.toFixed(1)} <small>avg</small></b>
+          <div className="aa-podium-column" aria-label={`Rank ${rank}`}><span>{rank}</span></div>
+        </article> : <div key={`empty-${rank}`} className={`aa-podium-place aa-podium-place--rank-${rank} aa-podium-place--empty`} aria-hidden="true">
+          <div className="aa-podium-column"><span>{rank}</span></div>
+        </div>)}
+      </div> : <div className="aa-leaderboard-empty">No students have attempts in this period yet.</div>}
+    </div>
+    <div className="aa-leaderboard-tools">
+      <label>
+        <span className="material-symbols-outlined" aria-hidden="true">search</span>
+        <span className="aa-sr-only">Search leaderboard students</span>
+        <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search students" />
+      </label>
+    </div>
+    {remainingStudents.length > 0 && <ol className="aa-leaderboard-list">
+      {filteredStudents.map(student => {
+        const rank = students.findIndex(item => item.id === student.id) + 1
+        const progress = Math.max(0, Math.min(100, (student.average / maximumAverage) * 100))
+        return <li key={student.id}>
+          <button className="aa-leaderboard-row" type="button" onClick={() => setSelectedStudent(student)} aria-label={`Rank ${rank}, ${student.name}, ${student.average.toFixed(1)} average, ${student.attempts} attempts`}>
+            <span className="aa-list-rank">{rank}</span>
+            <span className="aa-list-avatar">{student.name.trim().charAt(0).toUpperCase() || 'S'}</span>
+            <span className="aa-leaderboard-row-main">
+              <strong>{student.name}</strong>
+              <span className="aa-leaderboard-bar" aria-hidden="true"><i style={{ width: `${progress}%` }} /></span>
+            </span>
+            <span className="aa-list-attempts">{student.attempts} attempt{student.attempts === 1 ? '' : 's'}</span>
+            <b className="aa-list-score">{student.average.toFixed(1)} <small>avg</small></b>
+          </button>
+        </li>
+      })}
+      {!filteredStudents.length && <li className="aa-leaderboard-empty">No students match “{search.trim()}”.</li>}
+    </ol>}
+    <dialog
+      ref={dialogRef}
+      className="aa-leaderboard-dialog"
+      aria-labelledby="aa-leaderboard-dialog-title"
+      onClose={() => setSelectedStudent(null)}
+      onClick={event => {
+        if (event.target === event.currentTarget) setSelectedStudent(null)
+      }}
+    >
+      {selectedStudent && <>
+        <button className="aa-leaderboard-dialog-close" type="button" aria-label="Close student details" onClick={() => setSelectedStudent(null)}>
+          <span className="material-symbols-outlined" aria-hidden="true">close</span>
+        </button>
+        <span className="aa-leaderboard-dialog-rank">Rank {studentRank} of {students.length}</span>
+        <h3 id="aa-leaderboard-dialog-title">{selectedStudent.name}</h3>
+        <p><strong>{selectedStudent.average.toFixed(1)}</strong> average score across {selectedStudent.attempts} attempt{selectedStudent.attempts === 1 ? '' : 's'}.</p>
+        <p>Best score: <strong>{selectedStudent.best}</strong> · Accuracy: <strong>{selectedStudent.accuracy}%</strong></p>
+        <p>{studentAbove
+          ? `${(studentAbove.average - selectedStudent.average).toFixed(1)} points behind rank ${studentRank - 1}.`
+          : 'Leading the leaderboard.'}</p>
+      </>}
+    </dialog>
   </section>
 }
 

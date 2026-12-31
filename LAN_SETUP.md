@@ -13,6 +13,8 @@ cd cet-api
 npm run dev
 ```
 
+`npm run dev` starts the API without an automatic restart watcher, so it remains stable until you stop it or a source/runtime error exits the process. Use `npm run dev:watch` only when you intentionally want Node to restart after source-file changes.
+
 The API uses `PORT` from `cet-api/.env`, or defaults to `5000`. It listens on `0.0.0.0`; if the selected port is busy, it retries on the next port and reports the effective port. If that happens, set `PORT` in `cet-api/.env` to a free port and set `VITE_API_URL` in `cet-prep-pro/.env.lan` to `http://localhost:<port>`, then restart both servers.
 
 Terminal 2, start the frontend:

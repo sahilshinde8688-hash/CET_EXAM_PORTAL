@@ -31,7 +31,7 @@ const {
   verifyAdminSecondFactor,
   verifyAdminMfaChallenge,
 } = require('../services/adminMfaService')
-const { hashOpaqueToken, isValidAdminPassword } = require('../utils/adminMfa')
+const { hashOpaqueToken, isValidAdminPassword, isValidPassword, PASSWORD_POLICY_MESSAGE } = require('../utils/adminMfa')
 const { isSuperAdminUser } = require('../utils/adminRoles')
 
 const getUserPayload = (user) => ({
@@ -288,8 +288,8 @@ router.post('/setup-password', validateCsrfToken, passwordResetLimiter, async (r
     return res.status(400).json({ success: false, message: 'The account setup link is invalid or expired. Ask your administrator to send a new one.' })
   }
   const normalizedPassword = password.trim()
-  if (normalizedPassword.length < 8 || Buffer.byteLength(normalizedPassword, 'utf8') > 72) {
-    return res.status(400).json({ success: false, message: 'Choose a password between 8 and 72 UTF-8 bytes.' })
+  if (!isValidPassword(normalizedPassword)) {
+    return res.status(400).json({ success: false, message: PASSWORD_POLICY_MESSAGE })
   }
 
   try {

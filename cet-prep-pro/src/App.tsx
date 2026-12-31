@@ -732,7 +732,7 @@ export default function App() {
         </div>
       )}
     </Suspense>
-    {showSessionWarning && page !== 'signin' && (
+    {showSessionWarning && page !== 'signin' && session.get()?.role !== 'student' && (
       <div className="session-inactivity-overlay" role="presentation">
         <section className="session-inactivity-dialog" role="dialog" aria-modal="true" aria-labelledby="session-inactivity-title">
           <div className="session-inactivity-icon" aria-hidden="true">!</div>

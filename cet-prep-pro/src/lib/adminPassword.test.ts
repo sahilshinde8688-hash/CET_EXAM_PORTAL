@@ -1,19 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { isAdminPasswordValid } from './adminPassword'
+import { isAdminPasswordValid, isPasswordValid } from './adminPassword'
 
-describe('admin password policy', () => {
-  it('requires 12 characters with mixed case, a number, and a symbol', () => {
-    expect(isAdminPasswordValid('Abcdefghijk1@')).toBe(true)
-    expect(isAdminPasswordValid('Abcdefghijk@')).toBe(false)
-    expect(isAdminPasswordValid('abcdefghijk1@')).toBe(false)
-    expect(isAdminPasswordValid('ABCDEFGHIJK1@')).toBe(false)
-    expect(isAdminPasswordValid('Abcdefghijk1')).toBe(false)
-    expect(isAdminPasswordValid('Abcdefg1@')).toBe(false)
+describe('password policy', () => {
+  it('requires at least 8 characters with mixed case, a number, and a symbol', () => {
+    expect(isPasswordValid('Abcdef1@')).toBe(true)
+    expect(isAdminPasswordValid('Abcdef1@')).toBe(true)
+    expect(isPasswordValid('Abcde1@')).toBe(false)
+    expect(isPasswordValid('Abcdefgh1@')).toBe(true)
+    expect(isPasswordValid('abcdef1@')).toBe(false)
+    expect(isPasswordValid('ABCDEF1@')).toBe(false)
+    expect(isPasswordValid('Abcdefgh')).toBe(false)
+    expect(isPasswordValid('Abcdef1 ')).toBe(false)
   })
 
   it('enforces bcrypt’s 72-byte limit', () => {
-    expect(isAdminPasswordValid(`Abcdefghijk1@${'a'.repeat(59)}`)).toBe(true)
-    expect(isAdminPasswordValid(`Abcdefghijk1@${'a'.repeat(60)}`)).toBe(false)
-    expect(isAdminPasswordValid(`Abcdefghijk1@${'é'.repeat(30)}`)).toBe(false)
+    expect(isPasswordValid(`A${'a'.repeat(69)}1@`)).toBe(true)
+    expect(isPasswordValid(`A${'a'.repeat(70)}1@`)).toBe(false)
   })
 })

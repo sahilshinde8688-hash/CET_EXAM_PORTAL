@@ -5,7 +5,7 @@
 - Application identity is matched by Supabase Auth UUID, never email alone.
 - Student, teacher, and administrator MFA setup is mandatory before session issuance.
 - The MFA setup skip endpoint and frontend skip control were removed.
-- Administrator passwords require 12 characters, uppercase, lowercase, number, and symbol.
+- New passwords require at least 8 characters, including uppercase, lowercase, number, and symbol.
 - Server-side session validation and MFA verification remain required.
 - Password hashes, MFA secrets, backup codes, and refresh tokens are not exposed to browser storage.
 

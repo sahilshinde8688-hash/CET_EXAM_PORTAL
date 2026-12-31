@@ -18,9 +18,16 @@ type TabType = 'all' | 'active' | 'scheduled' | 'draft'
 type AdminMockTestsProps = {
   initialQuestionIds?: string[]
   onInitialQuestionSelectionConsumed?: () => void
+  openCreateWizard?: boolean
+  onCreateWizardOpened?: () => void
 }
 
-export default function AdminMockTests({ initialQuestionIds = [], onInitialQuestionSelectionConsumed }: AdminMockTestsProps) {
+export default function AdminMockTests({
+  initialQuestionIds = [],
+  onInitialQuestionSelectionConsumed,
+  openCreateWizard = false,
+  onCreateWizardOpened,
+}: AdminMockTestsProps) {
   const [mockTests, setMockTests] = useState<MockTest[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -594,6 +601,15 @@ export default function AdminMockTests({ initialQuestionIds = [], onInitialQuest
     setShowCreateWizard(true)
     onInitialQuestionSelectionConsumed?.()
   }, [initialQuestionIdsKey, onInitialQuestionSelectionConsumed])
+
+  useEffect(() => {
+    if (!openCreateWizard) return
+    setWizardQuestionIds([])
+    setWizardTest(null)
+    setDuplicateWizard(false)
+    setShowCreateWizard(true)
+    onCreateWizardOpened?.()
+  }, [openCreateWizard, onCreateWizardOpened])
 
   const filtered = mockTests.filter(test => {
     const matchesTab = activeTab === 'all' || test.status === activeTab

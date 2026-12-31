@@ -142,22 +142,11 @@
   font-variation-settings: 'FILL' 1;
 }
 .adb-brand-logo {
-  width: 40px;
-  height: 40px;
+  display: block;
+  width: 126px;
+  max-width: 100%;
+  height: auto;
   object-fit: contain;
-  background: color-mix(in srgb, var(--db-card, var(--color-surface)) 94%, var(--db-red, var(--color-primary)) 6%);
-  border-radius: 12px;
-  padding: 3px;
-  box-shadow: 0 4px 12px rgba(var(--color-primary-rgb), .08);
-  border: 1px solid color-mix(in srgb, var(--db-border, var(--color-border)) 82%, var(--db-red, var(--color-primary)) 18%);
-}
-
-.adb-brand-title {
-  font-family: 'Public Sans', sans-serif;
-  font-size: 16px;
-  font-weight: 750;
-  color: var(--color-text-primary);
-  letter-spacing: -.035em;
 }
 
 .adb-nav {
@@ -640,16 +629,18 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .adb-topbar-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   font-family: 'Public Sans', sans-serif;
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--color-primary);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
   margin: 0;
 }
 .adb-topbar-home {
@@ -665,6 +656,11 @@
 }
 .adb-topbar-brand img { width: 26px; height: 26px; object-fit: contain; }
 
+.adb-topbar-chevron {
+  color: var(--color-text-secondary);
+  font-size: 18px;
+}
+
 .adb-topbar-sep {
   width: 1px;
   height: 18px;
@@ -672,29 +668,47 @@
 }
 
 .adb-topbar-sub {
-  font-size: 15px;
-  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
   color: var(--color-text-primary);
+  font-size: 14px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .adb-topbar-right {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.adb-root .adb-topbar-right > .theme-toggle {
+  position: static;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 8px;
+  box-shadow: none;
 }
 
 .adb-search {
   position: relative;
-  width: 260px;
+  width: min(276px, 24vw);
+  min-width: 210px;
+  flex: 0 1 276px;
 }
 
 .adb-search-input {
   width: 100%;
-  padding: 8px 36px 8px 16px;
+  height: 42px;
+  padding: 8px 36px 8px 14px;
   font-size: 13px;
-  background-color: var(--color-surface);
-  border: 1px solid transparent;
-  border-radius: 9999px;
+  background-color: var(--color-background);
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
   outline: none;
   transition: all 0.2s ease;
   color: var(--color-text-primary);
@@ -717,10 +731,13 @@
 }
 
 .adb-icon-btn {
-  background: none;
-  border: none;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   padding: 8px;
-  border-radius: 50%;
+  border-radius: 8px;
   cursor: pointer;
   color: var(--color-text-primary);
   display: flex;
@@ -730,8 +747,67 @@
 }
 
 .adb-icon-btn:hover {
-  background-color: var(--color-surface);
+  background-color: var(--color-background);
+  color: var(--color-primary);
+  border-color: var(--color-border);
+}
+
+.adb-topbar-account {
+  min-width: 0;
+  max-width: 190px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 2px 0 4px;
+  border: 0;
+  background: transparent;
   color: var(--color-text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.adb-topbar-avatar {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.adb-topbar-account-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.adb-topbar-account-copy strong,
+.adb-topbar-account-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.adb-topbar-account-copy strong {
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.adb-topbar-account-copy small {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.adb-topbar-account-chevron {
+  color: var(--color-text-secondary);
+  font-size: 18px;
 }
 
 /* ── Content ── */
@@ -1406,10 +1482,13 @@
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 900px) {
   .adb-search {
     display: none;
   }
+}
+
+@media (max-width: 768px) {
   .adb-topbar-sub {
     display: none;
   }
@@ -1441,6 +1520,21 @@
 }
 
 @media (max-width: 640px) {
+  .adb-topbar {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+  .adb-topbar-right {
+    gap: 6px;
+  }
+  .adb-topbar-account {
+    max-width: 40px;
+    gap: 0;
+  }
+  .adb-topbar-account-copy,
+  .adb-topbar-account-chevron {
+    display: none;
+  }
   .adb-stats {
     grid-template-columns: 1fr;
     gap: 12px;

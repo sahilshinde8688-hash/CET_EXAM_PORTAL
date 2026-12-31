@@ -9,6 +9,7 @@ const apiMocks = vi.hoisted(() => ({
   createTest: vi.fn(),
   updateTest: vi.fn(),
   getQuestions: vi.fn(),
+  getTaxonomy: vi.fn(),
   getUsers: vi.fn(),
   getAssignments: vi.fn(),
   createAssignment: vi.fn(),
@@ -20,7 +21,10 @@ vi.mock('../lib/api', () => ({
     getAdminAssignments: apiMocks.getAssignments,
     create: apiMocks.createAssignment,
   },
-  questionsAPI: { getAllAdmin: apiMocks.getQuestions },
+  questionsAPI: {
+    getAllAdmin: apiMocks.getQuestions,
+    getCetTaxonomy: apiMocks.getTaxonomy,
+  },
   usersAPI: { getAll: apiMocks.getUsers },
 }))
 
@@ -48,6 +52,7 @@ const student: AuthUser = {
   email: 'student@example.test',
   role: 'student',
   status: 'approved',
+  classLevel: 'Class 12',
 }
 
 const savedTest = {
@@ -58,6 +63,7 @@ const savedTest = {
 beforeEach(() => {
   vi.clearAllMocks()
   apiMocks.getQuestions.mockResolvedValue([question])
+  apiMocks.getTaxonomy.mockResolvedValue({ subjects: [] })
   apiMocks.getUsers.mockResolvedValue([student])
   apiMocks.getAssignments.mockResolvedValue({ assignments: [] })
   apiMocks.createAssignment.mockResolvedValue({ success: true })
@@ -78,6 +84,7 @@ describe('CreateTestWizard student visibility', () => {
       'Physics Mock',
     )
     await user.selectOptions(screen.getByLabelText(/Subject/), 'Physics')
+    await user.selectOptions(screen.getByLabelText(/Target class/), '12')
     for (let step = 0; step < 4; step += 1) {
       await user.click(screen.getByRole('button', { name: /Continue/ }))
     }
@@ -102,6 +109,7 @@ describe('CreateTestWizard student visibility', () => {
       'Physics Mock',
     )
     await user.selectOptions(screen.getByLabelText(/Subject/), 'Physics')
+    await user.selectOptions(screen.getByLabelText(/Target class/), '12')
     await user.click(screen.getByRole('button', { name: /Continue/ }))
     await user.click(screen.getByRole('button', { name: /Continue/ }))
     await user.click(screen.getByRole('button', { name: /Continue/ }))

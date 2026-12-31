@@ -16,8 +16,15 @@ export default function ResetPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const submit = async () => {
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (
+      Array.from(password).length < 8
+      || new TextEncoder().encode(password).length > 72
+      || !/[a-z]/.test(password)
+      || !/[A-Z]/.test(password)
+      || !/\d/.test(password)
+      || !/[^A-Za-z0-9\s]/.test(password)
+    ) {
+      setError('Use at least 8 characters, including uppercase and lowercase letters, a number, and a symbol (maximum 72 UTF-8 bytes).');
       return;
     }
     if (password !== confirmation) {
@@ -38,7 +45,7 @@ export default function ResetPasswordScreen() {
 
   return (
     <AuthLayout title="Set a new password" description="Your account requires a password change before you can continue.">
-      <AuthNotice icon="lock-reset" message="Choose a password with at least 6 characters. Your new password is sent only to the existing CETNova API over HTTPS." />
+      <AuthNotice icon="lock-reset" message="Use at least 8 characters, including uppercase and lowercase letters, a number, and a symbol (maximum 72 UTF-8 bytes). Your new password is sent only to the existing CETNova API over HTTPS." />
       <AuthError message={error} />
       <AuthField
         label="New password"
