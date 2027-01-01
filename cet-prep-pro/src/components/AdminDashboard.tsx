@@ -12,13 +12,16 @@ const AdminAnalysis = lazy(() => import('./AdminAnalysis'))
 const AdminSettings = lazy(() => import('./AdminSettings'))
 const SuperAdminPanel = lazy(() => import('./SuperAdminPanel'))
 const AdminExamReports = lazy(() => import('./AdminExamReports'))
+const NotificationCenterPage = lazy(() => import('./NotificationCenterPage'))
+import NotificationCenter from './NotificationCenter'
 import '../admin.css'
 import '../testInterface.css'
 import '../questionBank.css'
 import '../adminPanelTheme.css'
+import './notification-center.css'
 
 type Page = 'signin' | 'dashboard' | 'mocktests' | 'results' | 'analytics' | 'settings' | 'integrity' | 'admin'
-type AdminView = 'overview' | 'registrations' | 'students' | 'questions' | 'mocktests' | 'reports' | 'analytics' | 'settings' | 'superadmin'
+type AdminView = 'overview' | 'registrations' | 'students' | 'questions' | 'mocktests' | 'reports' | 'analytics' | 'settings' | 'superadmin' | 'notifications'
 
 const adminPathToView = (pathname: string): AdminView => {
   if (pathname === '/admin/mock-tests') return 'mocktests'
@@ -29,6 +32,7 @@ const adminPathToView = (pathname: string): AdminView => {
   if (pathname === '/admin/analytics') return 'analytics'
   if (pathname === '/admin/settings') return 'settings'
   if (pathname === '/admin/super-admin') return 'superadmin'
+  if (pathname === '/admin/notifications') return 'notifications'
   return 'overview'
 }
 
@@ -1085,12 +1089,10 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
   const [themeRevision, setThemeRevision] = useState(0)
   const [showAlertComposer, setShowAlertComposer] = useState(false)
   const [showServerSettings, setShowServerSettings] = useState(false)
-  const [showNotifications, setShowNotifications] = useState(false)
   const [showHelpModal, setShowHelpModal] = useState(false)
   const [showActivitiesModal, setShowActivitiesModal] = useState(false)
   const [showControlRoomModal, setShowControlRoomModal] = useState(false)
   const [showAdminProfileModal, setShowAdminProfileModal] = useState(false)
-  const [readNotifications, setReadNotifications] = useState(false)
   const [topbarSearch, setTopbarSearch] = useState('')
   const [alertMessage, setAlertMessage] = useState('')
   const [alertSent, setAlertSent] = useState(false)
@@ -1100,6 +1102,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
     window.addEventListener(THEME_CHANGE_EVENT, handleThemeChange)
     return () => window.removeEventListener(THEME_CHANGE_EVENT, handleThemeChange)
   }, [])
+
   const [currentAdmin, setCurrentAdmin] = useState<AuthUser | null>(() => session.get<AuthUser>())
   const [pendingRegistrationCount, setPendingRegistrationCount] = useState(0)
   const [dashboardBranch, setDashboardBranch] = useState('All')
@@ -1405,6 +1408,8 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
     ? 'System Settings'
     : view === 'superadmin'
     ? 'Super Admin Control Center'
+    : view === 'notifications'
+    ? 'Notifications'
     : 'Admin Console'
 
   const handleQuickAction = (label: string) => {
@@ -1789,6 +1794,7 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
         <SuperAdminPanel
           onExitSuperAdmin={() => changeView('overview')}
           onHome={() => onNavigate?.('landing')}
+          onNotifications={() => changeView('notifications')}
         />
       ) : (
         <div className={`adb-root${viewProfileId ? ' adb-root--profile' : ''}${view === 'analytics' ? ' adb-root--analytics' : ''}`}>
@@ -1917,21 +1923,19 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                   <span className="material-symbols-outlined">verified_user</span>
                 </button>
 
-                <button
-                  type="button"
-                  className="adb-icon-btn"
-                  style={{ position: 'relative' }}
-                  title="Notifications"
-                  onClick={() => setShowNotifications(prev => !prev)}
-                >
-                  <span className="material-symbols-outlined">notifications</span>
-                  {!readNotifications && (
-                    <span style={{
-                      position: 'absolute', top: 6, right: 6, width: 8, height: 8,
-                      borderRadius: '50%', background: 'var(--color-error)'
-                    }} />
-                  )}
-                </button>
+                <NotificationCenter
+                  triggerClassName="adb-icon-btn"
+                  onViewAll={() => changeView('notifications')}
+                  onOpenNotification={notification => {
+                    if (notification.targetPage === 'mocktests') changeView('mocktests')
+                    else if (notification.targetPage === 'reports') changeView('reports')
+                    else if (notification.targetPage === 'analytics') changeView('analytics')
+                    else if (notification.targetPage === 'settings') changeView('settings')
+                    else if (notification.targetPage === 'admin') changeView('superadmin')
+                    else if (notification.targetPage === 'registrations') changeView('registrations')
+                    else changeView('overview')
+                  }}
+                />
 
                 <ThemeToggle />
                 <button
@@ -1959,40 +1963,6 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
                   <span className="material-symbols-outlined adb-topbar-account-chevron" aria-hidden="true">expand_more</span>
                 </button>
 
-                {/* Notifications popover */}
-                {showNotifications && (
-                  <div className="adb-notif-dropdown">
-                    <div className="adb-notif-header">
-                      <h4>Admin Notifications</h4>
-                      <button className="adb-notif-clear-btn" onClick={() => setReadNotifications(true)}>
-                        Mark all as read
-                      </button>
-                    </div>
-                    <div className="adb-notif-list">
-                      <div className="adb-notif-item">
-                        <span className="material-symbols-outlined" style={{ color: 'var(--color-primary)' }}>how_to_reg</span>
-                        <div>
-                          <strong>Student Approvals Active</strong>
-                          <p style={{ margin: '2px 0 0', color: 'var(--color-text-primary)' }}>Check the registrations tab to review pending candidates.</p>
-                        </div>
-                      </div>
-                      <div className="adb-notif-item">
-                        <span className="material-symbols-outlined" style={{ color: 'var(--color-success)' }}>table_view</span>
-                        <div>
-                          <strong>Excel Export Ready</strong>
-                          <p style={{ margin: '2px 0 0', color: 'var(--color-text-primary)' }}>Download batch-wise student spreadsheets with passwords anytime.</p>
-                        </div>
-                      </div>
-                      <div className="adb-notif-item">
-                        <span className="material-symbols-outlined" style={{ color: 'var(--color-primary)' }}>quiz</span>
-                        <div>
-                          <strong>{overviewStats.totalMockTests} Active Mock Exams</strong>
-                          <p style={{ margin: '2px 0 0', color: 'var(--color-text-primary)' }}>Platform ready for incoming candidate attempts.</p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
             </header>
 
@@ -2160,6 +2130,18 @@ export default function AdminDashboard({ onNavigate, onLogout }: AdminDashboardP
               {view === 'reports' && <AdminExamReports />}
               {view === 'analytics' && <AdminAnalysis />}
               {view === 'settings' && <AdminSettings />}
+              {view === 'notifications' && <NotificationCenterPage
+                role={isSuperAdmin ? 'super_admin' : 'admin'}
+                onNavigate={target => {
+                  if (target === 'mocktests') changeView('mocktests')
+                  else if (target === 'reports') changeView('reports')
+                  else if (target === 'analytics') changeView('analytics')
+                  else if (target === 'settings') changeView('settings')
+                  else if (target === 'admin') changeView('superadmin')
+                  else if (target === 'registrations') changeView('registrations')
+                  else changeView('overview')
+                }}
+              />}
               </Suspense>
             </div>
           </main>

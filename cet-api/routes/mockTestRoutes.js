@@ -1,6 +1,7 @@
 const express = require('express')
 const router = express.Router()
 const db = require('../services/dbService')
+const notifications = require('../services/notificationService')
 const { apiLimiter } = require('../middleware/rateLimit')
 const authMiddleware = require('../middleware/auth')
 const { protect, adminOnly } = authMiddleware
@@ -112,6 +113,15 @@ router.post('/', protect, adminOnly, validateCsrfToken, apiLimiter, async (req, 
         : getAuthorizedAdminBranch(req.user),
       createdBy: req.user.name || req.user.email,
     })
+    await notifications.notifyAdminActivity({
+      branch: test.branch || req.body.branch,
+      title: 'New test created',
+      message: `${test.title} was created by ${req.user.name || req.user.email}.`,
+      targetPage: 'mocktests',
+      targetType: 'mock_test',
+      targetId: test._id,
+      dedupeKey: `mock-test:${test._id}:created`,
+    }).catch(error => console.error('[notifications] Could not notify admins of test creation:', error.message))
     res.status(201).json(test)
   } catch (err) {
     console.error('Failed to create mock test:', err)

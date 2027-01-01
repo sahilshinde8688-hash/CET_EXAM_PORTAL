@@ -633,6 +633,22 @@ const getApprovedStudentsForAssignment = async (branch) => {
   return (data || []).map(userToCamel)
 }
 
+const getAdminUsersForNotifications = async (branch) => {
+  const { data, error } = await supabase
+    .from('users')
+    .select('id,branch,admin_role')
+    .eq('role', 'admin')
+  if (error) throw error
+  return (data || []).filter(user =>
+    String(user.admin_role || '').toLowerCase() === 'super admin'
+    || (branch && user.branch === branch),
+  ).map(user => ({
+    id: user.id,
+    branch: user.branch,
+    adminRole: user.admin_role,
+  }))
+}
+
 
 // ---------------- SESSION OPERATIONS ----------------
 const createSession = async (sessionData, deviceLimit) => {
@@ -2509,6 +2525,7 @@ module.exports = {
   getUsersPage,
   getStudentRegistrationStats,
   getApprovedStudentsForAssignment,
+  getAdminUsersForNotifications,
 
   // Session
   createSession,

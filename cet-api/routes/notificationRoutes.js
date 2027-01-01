@@ -13,7 +13,7 @@ const studentIdFor = req => String(req.user.id || req.user._id)
 router.use(protect)
 
 router.get('/', apiLimiter, async (req, res) => {
-  if (req.user.role !== 'student') return res.status(403).json({ success: false, message: 'Student access is required.' })
+  if (!['student', 'admin', 'super_admin'].includes(req.user.role)) return res.status(403).json({ success: false, message: 'Authorized account access is required.' })
   const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20))
   const offset = Math.min(10_000, Math.max(0, Number.parseInt(req.query.offset, 10) || 0))
   try {
@@ -26,7 +26,7 @@ router.get('/', apiLimiter, async (req, res) => {
 })
 
 router.patch('/:id/read', validateCsrfToken, apiLimiter, async (req, res) => {
-  if (req.user.role !== 'student') return res.status(403).json({ success: false, message: 'Student access is required.' })
+  if (!['student', 'admin', 'super_admin'].includes(req.user.role)) return res.status(403).json({ success: false, message: 'Authorized account access is required.' })
   if (!UUID_RE.test(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid notification ID.' })
   try {
     const notification = await db.markNotificationRead(studentIdFor(req), req.params.id)
@@ -39,7 +39,7 @@ router.patch('/:id/read', validateCsrfToken, apiLimiter, async (req, res) => {
 })
 
 router.post('/read-all', validateCsrfToken, apiLimiter, async (req, res) => {
-  if (req.user.role !== 'student') return res.status(403).json({ success: false, message: 'Student access is required.' })
+  if (!['student', 'admin', 'super_admin'].includes(req.user.role)) return res.status(403).json({ success: false, message: 'Authorized account access is required.' })
   try {
     await db.markAllNotificationsRead(studentIdFor(req))
     return res.json({ success: true })
@@ -50,7 +50,7 @@ router.post('/read-all', validateCsrfToken, apiLimiter, async (req, res) => {
 })
 
 router.delete('/:id', validateCsrfToken, apiLimiter, async (req, res) => {
-  if (req.user.role !== 'student') return res.status(403).json({ success: false, message: 'Student access is required.' })
+  if (!['student', 'admin', 'super_admin'].includes(req.user.role)) return res.status(403).json({ success: false, message: 'Authorized account access is required.' })
   if (!UUID_RE.test(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid notification ID.' })
   try {
     const deleted = await db.deleteNotification(studentIdFor(req), req.params.id)
@@ -63,7 +63,7 @@ router.delete('/:id', validateCsrfToken, apiLimiter, async (req, res) => {
 })
 
 router.delete('/', validateCsrfToken, apiLimiter, async (req, res) => {
-  if (req.user.role !== 'student') return res.status(403).json({ success: false, message: 'Student access is required.' })
+  if (!['student', 'admin', 'super_admin'].includes(req.user.role)) return res.status(403).json({ success: false, message: 'Authorized account access is required.' })
   try {
     await db.clearNotifications(studentIdFor(req))
     return res.json({ success: true })

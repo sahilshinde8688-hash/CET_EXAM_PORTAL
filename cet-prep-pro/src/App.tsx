@@ -17,6 +17,7 @@ const MockTests = lazy(() => import('./components/MockTests'))
 const Results = lazy(() => import('./components/Results'))
 const Analysis = lazy(() => import('./components/Analysis'))
 const Performance = lazy(() => import('./components/PerformancePanel'))
+const NotificationCenterPage = lazy(() => import('./components/NotificationCenterPage'))
 const Achievements = lazy(() => import('./components/Achievements'))
 const ComingSoon = lazy(() => import('./components/ComingSoon'))
 const Settings = lazy(() => import('./components/Settings'))
@@ -57,6 +58,7 @@ const pathToPage = (pathname: string): Page => {
   if (pathname === '/analytics') return 'analytics'
   if (pathname === '/settings') return 'settings'
   if (pathname === '/integrity') return 'integrity'
+  if (pathname === '/notifications') return 'notifications'
   if (pathname === '/unauthorized') return 'unauthorized'
   return 'notfound'
 }
@@ -103,6 +105,7 @@ const PAGE_LABELS: Record<string, string> = {
   analytics: 'Analysis',
   settings:  'Settings',
   integrity: 'Academic integrity',
+  notifications: 'Notifications',
   admin:     'Admin dashboard',
   unauthorized: 'Access denied',
   notfound: 'Page not found',
@@ -601,7 +604,7 @@ export default function App() {
   }
   if (authLoading && page !== 'landing') return signInView
   if (navigatingTo) return <PageLoader target={navigatingTo} />
-  const studentPages: Page[] = ['dashboard', 'mocktests', 'performance', 'practice', 'results', 'weaknesses', 'mistakes', 'revision', 'achievements', 'analytics', 'settings', 'integrity']
+  const studentPages: Page[] = ['dashboard', 'mocktests', 'performance', 'practice', 'results', 'weaknesses', 'mistakes', 'revision', 'achievements', 'analytics', 'settings', 'integrity', 'notifications']
   return (
     <>
     {page !== 'admin' && !studentPages.includes(page) && page !== 'landing' && page !== 'signin' && (
@@ -701,6 +704,14 @@ export default function App() {
       {page === 'dashboard' && (
         <Dashboard
           onNavigate={navigate}
+          mobileNavOpen={mobileNavOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+        />
+      )}
+      {page === 'notifications' && (
+        <NotificationCenterPage
+          role="student"
+          onNavigate={target => navigate(target as Page)}
           mobileNavOpen={mobileNavOpen}
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />

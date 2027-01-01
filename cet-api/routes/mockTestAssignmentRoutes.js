@@ -7,6 +7,7 @@ const { validateCsrfToken } = require('../middleware/csrf')
 const { evaluateAndSaveMockTestAttempt, evaluateMockTestAttempt } = require('../services/mockTestEvaluation')
 const { getMockTestScheduleState } = require('../utils/mockTestSchedule')
 const emailNotifications = require('../services/emailNotificationService')
+const notifications = require('../services/notificationService')
 const { getAuthorizedAdminBranch } = require('../utils/adminRoles')
 
 const adminRouter = express.Router()
@@ -535,6 +536,15 @@ const attemptForResultVisibility = (attempt, canViewResult) => {
   return safeAttempt
 }
 const notifyVisibleResult = async (result, canViewResult) => {
+  await notifications.notifyAdminActivity({
+    branch: result.branch,
+    title: 'Student submitted a test',
+    message: `${result.studentName || 'A student'} submitted ${result.testName || 'a mock test'}.`,
+    targetPage: 'reports',
+    targetType: 'result',
+    targetId: result._id || result.id,
+    dedupeKey: `result:${result._id || result.id}:submitted`,
+  }).catch(error => console.error('[notifications] Could not notify admins of submission:', error.message))
   if (!canViewResult) return
   try {
     await emailNotifications.sendSavedResultNotifications(result._id || result.id)

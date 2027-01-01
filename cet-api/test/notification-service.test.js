@@ -18,6 +18,7 @@ require.cache[dbPath] = {
     },
     getSystemSetting: async () => enabledSetting,
     getApprovedStudentsForAssignment: async () => [{ id: 'student-a' }, { id: 'student-b' }],
+    getAdminUsersForNotifications: async () => [],
   },
 }
 

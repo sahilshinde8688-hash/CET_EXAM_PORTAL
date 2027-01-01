@@ -15,7 +15,7 @@ type AuthLayoutProps = PropsWithChildren<{
   showAppLogo?: boolean;
 }>;
 
-export function AuthLayout({ title, description, icon = 'school-outline', headerAction, showAppLogo = false, children }: AuthLayoutProps) {
+export function AuthLayout({ title, description, icon = 'school-outline', headerAction, showAppLogo = true, children }: AuthLayoutProps) {
   const { colors } = useAppTheme();
   const styles = createStyles(colors);
 

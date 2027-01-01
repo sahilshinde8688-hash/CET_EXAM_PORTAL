@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken')
 const crypto = require('crypto')
 const bcrypt = require('bcryptjs')
 const db = require('../services/dbService')
+const notifications = require('../services/notificationService')
 const { passwordMatches } = require('../utils/passwordSecurity')
 const { getDeviceInfo } = require('../services/sessionService')
 const {
@@ -368,6 +369,15 @@ router.post('/register', sensitiveHeaders, registerLimiter, async (req, res) => 
     if (!createdUser?.id) {
       return res.status(500).json({ success: false, message: 'Registration could not be completed.' })
     }
+    await notifications.notifyAdminActivity({
+      branch,
+      title: 'New student registered',
+      message: `${createdUser.name} registered for ${branch}.`,
+      targetPage: 'registrations',
+      targetType: 'student',
+      targetId: createdUser.id,
+      dedupeKey: `student:${createdUser.id}:registered`,
+    }).catch(error => console.error('[notifications] Could not notify admins of registration:', error.message))
 
     delete createdUser.password
     delete createdUser.mhcetPassword

@@ -1,14 +1,14 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthButton, AuthError, AuthNotice } from '@/components/AuthComponents';
 import { useAppTheme } from '@/components/ThemeProvider';
 import { useAppUpdates } from '@/components/AppUpdateProvider';
-import { isApkInstallerAvailable } from '@/modules/apk-installer/src';
+import { getInstalledPackageInfo, isApkInstallerAvailable } from '@/modules/apk-installer/src';
 import type { AppRelease } from '@/services/appUpdates';
 import { compareAppVersions } from '@/services/appUpdates';
 import {
@@ -31,10 +31,12 @@ type OperationState = 'idle' | 'downloading' | 'requesting-permission' | 'openin
 export function AppUpdateScreen({ forcedRelease }: AppUpdateScreenProps) {
   const { colors } = useAppTheme();
   const styles = createStyles(colors);
-  const { refreshLatestRelease, startupCheckError } = useAppUpdates();
-  const installedVersion = Constants.expoConfig?.version ?? 'unknown';
-  const [release, setRelease] = useState<AppRelease | null>(forcedRelease ?? null);
-  const [checkState, setCheckState] = useState<CheckState>(forcedRelease ? 'update-available' : 'idle');
+  const { refreshLatestRelease, optionalRelease, startupCheckError } = useAppUpdates();
+  const fallbackVersion = Constants.expoConfig?.version ?? 'unknown';
+  const [installedVersion, setInstalledVersion] = useState(fallbackVersion);
+  const initialRelease = forcedRelease ?? optionalRelease;
+  const [release, setRelease] = useState<AppRelease | null>(initialRelease);
+  const [checkState, setCheckState] = useState<CheckState>(initialRelease ? 'update-available' : 'idle');
   const [operation, setOperation] = useState<OperationState>('idle');
   const [progress, setProgress] = useState<ApkDownloadProgress | null>(null);
   const [downloadedApkUri, setDownloadedApkUri] = useState<string | null>(null);
@@ -46,6 +48,39 @@ export function AppUpdateScreen({ forcedRelease }: AppUpdateScreenProps) {
     && installedVersion !== 'unknown'
     && compareAppVersions(installedVersion, release.version) < 0,
   );
+
+  useEffect(() => {
+    let isMounted = true;
+    const initialize = async () => {
+      let actualVersion = fallbackVersion;
+      try {
+        if (Platform.OS === 'android' && isApkInstallerAvailable) {
+          actualVersion = (await getInstalledPackageInfo()).versionName;
+        }
+      } catch (versionError) {
+        console.warn('CETNova could not read the installed Android package version.', versionError);
+      }
+      if (!isMounted) return;
+      setInstalledVersion(actualVersion);
+      setCheckState('checking');
+      setError(null);
+      try {
+        const latest = forcedRelease ?? await refreshLatestRelease(true);
+        if (!isMounted) return;
+        setRelease(latest);
+        const comparison = compareAppVersions(actualVersion, latest.version);
+        setCheckState(comparison < 0 ? 'update-available' : comparison === 0 ? 'up-to-date' : 'installed-newer');
+      } catch (checkError) {
+        if (!isMounted) return;
+        setCheckState('idle');
+        setError(checkError instanceof Error ? checkError.message : 'Could not check for app updates.');
+      }
+    };
+    void initialize();
+    return () => {
+      isMounted = false;
+    };
+  }, [forcedRelease, refreshLatestRelease]);
 
   const checkForUpdates = async () => {
     setCheckState('checking');
@@ -82,13 +117,29 @@ export function AppUpdateScreen({ forcedRelease }: AppUpdateScreenProps) {
       if (result.resultCode === ResultCode.Canceled) {
         setNotice('The installer was closed. Your downloaded APK is ready; tap Install Downloaded Update to try again.');
       } else {
-        setDownloadedApkUri(null);
-        setNotice('Android returned from the installer. If you confirmed the update, reopen CETNova to use the new version.');
+        const packageInfo = await getInstalledPackageInfo();
+        setInstalledVersion(packageInfo.versionName);
+        if (packageInfo.versionName === release?.version) {
+          setDownloadedApkUri(null);
+          setCheckState('up-to-date');
+          setNotice('The update was installed successfully.');
+        } else {
+          setNotice('Android returned from the installer, but the update was not confirmed. Your downloaded APK is still ready.');
+        }
       }
     } catch (installError) {
       setError(installError instanceof Error ? installError.message : 'Could not start Android package installation.');
     } finally {
       setOperation('idle');
+    }
+  };
+
+  const openDevelopers = async () => {
+    setError(null);
+    try {
+      await Linking.openURL('http://cetnova.vercel.app/');
+    } catch (linkError) {
+      setError(linkError instanceof Error ? linkError.message : 'Could not open the Developers page.');
     }
   };
 
@@ -138,7 +189,7 @@ export function AppUpdateScreen({ forcedRelease }: AppUpdateScreenProps) {
             <MaterialCommunityIcons name="cellphone-arrow-down" size={25} color={colors.accent} />
           </View>
           <Text style={styles.eyebrow}>SETTINGS</Text>
-          <Text style={styles.title}>{forcedRelease ? 'Required Security Update' : 'App Update'}</Text>
+          <Text style={styles.title}>{forcedRelease?.mandatory ? 'Required Security Update' : 'App Update'}</Text>
           <Text style={styles.description}>
             Check for the latest CETNova Android version and security fixes.
           </Text>
@@ -155,6 +206,17 @@ export function AppUpdateScreen({ forcedRelease }: AppUpdateScreenProps) {
             </>
           ) : null}
         </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open Developers"
+          onPress={() => void openDevelopers()}
+          style={styles.developerMenu}
+        >
+          <MaterialCommunityIcons name="account-group-outline" size={22} color={colors.accent} />
+          <Text style={styles.developerMenuText}>DEVELOPERS</Text>
+          <MaterialCommunityIcons name="chevron-right" size={22} color={colors.muted} />
+        </Pressable>
 
         {release && updateAvailable ? (
           <View style={styles.releaseCard}>
@@ -228,7 +290,7 @@ export function AppUpdateScreen({ forcedRelease }: AppUpdateScreenProps) {
           />
         ) : null}
 
-        {forcedRelease ? (
+        {forcedRelease?.mandatory ? (
           <AuthButton
             label="Check for Updates"
             onPress={() => void checkForUpdates()}
@@ -276,6 +338,25 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
     padding: spacing.lg,
     paddingTop: spacing.md,
     paddingBottom: spacing.xxl,
+  },
+  developerMenu: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  developerMenuText: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '700',
+    letterSpacing: 0.8,
   },
   backButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingVertical: spacing.sm },
   backText: { color: colors.text, fontSize: 14, fontWeight: '700' },

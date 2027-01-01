@@ -50,6 +50,7 @@ import '../superAdmin.css'
 interface SuperAdminPanelProps {
   onExitSuperAdmin?: () => void
   onHome?: () => void
+  onNotifications?: () => void
 }
 
 type NavKey = 'dashboard' | 'admins' | 'server' | 'server-control' | 'security' | 'api' | 'backup' | 'storage' | 'logs'
@@ -101,7 +102,7 @@ const formatUptime = (seconds: number | null | undefined) => {
   return days ? `${days}d ${hours}h ${minutes}m` : `${hours}h ${minutes}m`
 }
 
-export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdminPanelProps) {
+export default function SuperAdminPanel({ onExitSuperAdmin, onHome, onNotifications }: SuperAdminPanelProps) {
   const [activeNav, setActiveNav] = useState<NavKey>('dashboard')
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('overview')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -422,7 +423,7 @@ export default function SuperAdminPanel({ onExitSuperAdmin, onHome }: SuperAdmin
               <Search size={16} />
               <input value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder="Search this page" aria-label="Search this page" />
             </label>
-            <button type="button" className="sap-icon-button" onClick={() => setActiveNav('security')} title="Notifications"><Bell size={18} /><span className="sap-unread-dot" /></button>
+            <button type="button" className="sap-icon-button" onClick={onNotifications} title="Notifications"><Bell size={18} /><span className="sap-unread-dot" /></button>
             <button type="button" className="sap-icon-button" onClick={toggleTheme} title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
               {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
             </button>

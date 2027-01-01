@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import type { ComponentProps } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAppTheme } from '@/components/ThemeProvider';
@@ -24,10 +24,12 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <View>
-            <Text style={styles.brand}>CET<Text style={styles.brandAccent}>NOVA</Text></Text>
-            <Text style={styles.tagline}>LEARN. PREPARE. EXCEL.</Text>
-          </View>
+          <Image
+            source={require('../../assets/brand/cetnova-logo.png')}
+            style={styles.brandImage}
+            resizeMode="contain"
+            accessibilityLabel="CETNova"
+          />
           <Pressable
             accessibilityLabel={`Switch to ${colorScheme === 'dark' ? 'light' : 'dark'} theme`}
             accessibilityRole="button"
@@ -154,21 +156,9 @@ const createStyles = (colors: AppPalette) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  brand: {
-    color: colors.navy,
-    fontSize: 20,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-  },
-  brandAccent: {
-    color: colors.accent,
-  },
-  tagline: {
-    color: colors.muted,
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    marginTop: 1,
+  brandImage: {
+    width: 180,
+    height: 78,
   },
   themeButton: {
     width: 42,

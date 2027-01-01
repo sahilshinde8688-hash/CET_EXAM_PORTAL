@@ -8,7 +8,7 @@ import {
   type AuthenticatorSetup,
   type AuthSessionPolicy,
   type AuthUser,
-  type NotificationPage,
+  type AnnouncementPage,
 } from '../lib/api'
 import { PASSWORD_POLICY_MESSAGE, isPasswordValid } from '../lib/adminPassword'
 import '../adminSettings.css'
@@ -189,7 +189,7 @@ export default function AdminSettings() {
   const [securityBusy, setSecurityBusy] = useState(false)
   const [announcementTitle, setAnnouncementTitle] = useState('')
   const [announcementMessage, setAnnouncementMessage] = useState('')
-  const [announcementPage, setAnnouncementPage] = useState<NotificationPage>('dashboard')
+  const [announcementPage, setAnnouncementPage] = useState<AnnouncementPage>('dashboard')
   const [announcementRequestId, setAnnouncementRequestId] = useState<string | null>(null)
   const [publishingAnnouncement, setPublishingAnnouncement] = useState(false)
   const activeSection = sections.find(section => section.key === active) || sections[0]
@@ -852,7 +852,7 @@ export default function AdminSettings() {
               <select
                 value={announcementPage}
                 onChange={event => {
-                  setAnnouncementPage(event.target.value as NotificationPage)
+                  setAnnouncementPage(event.target.value as AnnouncementPage)
                   setAnnouncementRequestId(null)
                 }}
               >

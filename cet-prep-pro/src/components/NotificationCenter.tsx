@@ -7,6 +7,8 @@ import './notification-center.css'
 
 interface NotificationCenterProps {
   onOpenNotification: (notification: StudentNotification) => void
+  onViewAll?: () => void
+  triggerClassName?: string
 }
 
 const PAGE_SIZE = 20
@@ -33,7 +35,7 @@ const dateAndTime = (value: string) => {
   return `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
 }
 
-export default function NotificationCenter({ onOpenNotification }: NotificationCenterProps) {
+export default function NotificationCenter({ onOpenNotification, onViewAll, triggerClassName = '' }: NotificationCenterProps) {
   const [open, setOpen] = useState(false)
   const [notifications, setNotifications] = useState<StudentNotification[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
@@ -118,13 +120,21 @@ export default function NotificationCenter({ onOpenNotification }: NotificationC
     }
     document.addEventListener('mousedown', closeOnOutsideClick)
     document.addEventListener('keydown', closeOnEscape)
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
     return () => {
       document.removeEventListener('mousedown', closeOnOutsideClick)
       document.removeEventListener('keydown', closeOnEscape)
+      document.body.style.overflow = previousOverflow
     }
   }, [open])
 
   const togglePanel = () => {
+    if (onViewAll) {
+      setOpen(false)
+      onViewAll()
+      return
+    }
     setActionError('')
     const nextOpen = !open
     setOpen(nextOpen)
@@ -204,7 +214,7 @@ export default function NotificationCenter({ onOpenNotification }: NotificationC
     <div className="nc-root" ref={panelRef}>
       <button
         type="button"
-        className="db-icon-btn db-notif-btn nc-trigger"
+        className={`db-icon-btn db-notif-btn nc-trigger ${triggerClassName}`}
         onClick={togglePanel}
         aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'}
         aria-expanded={open}
@@ -215,16 +225,28 @@ export default function NotificationCenter({ onOpenNotification }: NotificationC
       </button>
 
       {open && (
-        <section className="nc-panel" id="notification-panel" aria-label="Notifications">
-          <header className="nc-header">
-            <div>
-              <h2>Notifications</h2>
-              <p>{unreadCount ? `${unreadCount} unread` : 'You are all caught up'}</p>
-            </div>
-            <button type="button" className="nc-close" onClick={() => setOpen(false)} aria-label="Close notifications">
-              <span className="material-symbols-outlined">close</span>
-            </button>
-          </header>
+        <>
+          <div className="nc-drawer-backdrop" onMouseDown={() => setOpen(false)} aria-hidden="true" />
+          <section
+            className="nc-panel nc-drawer"
+            id="notification-panel"
+            aria-label="Notifications"
+            onClick={event => {
+              if (!onViewAll) return
+              const target = event.target
+              if (target instanceof Element && target.closest('button,a,input,select,textarea')) return
+              onViewAll()
+            }}
+          >
+            <header className="nc-header nc-drawer-header">
+              <div>
+                <h2>Notifications</h2>
+                <p>{unreadCount ? `${unreadCount} unread` : 'You are all caught up'}</p>
+              </div>
+              <button type="button" className="nc-close" onClick={() => setOpen(false)} aria-label="Close notifications">
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </header>
 
           <div className="nc-toolbar">
             <button type="button" onClick={() => void markAllRead()} disabled={!unreadCount || busyAction}>
@@ -233,6 +255,7 @@ export default function NotificationCenter({ onOpenNotification }: NotificationC
             <button type="button" onClick={() => void clearAll()} disabled={!total || busyAction}>
               Clear all
             </button>
+            {onViewAll && <button type="button" onClick={onViewAll}>View all</button>}
           </div>
 
           {actionError && <p className="nc-error nc-action-error" role="alert">{actionError}</p>}
@@ -313,7 +336,8 @@ export default function NotificationCenter({ onOpenNotification }: NotificationC
               {loadingMore ? 'Loading…' : 'Load more'}
             </button>
           )}
-        </section>
+          </section>
+        </>
       )}
     </div>
   )

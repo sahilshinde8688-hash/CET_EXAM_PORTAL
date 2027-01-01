@@ -69,7 +69,7 @@ export default function StudentTopbar({
         targetId: notification.targetId,
       }))
     }
-    onNavigate?.(notification.targetPage)
+    onNavigate?.(notification.targetPage as Page)
   }
 
   const handleLogout = async () => {
@@ -123,7 +123,7 @@ export default function StudentTopbar({
         >
           <QrCode size={18} aria-hidden="true" />
         </button>
-        <NotificationCenter onOpenNotification={handleNotification} />
+        <NotificationCenter onOpenNotification={handleNotification} onViewAll={() => onNavigate?.('notifications')} />
         <div className="db-menu-wrap" ref={helpMenuRef}>
           <button
             type="button"

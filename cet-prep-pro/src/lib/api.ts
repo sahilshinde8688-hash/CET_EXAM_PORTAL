@@ -1301,14 +1301,15 @@ export interface TestResult {
 }
 
 export type NotificationCategory = 'exam_update' | 'test_assignment' | 'result' | 'reminder' | 'system_alert'
-export type NotificationPage = 'dashboard' | 'mocktests' | 'results' | 'analytics' | 'settings'
+export type NotificationPage = 'dashboard' | 'mocktests' | 'results' | 'analytics' | 'settings' | 'reports' | 'admin' | 'registrations' | 'notifications'
+export type AnnouncementPage = 'dashboard' | 'mocktests' | 'results' | 'analytics' | 'settings'
 export interface StudentNotification {
   _id: string
   category: NotificationCategory
   title: string
   message: string
   targetPage: NotificationPage
-  targetType: 'assignment' | 'result' | null
+  targetType: 'assignment' | 'result' | 'student' | 'mock_test' | 'announcement' | null
   targetId: string | null
   readAt: string | null
   createdAt: string
@@ -2525,7 +2526,7 @@ export const notificationsAPI = {
     })
     return await handle(res).then(response => response.json()) as { success: boolean }
   },
-  async publishAnnouncement(payload: { title: string; message: string; targetPage: NotificationPage; requestId: string }) {
+  async publishAnnouncement(payload: { title: string; message: string; targetPage: AnnouncementPage; requestId: string }) {
     const res = await fetch(`${BASE}/notifications/announcements`, {
       method: 'POST',
       credentials: 'include',

@@ -25,6 +25,20 @@ const createForUsers = async (userIds, notification) => {
       dedupeKey: notification.dedupeKey,
     })))
   }
+
+}
+
+const notifyAdminActivity = async ({ branch, title, message, targetPage = 'dashboard', targetType, targetId, dedupeKey }) => {
+  const admins = await db.getAdminUsersForNotifications(branch)
+  await createForUsers(admins.map(admin => admin.id), {
+    category: CATEGORY.SYSTEM_ALERT,
+    title,
+    message,
+    targetPage,
+    targetType,
+    targetId,
+    dedupeKey,
+  })
 }
 
 const notifyAssignmentCreated = async assignment => {
@@ -87,6 +101,14 @@ const publishSystemAlert = async ({ title, message, targetPage = 'dashboard', de
     targetPage,
     dedupeKey,
   })
+  await notifyAdminActivity({
+    branch,
+    title,
+    message,
+    targetPage,
+    targetType: 'announcement',
+    dedupeKey: `${dedupeKey}:admins`,
+  })
 }
 
 const processScheduledNotifications = async (assignments, now = Date.now()) => {
@@ -114,4 +136,5 @@ module.exports = {
   notifyResultPublished,
   processScheduledNotifications,
   publishSystemAlert,
+  notifyAdminActivity,
 }

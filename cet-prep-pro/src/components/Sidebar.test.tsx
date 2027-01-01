@@ -35,6 +35,7 @@ describe('Sidebar navigation', () => {
       'Mock Tests',
       'Performance',
       'Results & History',
+      'Notifications',
     ])
 
     const analysisButton = navigation.getByRole('button', { name: 'Performance' })

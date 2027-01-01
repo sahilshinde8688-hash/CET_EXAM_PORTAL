@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   LogOut,
   Settings,
+  Bell,
   Trophy,
   X,
   type LucideIcon,
@@ -14,7 +15,7 @@ import { authAPI, session } from '../lib/api'
 import ThemeToggle from './ThemeToggle'
 import '../dashboard.css'
 
-export type Page = 'landing' | 'signin' | 'dashboard' | 'mocktests' | 'performance' | 'practice' | 'results' | 'weaknesses' | 'mistakes' | 'revision' | 'achievements' | 'analytics' | 'settings' | 'integrity' | 'admin' | 'unauthorized' | 'notfound'
+export type Page = 'landing' | 'signin' | 'dashboard' | 'mocktests' | 'performance' | 'practice' | 'results' | 'weaknesses' | 'mistakes' | 'revision' | 'achievements' | 'analytics' | 'settings' | 'integrity' | 'notifications' | 'admin' | 'unauthorized' | 'notfound'
 export type MockTestTab = 'Full Length' | 'Subject-wise' | 'Chapter-wise' | 'Previous Year'
 export interface NavigationOptions {
   mockTestsTab?: MockTestTab
@@ -40,6 +41,7 @@ const NAV_ITEMS: NavItem[] = [
   { icon: ClipboardList, label: 'Mock Tests', page: 'mocktests' },
   { icon: BarChart3, label: 'Performance', page: 'performance' },
   { icon: Trophy, label: 'Results & History', page: 'results' },
+  { icon: Bell, label: 'Notifications', page: 'notifications' },
 ]
 
 const BOTTOM_NAV_ITEMS: Array<NavItem & { page: AnimatedPage }> = [
